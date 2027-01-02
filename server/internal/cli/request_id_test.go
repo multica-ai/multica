@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,7 +12,74 @@ import (
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/middleware"
 )
+
+func TestAPIRequestIDMatchesServer(t *testing.T) {
+	t.Setenv("MULTICA_DEBUG", "")
+	ids := make(chan string, 1)
+	srv := httptest.NewServer(middleware.RequestMetadata(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids <- chimw.GetReqID(r.Context())
+		if r.Header.Get("X-Request-ID") != "" {
+			t.Error("server retained a client-supplied request ID")
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	})))
+	defer srv.Close()
+
+	client := NewAPIClient(srv.URL, "", "")
+	err := client.GetJSON(t.Context(), "/api/me", nil)
+	var id string
+	select {
+	case id = <-ids:
+	default:
+		t.Fatalf("request did not reach the server: %v", err)
+	}
+	if !strings.HasSuffix(FormatError(err, false), " (HTTP 401, request_id="+id+")") {
+		t.Fatalf("diagnostic does not match server log ID %q: %v", id, FormatError(err, false))
+	}
+}
+
+func TestAPIResponseRequestID(t *testing.T) {
+	sent := uuid.NewString()
+	req := httptest.NewRequestWithContext(context.WithValue(t.Context(), requestIDKey{}, sent), "GET", "/api/me", nil)
+	req.Header.Set(requestIDHeader, sent)
+	const serverID = "4c9c1b79-12e8-4f87-8ea5-4c78e2379acd"
+	cases := []struct {
+		name   string
+		values []string
+		accept bool
+	}{
+		{"server UUID", []string{serverID}, true},
+		{"old server", nil, false},
+		{"empty", []string{""}, false},
+		{"arbitrary text", []string{"private-response-text"}, false},
+		{"uppercase UUID", []string{strings.ToUpper(serverID)}, false},
+		{"compact UUID", []string{strings.ReplaceAll(serverID, "-", "")}, false},
+		{"URN", []string{"urn:uuid:" + serverID}, false},
+		{"wrong version", []string{"4c9c1b79-12e8-1f87-8ea5-4c78e2379acd"}, false},
+		{"wrong variant", []string{"4c9c1b79-12e8-4f87-0ea5-4c78e2379acd"}, false},
+		{"duplicate", []string{serverID, serverID}, false},
+		{"conflicting", []string{serverID, uuid.NewString()}, false},
+		{"comma joined", []string{serverID + ", " + serverID}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{Request: req, Header: make(http.Header)}
+			for _, value := range tc.values {
+				resp.Header.Add(requestIDHeader, value)
+			}
+			wantID := sent
+			if tc.accept {
+				wantID = serverID
+			}
+			if got := diagnosticRequestID(resp); got != wantID {
+				t.Fatalf("diagnostic request ID = %q, want %q", got, wantID)
+			}
+		})
+	}
+}
 
 func TestAPIRequestID(t *testing.T) {
 	t.Setenv("MULTICA_DEBUG", "")
@@ -88,7 +156,7 @@ func TestRequestIDReplacedByTransport(t *testing.T) {
 	client.HTTPClient.Transport = downloadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Header.Set("X-Request-ID", uuid.NewString())
-		return &http.Response{StatusCode: 403, Request: req, Body: http.NoBody}, nil
+		return &http.Response{StatusCode: 403, Request: req, Body: http.NoBody, Header: http.Header{"X-Request-Id": {uuid.NewString()}}}, nil
 	})
 	err := client.GetJSON(t.Context(), "/api/me", nil)
 	if got := FormatError(err, false); got != messageFor(KindForbidden, DetectLanguage()) {
@@ -102,14 +170,14 @@ func TestDownloadRequestID(t *testing.T) {
 		if len(r.Header.Values("X-Request-ID")) != 0 {
 			t.Error("sent request ID to signed URL")
 		}
-		w.Header().Set("X-Request-ID", "storage-id")
+		w.Header().Set("X-Request-ID", uuid.NewString())
 		w.WriteHeader(503)
 	}))
 	defer external.Close()
 	signed := external.URL + "/file?signature=private"
 	ids := make(chan string, 3)
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ids <- r.Header.Get("X-Request-ID")
+	api := httptest.NewServer(middleware.RequestMetadata(nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ids <- chimw.GetReqID(r.Context())
 		switch r.URL.Path {
 		case "/external":
 			http.Redirect(w, r, signed, http.StatusFound)
@@ -118,7 +186,7 @@ func TestDownloadRequestID(t *testing.T) {
 		default:
 			w.WriteHeader(503)
 		}
-	}))
+	})))
 	defer api.Close()
 	client := NewAPIClient(api.URL, "", "")
 	client.HTTPClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {

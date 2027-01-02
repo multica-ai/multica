@@ -94,7 +94,7 @@ type HTTPError struct {
 	// 429 shows it so the caller knows how long to wait; the CLI never
 	// retries on its own.
 	RetryAfter int
-	requestID  string // Only a CLI-generated ID sent on the failing request.
+	requestID  string // A validated server ID, or the CLI ID sent to an older server.
 }
 
 func (e *HTTPError) Error() string {
@@ -121,7 +121,7 @@ func newHTTPError(method, path string, resp *http.Response) *HTTPError {
 		Body:       strings.TrimSpace(string(data)),
 		TaskScoped: RequestUsedTaskToken(resp),
 		RetryAfter: retryAfterSeconds(resp.Header.Get("Retry-After")),
-		requestID:  sentRequestID(resp.Request),
+		requestID:  diagnosticRequestID(resp),
 	}
 }
 
@@ -354,6 +354,24 @@ func sentRequestID(req *http.Request) string {
 		return ""
 	}
 	return id
+}
+
+// Only API requests stamped by the CLI may use a response's request ID.
+// Accept a single canonical UUIDv4 so diagnostics cannot contain arbitrary
+// response text. Older servers do not return an ID; keep their sent ID.
+func diagnosticRequestID(resp *http.Response) string {
+	sent := sentRequestID(resp.Request)
+	if sent == "" {
+		return ""
+	}
+	values := resp.Header.Values(requestIDHeader)
+	if len(values) == 1 {
+		id, err := uuid.Parse(values[0])
+		if err == nil && id.Version() == 4 && id.Variant() == uuid.RFC4122 && id.String() == values[0] {
+			return values[0]
+		}
+	}
+	return sent
 }
 
 // GetJSON performs a GET request and decodes the JSON response.

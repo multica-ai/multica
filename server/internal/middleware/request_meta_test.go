@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
+	"github.com/google/uuid"
 	"github.com/multica-ai/multica/server/internal/auth"
 )
 
@@ -22,7 +23,8 @@ func TestRequestMetadata_ResolvesClientAndGeneratesRequestID(t *testing.T) {
 	req.RemoteAddr = "10.0.0.1:9000"
 	req.Header.Set("X-Forwarded-For", "1.1.1.1, 198.51.100.42")
 	req.Header.Set("X-Request-Id", "client-chosen-id")
-	h.ServeHTTP(httptest.NewRecorder(), req)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
 
 	if gotMeta == nil {
 		t.Fatal("request metadata missing from context")
@@ -32,6 +34,12 @@ func TestRequestMetadata_ResolvesClientAndGeneratesRequestID(t *testing.T) {
 	}
 	if gotID == "" || gotID == "client-chosen-id" {
 		t.Fatalf("request id = %q, want a server-generated id", gotID)
+	}
+	if id, err := uuid.Parse(gotID); err != nil || id.Version() != 4 || id.Variant() != uuid.RFC4122 || id.String() != gotID {
+		t.Fatalf("request id = %q, want a canonical UUIDv4", gotID)
+	}
+	if values := w.Header().Values("X-Request-ID"); len(values) != 1 || values[0] != gotID {
+		t.Fatalf("response request IDs = %v, want only %q", values, gotID)
 	}
 }
 

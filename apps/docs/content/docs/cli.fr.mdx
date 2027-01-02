@@ -554,7 +554,15 @@ Les fichiers de configuration du CLI contiennent des jetons qui permettent d'acc
 
 Les tableaux ci-dessous couvrent toutes les commandes de premier niveau actuelles, regroupées comme le CLI lui-même les regroupe. Toutes les commandes acceptent les options globales `--server-url`, `--workspace-id`, `--profile` et `--debug`. `--output` est déclarée commande par commande, et le format par défaut varie : les commandes `list` affichent par défaut un tableau, tandis que les commandes `get` et `create` renvoient le plus souvent du JSON. Les options complètes sont définies par `multica <command> --help`.
 
-En cas d’erreur HTTP 401, 403 ou 5xx de l’API, partagez uniquement le diagnostic en fin de message, par exemple `(HTTP 401, request_id=…)`, s’il est présent. Un proxy peut modifier l’identifiant généré par le CLI. Les journaux du serveur peuvent donc afficher un autre identifiant. Évitez de publier la sortie de `--debug`, qui peut contenir des chemins d’URL et des corps de réponse.
+### Diagnostiquer les erreurs de connexion
+
+Le message générique du CLI indiquant que la session a expiré ou que vous n’êtes pas connecté correspond à HTTP 401. Un jeton absent, expiré ou révoqué peut produire la même réponse. HTTP 403 indique un refus d’accès et 5xx une erreur du serveur.
+
+Pour un compte personnel, lancez `multica auth status` dans le même environnement, avec le même serveur et le même profil. Si `MULTICA_TOKEN` est non vide, sa valeur remplace le jeton enregistré. Lisez le message même si le code de sortie est zéro. Gardez-le confidentiel car il peut contenir des caractères du jeton. Si un jeton de tâche est refusé, arrêtez-vous et attendez que l’environnement d’exécution en fournisse un nouveau. N’utilisez jamais de jeton personnel à sa place.
+
+Une vérification réussie plus tard confirme uniquement l’accès à cet instant. Pour comprendre l’échec initial, notez l’heure UTC et la version du CLI au moment de l’incident et demandez à l’administrateur de rechercher l’identifiant de requête dans les journaux du serveur.
+
+En cas d’erreur HTTP 401, 403 ou 5xx de l’API, partagez uniquement le diagnostic en fin de message, par exemple `(HTTP 401, request_id=…)`, s’il est présent. Le CLI affiche en priorité l’identifiant de requête renvoyé par le serveur. Si un ancien serveur ne le renvoie pas ou si un proxy le modifie, il peut différer de celui des journaux du serveur. Évitez de publier la sortie de `--debug`, qui peut contenir des chemins d’URL et des corps de réponse.
 
 ### Pièces jointes de tâche
 
