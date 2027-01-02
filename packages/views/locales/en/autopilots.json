@@ -324,6 +324,8 @@
     "section_assignee": "Assignee",
     "select_agent": "Select agent",
     "select_assignee": "Select agent or squad",
+    "parent_hint": "Issues inherit the parent’s project unless you choose another project.",
+    "parent_unavailable": "Parent unavailable",
     "section_project": "Project",
     "project_hint": "Also sets where runs execute — the project's repository or local directory",
     "no_project": "No project",

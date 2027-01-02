@@ -323,6 +323,8 @@
     "section_assignee": "執行方",
     "select_agent": "選擇 AI 代理",
     "select_assignee": "選擇 AI 代理或小隊",
+    "parent_hint": "未指定專案時，新任務會繼承父任務的專案。",
+    "parent_unavailable": "父任務無法使用",
     "section_project": "關聯專案",
     "project_hint": "同時決定執行時的執行環境 —— 該專案的倉庫或本地目錄",
     "no_project": "不關聯專案",

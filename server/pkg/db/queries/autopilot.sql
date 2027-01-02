@@ -13,6 +13,7 @@
 -- nullability through a scalar subquery; the handler maps '' back to omitted.
 SELECT
   sqlc.embed(a),
+  parent.project_id AS parent_project_id,
   (
     SELECT array_agg(DISTINCT t.kind ORDER BY t.kind)
     FROM autopilot_trigger t
@@ -32,6 +33,7 @@ SELECT
     LIMIT 1
   ), '')::text AS last_run_status
 FROM autopilot a
+LEFT JOIN issue parent ON parent.id = a.parent_issue_id AND parent.workspace_id = a.workspace_id
 WHERE a.workspace_id = $1
   AND (
     (sqlc.narg('status')::text IS NULL AND a.status <> 'archived')
@@ -55,17 +57,30 @@ SELECT * FROM autopilot
 WHERE id = $1 AND workspace_id = $2
 FOR UPDATE;
 
+-- name: LockAutopilotParent :one
+-- Stabilize the parent's project and existence until the child is visible.
+SELECT project_id FROM issue
+WHERE id = $1 AND workspace_id = $2
+FOR SHARE;
+
+-- name: LockAutopilotProjectMembers :exec
+-- Hold any grants used by RunMayReadProjects until the write commits.
+SELECT user_id FROM project_member
+WHERE workspace_id = $1 AND project_id = ANY(sqlc.arg(project_ids)::uuid[])
+  AND user_id = ANY(sqlc.arg(user_ids)::uuid[])
+FOR SHARE;
+
 -- name: CreateAutopilot :one
 -- Takes the workspace write fence (see LockWorkspaceForDelete).
 INSERT INTO autopilot (
     workspace_id, title, description, assignee_type, assignee_id,
-    status, execution_mode, issue_title_template, project_id,
+    status, execution_mode, issue_title_template, project_id, parent_issue_id,
     target_chat_session_id, quiet_hours,
     created_by_type, created_by_id
 )
 SELECT
     $1, $2, sqlc.narg('description'), $3, $4,
-    $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'),
+    $5, $6, sqlc.narg('issue_title_template'), sqlc.narg('project_id'), sqlc.narg('parent_issue_id'),
     sqlc.narg('target_chat_session_id'), sqlc.narg('quiet_hours')::jsonb,
     $7, $8
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $1 FOR KEY SHARE)
@@ -85,6 +100,7 @@ UPDATE autopilot SET
     execution_mode = COALESCE(sqlc.narg('execution_mode'), execution_mode),
     issue_title_template = sqlc.narg('issue_title_template'),
     project_id = sqlc.narg('project_id'),
+    parent_issue_id = sqlc.narg('parent_issue_id'),
     target_chat_session_id = sqlc.narg('target_chat_session_id'),
     quiet_hours = CASE
       WHEN @quiet_hours_set::boolean THEN sqlc.narg('quiet_hours')::jsonb

@@ -22,6 +22,12 @@ Execution modes:
 - `run_only` starts an agent run directly. No issue is created; any durable
   report location has to come from the run prompt or other instructions.
 
+For `create_issue`, `autopilot create` and `update` accept `--parent-issue <issue-key-or-uuid>`.
+The platform links the child on insert, before the agent starts. Without an
+explicit project the child inherits its parent's project. A missing or inaccessible
+parent skips creation. Omit the flag on update to keep the parent or pass
+`--parent-issue ""` to clear it, including when switching to `run_only`.
+
 `issue-title-template` only supports `{{date}}`. Do not invent `{{trigger_id}}`,
 `{{branch}}`, or other variables.
 

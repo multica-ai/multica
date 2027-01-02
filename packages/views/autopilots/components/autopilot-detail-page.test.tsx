@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Autopilot, AutopilotRun, AutopilotTrigger } from "@multica/core/types";
@@ -45,6 +45,12 @@ vi.mock("@multica/core/autopilots/mutations", () => ({
   useCreateAutopilotTrigger: () => ({ mutateAsync: vi.fn() }),
   useDeleteAutopilotTrigger: () => ({ mutateAsync: vi.fn() }),
   useRotateAutopilotTriggerWebhookToken: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+vi.mock("@multica/core/issues/queries", () => ({
+  issueDetailOptions: (_ws: string, id: string) => ({
+    queryKey: ["issue", id],
+    queryFn: async () => ({ id, title: "Reports", identifier: "OPS-42" }),
+  }),
 }));
 vi.mock("@multica/core/projects/queries", () => ({
   projectDetailOptions: () => ({ queryKey: ["project"], queryFn: async () => null }),
@@ -153,6 +159,8 @@ function mount() {
   );
 }
 
+afterEach(cleanup);
+
 beforeEach(() => {
   update.mockReset();
   runNow.mockReset();
@@ -204,6 +212,13 @@ describe("AutopilotDetailPage", () => {
     expect(await screen.findByRole("menuitem", { name: "Copy link" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Delete autopilot" })).toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
+  });
+
+  it("shows a parent to readers without offering to change it", async () => {
+    detail.autopilot = makeAutopilot({ parent_issue_id: "parent", can_write: false });
+    mount();
+    expect(await screen.findByText("OPS-42 Reports")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Remove parent issue/ })).toBeNull();
   });
 
   it("pauses from the panel's status switch", async () => {

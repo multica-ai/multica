@@ -23,6 +23,10 @@ import (
 // A request that keeps requestReads resolves it once; a failed lookup is not
 // kept.
 func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectaccess.Hidden, error) {
+	return hiddenProjectsWithQueries(r, h.Queries, workspaceID)
+}
+
+func hiddenProjectsWithQueries(r *http.Request, q *db.Queries, workspaceID string) (projectaccess.Hidden, error) {
 	wsUUID, err := util.ParseUUID(workspaceID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
@@ -31,7 +35,7 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	if hidden, ok := reads.get(wsUUID); ok {
 		return hidden, nil
 	}
-	hidden, err := h.resolveHiddenProjects(r, wsUUID, workspaceID)
+	hidden, err := resolveHiddenProjects(r, q, wsUUID, workspaceID)
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
@@ -39,54 +43,62 @@ func (h *Handler) hiddenProjects(r *http.Request, workspaceID string) (projectac
 	return hidden, nil
 }
 
-func (h *Handler) resolveHiddenProjects(r *http.Request, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
+func resolveHiddenProjects(r *http.Request, q *db.Queries, wsUUID pgtype.UUID, workspaceID string) (projectaccess.Hidden, error) {
 	ctx := r.Context()
 	userID := requestUserID(r)
-	actorType, actorID := h.resolveActor(r, userID, workspaceID)
+	actorType, actorID := resolveActorWithQueries(r, q, userID, workspaceID)
 	if actorType == "agent" {
-		return h.hiddenProjectsForAgentRun(ctx, wsUUID, actorID, r.Header.Get("X-Task-ID"))
+		return hiddenProjectsForAgentRunWithQueries(ctx, q, wsUUID, actorID, r.Header.Get("X-Task-ID"))
 	}
 	userUUID, err := util.ParseUUID(userID)
 	if err != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID)
+		return projectaccess.ForPrincipals(ctx, q, wsUUID)
 	}
 	if m, ok := ctxMember(ctx); ok && m.WorkspaceID == wsUUID && m.UserID == userUUID {
-		return projectaccess.ForMember(ctx, h.Queries, m)
+		return projectaccess.ForMember(ctx, q, m)
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, wsUUID, userUUID)
+	return projectaccess.ForPrincipals(ctx, q, wsUUID, userUUID)
 }
 
 func (h *Handler) hiddenProjectsForAgentRun(ctx context.Context, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
+	return hiddenProjectsForAgentRunWithQueries(ctx, h.Queries, workspaceID, agentID, taskID)
+}
+
+func hiddenProjectsForAgentRunWithQueries(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, agentID, taskID string) (projectaccess.Hidden, error) {
 	// Most workspaces have no private project; skip the run lookups there.
-	if private, err := h.Queries.ListPrivateProjectIDs(ctx, workspaceID); err != nil || len(private) == 0 {
+	if private, err := q.ListPrivateProjectIDs(ctx, workspaceID); err != nil || len(private) == 0 {
 		return projectaccess.Hidden{}, err
 	}
 	agentUUID, agentErr := util.ParseUUID(agentID)
 	taskUUID, taskErr := util.ParseUUID(taskID)
 	if agentErr != nil || taskErr != nil {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
-	task, err := h.Queries.GetAgentTask(ctx, taskUUID)
+	task, err := q.GetAgentTask(ctx, taskUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
-	agent, err := h.Queries.GetAgent(ctx, agentUUID)
+	agent, err := q.GetAgent(ctx, agentUUID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID)
+		return projectaccess.ForPrincipals(ctx, q, workspaceID)
 	}
 	if err != nil {
 		return projectaccess.Hidden{}, err
 	}
-	return projectaccess.ForPrincipals(ctx, h.Queries, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
+	return projectaccess.ForPrincipals(ctx, q, workspaceID, projectaccess.RunPrincipals(task, agent.OwnerID)...)
 }
 
 // requestHiddenProjects is hiddenProjects for handlers: it writes a 500 and
 // returns ok=false when access cannot be resolved, so callers fail closed.
 func (h *Handler) requestHiddenProjects(w http.ResponseWriter, r *http.Request, workspaceID string) (projectaccess.Hidden, bool) {
-	hidden, err := h.hiddenProjects(r, workspaceID)
+	return requestHiddenProjectsWithQueries(w, r, h.Queries, workspaceID)
+}
+
+func requestHiddenProjectsWithQueries(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID string) (projectaccess.Hidden, bool) {
+	hidden, err := hiddenProjectsWithQueries(r, q, workspaceID)
 	if err != nil {
 		writeProjectAccessError(w, r, workspaceID, err)
 		return projectaccess.Hidden{}, false
@@ -127,17 +139,22 @@ func (h *Handler) requireProjectVisible(w http.ResponseWriter, r *http.Request, 
 // requireIssueIDVisible is requireProjectVisible for objects that carry only
 // an issue id (comments, attachments, reactions).
 func (h *Handler) requireIssueIDVisible(w http.ResponseWriter, r *http.Request, workspaceID string, issueID pgtype.UUID, status int, notFoundMsg string) bool {
+	return requireIssueIDVisibleWithQueries(w, r, h.Queries, workspaceID, issueID, status, notFoundMsg)
+}
+
+// Use the same connection for the caller's visibility and the issue's project.
+func requireIssueIDVisibleWithQueries(w http.ResponseWriter, r *http.Request, q *db.Queries, workspaceID string, issueID pgtype.UUID, status int, notFoundMsg string) bool {
 	if !issueID.Valid {
 		return true
 	}
-	hidden, ok := h.requestHiddenProjects(w, r, workspaceID)
+	hidden, ok := requestHiddenProjectsWithQueries(w, r, q, workspaceID)
 	if !ok {
 		return false
 	}
 	if hidden.Empty() {
 		return true
 	}
-	projectID, err := h.Queries.GetIssueProjectID(r.Context(), issueID)
+	projectID, err := q.GetIssueProjectID(r.Context(), issueID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true
 	}
