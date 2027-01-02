@@ -590,6 +590,20 @@ func TestWebhook_UninstallReturnsWorkspaceForBroadcast(t *testing.T) {
 	}
 }
 
+func queueAssignmentForPRTest(t *testing.T, issueID, status string) string {
+	t.Helper()
+	agent := dbfx.Agent(t, "PR assignee", dbfx.Runtime(t, "PR runtime"))
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), issueID)
+	updateIssueForTest(t, issueID, map[string]any{
+		"status": status, "assignee_type": "agent", "assignee_id": agent,
+	}).Want(http.StatusOK)
+	taskID, _, ok := queuedTaskFor(t, issueID, agent)
+	if !ok {
+		t.Fatal("expected a queued assignment before merging")
+	}
+	return taskID
+}
+
 // TestWebhook_MergedPR_WaitsForOpenSibling guards the multi-PR case: when an
 // issue is linked to two PRs and only one is merged, the issue must stay in
 // its current status. Only the merge that resolves the LAST in-flight PR
@@ -683,15 +697,17 @@ func TestWebhook_MergedPR_WaitsForOpenSibling(t *testing.T) {
 		t.Fatalf("expected 2 linked PRs, got %d", len(linked))
 	}
 
-	// Merge PR A. Issue must stay in_progress because PR B is still open.
+	// The review is still needed while PR B is open.
+	review := queueAssignmentForPRTest(t, created.ID, "in_review")
 	fire(t, "repo-a", 1, true)
 	issueAfterA, err := testHandler.Queries.GetIssue(ctx, parseUUID(created.ID))
 	if err != nil {
 		t.Fatalf("GetIssue: %v", err)
 	}
-	if issueAfterA.Status != "in_progress" {
-		t.Errorf("issue should stay in_progress while sibling PR is open, got %q", issueAfterA.Status)
+	if issueAfterA.Status != "in_review" {
+		t.Errorf("issue should stay in_review while sibling PR is open, got %q", issueAfterA.Status)
 	}
+	wantRunStatus(t, "review while a PR is open", review, "queued")
 
 	// Now merge PR B. Issue should advance to done — last sibling resolved.
 	fire(t, "repo-b", 2, true)
@@ -702,6 +718,7 @@ func TestWebhook_MergedPR_WaitsForOpenSibling(t *testing.T) {
 	if issueAfterB.Status != "done" {
 		t.Errorf("expected issue 'done' after every linked PR merged, got %q", issueAfterB.Status)
 	}
+	wantRunStatus(t, "review after the last merge", review, "cancelled")
 }
 
 // firePullRequestWebhook is a shared helper for the multi-PR tests below: it
@@ -1654,6 +1671,7 @@ func TestPRAutoComplete_TargetStatus(t *testing.T) {
 	moved := prAutoCompleteTestIssue(t, "moves to a custom status", installationID)
 	inReview := prAutoCompleteTestIssue(t, "already in review", 0)
 	setWorkspacePRMergeStatusForTest(t, regress.Key)
+	run := queueAssignmentForPRTest(t, moved.ID, "in_progress")
 
 	firePRWebhook(t, secret, installationID, 1, moved.Identifier+": fix", "", "fix/one", "opened")
 	if got := prAutoCompleteStateForTest(t, moved.ID); got.State != prAutoCompleteWaiting || got.TargetStatus != regress.Key || !got.WorkspaceEnabled {
@@ -1662,6 +1680,10 @@ func TestPRAutoComplete_TargetStatus(t *testing.T) {
 	firePRWebhook(t, secret, installationID, 1, moved.Identifier+": fix", "", "fix/one", "merged")
 	if got := issueStatusForTest(t, moved.ID); got != regress.Key {
 		t.Fatalf("status = %q, want %s", got, regress.Key)
+	}
+	wantRunStatus(t, "assignment after merge", run, "queued")
+	if got := taskWorkflowStep(t, run); got != regress.Key {
+		t.Errorf("queued run step = %q, want %q", got, regress.Key)
 	}
 	if got := prAutoCompleteStateForTest(t, moved.ID); got.State != prAutoCompleteAtTarget {
 		t.Fatalf("after the move: auto_complete = %+v, want at_target", got)
