@@ -106,6 +106,8 @@ For a long `list_docs` result, keep `scope` unchanged and pass each `next_offset
 
 Write tools (`mcp:write`): `create_issue`, `update_issue`, `add_comment`, `create_doc`, `edit_doc`.
 
+To make an issue wait for others, pass their UUIDs in `blocked_by`, or set `stage` on sub-issues of the same parent: later stages wait for all earlier ones. In `update_issue`, `blocked_by` adds blockers, `remove_blocked_by` removes them, and `stage: null` clears the stage.
+
 `create_issue` and `update_issue` accept `start_date` and `due_date` in `YYYY-MM-DD` format. In `update_issue`, pass `null` or `""` to clear a date, or omit it to leave it unchanged. When you send `description_edits` with other fields, the edits are applied first. If the second write fails, read the issue again before retrying.
 
 All tool calls enforce your workspace membership, private project/doc access rules, and machine-credential guards. Read-only grants hide write tools from `tools/list` and deny them before touching backend handlers.
