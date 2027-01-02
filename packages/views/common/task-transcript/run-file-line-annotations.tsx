@@ -119,6 +119,14 @@ export function useFileLineAnnotations({
     setComposer({ annotation: entry.annotation, existing: true, lines: entry.lines });
   };
 
+  // A saved note that leaves the draft was sent (from this form, the bar, or a
+  // toast's Retry) or removed elsewhere: its open form has nothing left to edit.
+  const draftAnnotations = value?.annotations;
+  useEffect(() => {
+    if (!composer?.existing || !draftAnnotations) return;
+    if (!draftAnnotations.some((a) => a.id === composer.annotation.id)) closeRef.current();
+  }, [draftAnnotations, composer]);
+
   // The bar's list asks for a note by id: open it here when it is this file's.
   const editRequest = value?.editRequest;
   const placedRef = useRef(placed);
