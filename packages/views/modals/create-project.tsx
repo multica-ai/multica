@@ -85,6 +85,13 @@ import {
   githubRefHasError,
 } from "../projects/components/github-ref-field";
 import {
+  GithubSharingFields,
+  sharingDraft,
+  sharingInvalid,
+  sharingPolicy,
+  type SharingDraft,
+} from "../projects/components/github-sharing-fields";
+import {
   LeadAgentLoadError,
   LeadAgentSelectorList,
   recordRecentLeadAgentId,
@@ -290,6 +297,10 @@ export function CreateProjectModal({
   const [repoSearch, setRepoSearch] = useState("");
   const [customRepoUrl, setCustomRepoUrl] = useState("");
   const [customRepoRef, setCustomRepoRef] = useState("");
+  const [customSharing, setCustomSharing] = useState(() => sharingDraft());
+  const [repoSharing, setRepoSharing] = useState<Record<string, SharingDraft>>(
+    () => draft.repoSharing ?? {},
+  );
   const [editingRefFor, setEditingRefFor] = useState<string | null>(null);
   const workspaceRepos = workspace?.repos ?? [];
   const repoQuery = repoSearch.trim().toLowerCase();
@@ -505,7 +516,7 @@ export function CreateProjectModal({
   // reach the payload with only an inline error to show for it — the server
   // accepts commit ids by design, so nothing downstream would have caught it.
   const hasRejectedRepoRef = selectedRepos.some((url) =>
-    githubRefHasError(repoRefs[url] ?? ""),
+    githubRefHasError(repoRefs[url] ?? "") || sharingInvalid(repoSharing[url]),
   );
 
   const handleSubmit = async () => {
@@ -523,11 +534,12 @@ export function CreateProjectModal({
     if (sourceMode === "repos" && selectedRepos.length > 0) {
       resources = selectedRepos.map((url) => {
         const ref = repoRefs[url]?.trim();
+        const shared = sharingPolicy(repoSharing[url]);
         return {
           resource_type: "github_repo" as const,
           // Omit the key entirely when empty: an absent ref is what "use the
           // default branch" looks like on the wire.
-          resource_ref: ref ? { url, ref } : { url },
+          resource_ref: { url, ...(ref && { ref }), ...(shared && { worktree_shared: shared }) },
         };
       });
     } else if (
@@ -596,7 +608,7 @@ export function CreateProjectModal({
   const addCustomRepo = () => {
     const url = customRepoUrl.trim();
     const ref = customRepoRef.trim();
-    if (!url || githubRefHasError(ref)) return;
+    if (!url || githubRefHasError(ref) || sharingInvalid(customSharing)) return;
     setSelectedRepos((prev) => (prev.includes(url) ? prev : [...prev, url]));
     setRepoRefs((prev) => {
       if (!ref) {
@@ -605,6 +617,8 @@ export function CreateProjectModal({
       }
       return { ...prev, [url]: ref };
     });
+    setRepoSharing((prev) => ({ ...prev, [url]: customSharing }));
+    setCustomSharing(sharingDraft());
     setCustomRepoUrl("");
     setCustomRepoRef("");
   };
@@ -623,6 +637,7 @@ export function CreateProjectModal({
   // typed ahead of time.
   const handleCustomRepoUrlChange = (next: string) => {
     const split = splitGithubUrlRef(next);
+    if (split.url !== customRepoUrl) setCustomSharing(sharingDraft());
     setCustomRepoUrl(split.url);
     if (split.ref) setCustomRepoRef(split.ref);
   };
@@ -748,7 +763,7 @@ export function CreateProjectModal({
                 size="sm"
                 variant="ghost"
                 className="h-6 px-2 text-caption"
-                disabled={!customRepoUrl.trim() || githubRefHasError(customRepoRef)}
+                disabled={!customRepoUrl.trim() || githubRefHasError(customRepoRef) || sharingInvalid(customSharing)}
               >
                 {t(($) => $.create_project.repos_add)}
               </Button>
@@ -760,6 +775,7 @@ export function CreateProjectModal({
                   value={customRepoRef}
                   onChange={setCustomRepoRef}
                 />
+                <GithubSharingFields value={customSharing} onChange={setCustomSharing} />
               </CollapsibleContent>
             </Collapsible>
           </form>
@@ -815,6 +831,10 @@ export function CreateProjectModal({
                         onChange={(next) => setRepoRef(url, next)}
                         onSubmit={() => setEditingRefFor(null)}
                         autoFocus
+                      />
+                      <GithubSharingFields
+                        value={repoSharing[url] ?? sharingDraft()}
+                        onChange={(next) => setRepoSharing((prev) => ({ ...prev, [url]: next }))}
                       />
                     </div>
                   )}
@@ -959,6 +979,7 @@ export function CreateProjectModal({
         folderId,
         selectedRepos,
         repoRefs,
+        repoSharing,
         sourceMode,
         selectedLocalPath,
         selectedLocalLabel,

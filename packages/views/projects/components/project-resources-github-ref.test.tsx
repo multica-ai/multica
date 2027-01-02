@@ -202,6 +202,50 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
     });
   });
 
+  it("edits sharing without changing the branch and blocks path escapes", async () => {
+    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
+    const paths = screen.getByLabelText("Shared directories");
+    const save = screen.getByRole("button", { name: "Save" });
+    fireEvent.change(paths, { target: { value: "../escape" } });
+    expect(save).toBeDisabled();
+    fireEvent.change(paths, { target: { value: "deps, web/deps" } });
+    fireEvent.change(screen.getByLabelText("Retention"), { target: { value: "0" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(updateMock).toHaveBeenCalledWith({
+      resourceId: "res-1",
+      data: {
+        resource_ref: {
+          ...PINNED.resource_ref,
+          worktree_shared: { paths: ["deps", "web/deps"], ttl: "0" },
+        },
+      },
+    }));
+  });
+
+  it("can clear sharing on an existing resource while keeping its sparse checkout", async () => {
+    const settings = {
+      worktree_shared: { paths: ["deps"], ttl: "24h" },
+      sparse_paths: ["web"],
+    };
+    const original = PINNED.resource_ref;
+    PINNED.resource_ref = { ...original, ...settings };
+    try {
+      renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+      fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
+      const paths = screen.getByLabelText("Shared directories");
+      expect(paths).toHaveValue("deps");
+      fireEvent.change(paths, { target: { value: "" } });
+      fireEvent.change(screen.getByLabelText("Retention"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(updateMock).toHaveBeenCalledTimes(1));
+      const sent = JSON.parse(JSON.stringify(updateMock.mock.calls[0]?.[0]));
+      expect(sent.data.resource_ref).toEqual({ ...original, sparse_paths: ["web"] });
+    } finally {
+      PINNED.resource_ref = original;
+    }
+  });
+
   it("saves a new ref while preserving the rest of the stored ref", async () => {
     renderWithI18n(<ProjectResourcesSection projectId="p1" />);
 

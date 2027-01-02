@@ -32,9 +32,12 @@ type MaterializeOptions struct {
 	// repo cache worktrees).
 	CowSourceDir string
 	// SharedSourceDir is the source directory for explicit `shared` symlink
-	// entries (e.g. gitRoot for local_directory, or a daemon-managed `.shared`
-	// directory for bare repo caches).
+	// entries in local_directory worktrees.
 	SharedSourceDir string
+	// Config and SharedSource allow the repository cache to merge a resource
+	// policy once and resolve each eligible directory to its own partition.
+	Config       *Config
+	SharedSource func(rel string) string
 	// DisableCoW forces the bounded-copy fallback (used in tests and on
 	// configurations that explicitly opt out of CoW cloning).
 	DisableCoW bool
@@ -55,7 +58,8 @@ type MaterializeResult struct {
 }
 
 type linksManifest struct {
-	Paths []string `json:"paths"`
+	Paths   []string          `json:"paths"`
+	Targets map[string]string `json:"targets,omitempty"`
 }
 
 // Materialize populates configured gitignored paths into opts.WorktreeDir.
@@ -71,7 +75,13 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 		logger = slog.Default()
 	}
 
-	cfg, err := LoadConfig(opts.WorktreeDir)
+	var cfg Config
+	var err error
+	if opts.Config != nil {
+		cfg = *opts.Config
+	} else {
+		cfg, err = LoadConfig(opts.WorktreeDir)
+	}
 	if err != nil {
 		logger.Warn("worktreemat: failed to load config; skipping materialization",
 			"worktree", opts.WorktreeDir,
@@ -91,56 +101,45 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 	resolvedDstRoot := resolvePathBestEffort(absDstRoot)
 
 	// 1. Explicit shared links (symlink / Windows junction).
-	if opts.SharedSourceDir != "" && len(cfg.Shared) > 0 {
-		absSharedRoot, err := filepath.Abs(opts.SharedSourceDir)
-		if err == nil {
-			resolvedSharedRoot := resolvePathBestEffort(filepath.Clean(absSharedRoot))
-			for _, rel := range cfg.Shared {
-				if ctx.Err() != nil {
-					break
-				}
-				src := filepath.Join(absSharedRoot, filepath.FromSlash(rel))
-				srcInfo, statErr := os.Lstat(src)
-				if statErr != nil || isLinkMode(srcInfo.Mode()) {
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				if !canMaterializePath(ctx, absDstRoot, rel, srcInfo.IsDir()) {
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				if !isStrictlyWithin(resolvedSharedRoot, resolvePathBestEffort(src)) {
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				dst := filepath.Join(absDstRoot, filepath.FromSlash(rel))
-				if _, existsErr := os.Lstat(dst); existsErr == nil {
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				if err := ensureSafeParentDir(absDstRoot, resolvedDstRoot, filepath.Dir(dst)); err != nil {
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				if err := createSharedLink(src, dst, srcInfo.IsDir()); err != nil {
-					logger.Warn("worktreemat: create shared link failed",
-						"path", rel,
-						"error", err,
-					)
-					res.Skipped = append(res.Skipped, rel)
-					continue
-				}
-				res.Linked = append(res.Linked, rel)
+	targets := make(map[string]string)
+	for _, rel := range cfg.Shared {
+		if ctx.Err() != nil {
+			break
+		}
+		if opts.SharedSource == nil && opts.SharedSourceDir == "" {
+			break
+		}
+		src := sharedSource(ctx, opts, absDstRoot, rel)
+		info, statErr := os.Lstat(src)
+		if statErr != nil || isLinkMode(info.Mode()) || opts.SharedSource != nil && !info.IsDir() {
+			res.Skipped = append(res.Skipped, rel)
+			continue
+		}
+		dst := filepath.Join(absDstRoot, filepath.FromSlash(rel))
+		if err := ensureSafeParentDir(absDstRoot, resolvedDstRoot, filepath.Dir(dst)); err != nil {
+			res.Skipped = append(res.Skipped, rel)
+			continue
+		}
+		// Record intent first. After a crash a reset can still identify the
+		// exact link without removing any unrelated symlink at the same path.
+		if opts.SharedSource != nil {
+			targets[rel] = src
+			if err := writeLinksManifest(context.WithoutCancel(ctx), absDstRoot, linksManifest{Paths: append(res.Linked, rel), Targets: targets}); err != nil {
+				return res, err
 			}
 		}
+		if err := createSharedLink(src, dst, info.IsDir()); err != nil {
+			delete(targets, rel)
+			logger.Warn("worktreemat: create shared link failed", "path", rel, "error", err)
+			res.Skipped = append(res.Skipped, rel)
+			continue
+		}
+		res.Linked = append(res.Linked, rel)
+		targets[rel] = src
 	}
-
-	if len(res.Linked) > 0 {
-		if err := writeLinksManifest(context.WithoutCancel(ctx), absDstRoot, res.Linked); err != nil {
-			logger.Warn("worktreemat: failed to write links manifest",
-				"worktree", absDstRoot,
-				"error", err,
-			)
+	if len(res.Linked) > 0 && opts.SharedSource == nil {
+		if err := writeLinksManifest(context.WithoutCancel(ctx), absDstRoot, linksManifest{Paths: res.Linked}); err != nil {
+			logger.Warn("worktreemat: failed to write links manifest", "worktree", absDstRoot, "error", err)
 		}
 	}
 
@@ -239,6 +238,90 @@ func Materialize(ctx context.Context, opts MaterializeOptions) (MaterializeResul
 	}
 
 	return res, nil
+}
+
+func sharedSource(ctx context.Context, opts MaterializeOptions, root, rel string) string {
+	dst := filepath.Join(root, filepath.FromSlash(rel))
+	if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if opts.SharedSource != nil {
+		if !canMaterializePath(ctx, root, rel, true) {
+			return ""
+		}
+		return opts.SharedSource(rel)
+	}
+	base, err := filepath.Abs(opts.SharedSourceDir)
+	if err != nil {
+		return ""
+	}
+	src := filepath.Join(base, filepath.FromSlash(rel))
+	info, err := os.Lstat(src)
+	if err != nil || !canMaterializePath(ctx, root, rel, info.IsDir()) || !isStrictlyWithin(resolvePathBestEffort(base), resolvePathBestEffort(src)) {
+		return ""
+	}
+	return src
+}
+
+// UnlinkRecordedLinks runs only when resetting a checkout. A kept checkout,
+// an unrecorded symlink or a link replaced by the user must survive intact.
+func UnlinkRecordedLinks(ctx context.Context, root, legacyRoot string) error {
+	path := resolveLinksManifestPath(ctx, root)
+	if path == "" {
+		return fmt.Errorf("resolve worktree links manifest")
+	}
+	if fi, err := os.Lstat(path); err == nil && (!fi.Mode().IsRegular() || fi.Size() > 1<<20) {
+		return os.ErrInvalid
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var m linksManifest
+	if err := json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	for _, rel := range m.Paths {
+		src := m.Targets[rel]
+		// Pre-partition manifests only stored paths. Their only possible
+		// source in a repository checkout was the sibling .shared directory.
+		if src == "" {
+			src = filepath.Join(legacyRoot, filepath.FromSlash(rel))
+		}
+
+		if err := removeRecordedLink(root, rel, src); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
+}
+
+func removeRecordedLink(root, rel, src string) error {
+	if norm, ok := NormalizeRelativePath(rel); !ok || norm != rel || !pathInsideRootWithoutLinkTraversal(root, rel) {
+		return nil
+	}
+	dst := filepath.Join(root, filepath.FromSlash(rel))
+	info, err := os.Lstat(dst)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !isLinkMode(info.Mode()) {
+		return nil
+	}
+	target, err := os.Readlink(dst)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(target) != filepath.Clean(src) {
+		return nil
+	}
+	return os.Remove(dst)
 }
 
 // UnlinkMaterializedLinks safely unlinks every shared link recorded for
@@ -408,16 +491,28 @@ func resolveLinksManifestPath(ctx context.Context, worktreeRoot string) string {
 	return filepath.Join(gitDir, linksManifestFileName)
 }
 
-func writeLinksManifest(ctx context.Context, worktreeRoot string, paths []string) error {
+func writeLinksManifest(ctx context.Context, worktreeRoot string, manifest linksManifest) error {
 	manifestPath := resolveLinksManifestPath(ctx, worktreeRoot)
 	if manifestPath == "" {
 		return errors.New("could not resolve git dir for links manifest")
 	}
-	data, err := json.Marshal(linksManifest{Paths: paths})
+	data, err := json.Marshal(manifest)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(manifestPath, data, 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(manifestPath), ".links-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), manifestPath)
 }
 
 func resolvePathBestEffort(p string) string {

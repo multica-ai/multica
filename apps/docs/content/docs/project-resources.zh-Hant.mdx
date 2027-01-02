@@ -46,6 +46,20 @@ import { LocalDirModeDemo } from "@/components/demos/local-dir-mode-demo";
 
 對於大型 monorepo，可選擇設定 Git cone 模式稀疏簽出（`sparse_paths`），讓 worktree 只檢出指定的儲存庫相對目錄（及根目錄檔案）。透過 `multica repo add <url> --sparse-paths <dir1,dir2>`（`--clear-sparse-paths` 清除）設定工作區預設值，透過 `multica project resource add/update --sparse-paths <dir1,dir2>`（`update --clear-sparse-paths` 清除）設定專案覆寫，或在單次簽出時傳入 `multica repo checkout <url> --sparse-paths <dir1,dir2>` 或 `--no-sparse`。優先順序為：`--no-sparse` > CLI `--sparse-paths` > 專案 `github_repo.sparse_paths` > 工作區 `repos[].sparse_paths` > 完整簽出。`--no-sparse` 僅對全新簽出生效（例如任務中首次簽出，或搭配會捨棄未提交變更的 `--fresh`）；保留既有簽出目錄時會維持原稀疏範圍。AI 代理可在不捨棄變更的情況下按需執行 `git -C <path> sparse-checkout add <dir>` 擴展目錄，或執行 `git -C <path> sparse-checkout disable` 展開完整儲存庫。
 
+### 共用已安裝的相依套件
+
+新增儲存庫或編輯起始分支時，填入 Git 忽略的目錄，以逗號分隔。只有彼此信任的任務才適合共用可寫入的檔案。資源設定按路徑優先，其餘路徑沿用儲存庫設定。清空兩個欄位或使用 `--clear-shared-paths` 可移除覆寫設定。
+
+```bash
+multica project resource update <project-id> <resource-id> --ref main --shared-paths node_modules,web/deps --shared-ttl 72h
+```
+
+首次簽出不會安裝相依套件。照常安裝後，請保留工作樹。後續簽出可複製一次相符的套件，再透過連結於同一工作區重複使用。快取依儲存庫、解析後的分支（含預設分支）、根目錄鎖定檔和路徑隔離。保留原狀的工作樹不受影響。
+
+首次複製預設上限為 2 GiB、50,000 項。可在資源 JSON 中設定 `worktree_shared.copy_budget.max_entries` 或 `max_bytes`。系統會略過缺失、不安全或超出預算的來源。
+
+僅回收已到期且無使用中連結的受管副本。資源保留時間可覆寫預設值，填 `0` 永久保留。
+
 ## 新增本地目錄
 
 新增本地目錄的介面只在 Desktop 中提供，因為瀏覽器不能選擇電腦上的資料夾。

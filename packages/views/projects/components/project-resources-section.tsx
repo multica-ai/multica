@@ -84,6 +84,13 @@ import {
   type WorktreeUnavailableReason,
 } from "./local-directory-mode-options";
 import { GithubRefField, githubRefHasError } from "./github-ref-field";
+import {
+  GithubSharingFields,
+  sharingDraft,
+  sharingInvalid,
+  sharingPolicy,
+  type SharingDraft,
+} from "./github-sharing-fields";
 import { localDirectoryLabel } from "./local-directory-label";
 import {
   buildRuntimeMachines,
@@ -356,13 +363,14 @@ function AddResourceMenu({
         ? t(($) => $.resources.add_local_exists)
         : null;
 
-  const attachRepo = async (url: string, ref?: string) => {
+  const attachRepo = async (url: string, ref?: string, sharing?: SharingDraft) => {
+    const shared = sharingPolicy(sharing);
     try {
       await createResource.mutateAsync({
         resource_type: "github_repo",
         // Omit the key entirely when empty rather than sending "": an absent
         // ref is what "use the default branch" looks like on the wire.
-        resource_ref: ref ? { url, ref } : { url },
+        resource_ref: { url, ...(ref && { ref }), ...(shared && { worktree_shared: shared }) },
       });
       toast.success(t(($) => $.resources.toast_attached));
       setRepoOpen(false);
@@ -880,20 +888,22 @@ function AddRepositoryPanel({
   workspaceRepos: { url: string; description?: string | null }[];
   attachedUrls: Set<string>;
   busy: boolean;
-  onAttach: (url: string, ref?: string) => Promise<void>;
+  onAttach: (url: string, ref?: string, sharing?: SharingDraft) => Promise<void>;
 }) {
   const { t } = useT("projects");
   const [query, setQuery] = useState("");
   const [ref, setRef] = useState("");
+  const [sharing, setSharing] = useState(() => sharingDraft());
   const [submitting, setSubmitting] = useState(false);
   const isUrl = looksLikeRepoUrl(query);
-  const refInvalid = isUrl && githubRefHasError(ref);
+  const refInvalid = isUrl && (githubRefHasError(ref) || sharingInvalid(sharing));
 
   // Someone who wants a branch copies it out of the address bar, so a pasted
   // .../tree/<branch> URL is split into its two halves rather than stored
   // whole as a clone URL that does not exist. Changing the URL also replaces
   // the branch field, so a plain clone URL cannot inherit the previous ref.
   const handleQueryChange = (next: string) => {
+    setSharing(sharingDraft());
     if (!looksLikeRepoUrl(next)) {
       setQuery(next);
       setRef("");
@@ -909,7 +919,7 @@ function AddRepositoryPanel({
     if (!url || refInvalid || submitting) return;
     setSubmitting(true);
     try {
-      await onAttach(url, ref.trim() || undefined);
+      await onAttach(url, ref.trim() || undefined, sharing);
     } finally {
       setSubmitting(false);
     }
@@ -954,6 +964,7 @@ function AddRepositoryPanel({
             onChange={setRef}
             onSubmit={() => void submitUrl()}
           />
+          <GithubSharingFields value={sharing} onChange={setSharing} />
           <Button
             size="sm"
             className="w-full"
@@ -1046,13 +1057,15 @@ function GithubRefChip({ resource, readOnly }: { resource: GithubResource; readO
   const [draft, setDraft] = useState(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const invalid = githubRefHasError(draft);
+  const [sharing, setSharing] = useState(() => sharingDraft(ref.worktree_shared));
+  const invalid = githubRefHasError(draft) || sharingInvalid(sharing);
 
   const handleOpenChange = (next: boolean) => {
     if (saving) return;
     setOpen(next);
     if (next) {
       setDraft(current);
+      setSharing(sharingDraft(ref.worktree_shared));
       setError(null);
     }
   };
@@ -1060,7 +1073,10 @@ function GithubRefChip({ resource, readOnly }: { resource: GithubResource; readO
   const save = async () => {
     if (saving || invalid) return;
     const next = draft.trim();
-    if (next === current) {
+    const previous = sharingDraft(ref.worktree_shared);
+    const sharingChanged = sharing.paths !== previous.paths || sharing.ttl !== previous.ttl;
+    const policy = sharingPolicy(sharing);
+    if (next === current && !sharingChanged) {
       setOpen(false);
       return;
     }
@@ -1073,13 +1089,21 @@ function GithubRefChip({ resource, readOnly }: { resource: GithubResource; readO
           // Spread first so the url and any other ref field survive the edit —
           // the server replaces the whole ref, it does not deep-merge. Clearing
           // drops the key, which is how the default branch is restored.
-          resource_ref: next ? { ...ref, ref: next } : { ...ref, ref: undefined },
+          resource_ref: {
+            ...ref,
+            ref: next || undefined,
+            ...(sharingChanged && {
+              worktree_shared: policy && { copy_budget: ref.worktree_shared?.copy_budget, ...policy },
+            }),
+          },
         },
       });
       toast.success(
-        next
-          ? t(($) => $.resources.toast_ref_updated)
-          : t(($) => $.resources.toast_ref_cleared),
+        sharingChanged
+          ? t(($) => $.resources.shared_saved)
+          : next
+            ? t(($) => $.resources.toast_ref_updated)
+            : t(($) => $.resources.toast_ref_cleared),
       );
       setOpen(false);
     } catch (err) {
@@ -1125,6 +1149,7 @@ function GithubRefChip({ resource, readOnly }: { resource: GithubResource; readO
           onSubmit={() => void save()}
           autoFocus
         />
+        <GithubSharingFields value={sharing} onChange={setSharing} />
         {/* The ref is read when a task is claimed, so this is the one thing
             the change does NOT do — and the first thing people worry about. */}
         <p className="text-micro text-muted-foreground">

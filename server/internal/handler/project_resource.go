@@ -87,10 +87,11 @@ func validateAndNormalizeResourceRef(resourceType string, ref json.RawMessage) (
 }
 
 type githubRepoRef struct {
-	URL               string   `json:"url"`
-	DefaultBranchHint string   `json:"default_branch_hint,omitempty"`
-	Ref               string   `json:"ref,omitempty"`
-	SparsePaths       []string `json:"sparse_paths,omitempty"`
+	URL               string               `json:"url"`
+	DefaultBranchHint string               `json:"default_branch_hint,omitempty"`
+	Ref               string               `json:"ref,omitempty"`
+	SparsePaths       []string             `json:"sparse_paths,omitempty"`
+	WorktreeShared    *util.WorktreeShared `json:"worktree_shared,omitempty"`
 }
 
 func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
@@ -115,6 +116,10 @@ func validateGithubRepoRef(ref json.RawMessage) (json.RawMessage, error) {
 		return nil, fmt.Errorf("github_repo: %w", err)
 	}
 	payload.SparsePaths = sparsePaths
+	payload.WorktreeShared, err = payload.WorktreeShared.Normalize()
+	if err != nil {
+		return nil, fmt.Errorf("github_repo: %w", err)
+	}
 	out, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -1166,17 +1171,15 @@ func projectResourcesForClaim(rows []db.ProjectResource) ([]ProjectResourceData,
 			Label:        label,
 		})
 		if row.ResourceType == "github_repo" {
-			var payload struct {
-				URL         string   `json:"url"`
-				Ref         string   `json:"ref,omitempty"`
-				SparsePaths []string `json:"sparse_paths,omitempty"`
-			}
+			var payload githubRepoRef
 			if json.Unmarshal(row.ResourceRef, &payload) == nil && payload.URL != "" {
 				sparsePaths, _ := util.NormalizeSparsePaths(payload.SparsePaths)
+				shared, _ := payload.WorktreeShared.Normalize()
 				repos = append(repos, RepoData{
-					URL:         payload.URL,
-					Ref:         strings.TrimSpace(payload.Ref),
-					SparsePaths: sparsePaths,
+					URL:            payload.URL,
+					Ref:            strings.TrimSpace(payload.Ref),
+					SparsePaths:    sparsePaths,
+					WorktreeShared: shared,
 				})
 			}
 		}

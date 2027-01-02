@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
+	"github.com/multica-ai/multica/server/internal/util"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
 )
@@ -38,10 +39,11 @@ type Runtime struct {
 
 // RepoData holds repository information from the workspace.
 type RepoData struct {
-	URL         string   `json:"url"`
-	Description string   `json:"description,omitempty"`
-	Ref         string   `json:"ref,omitempty"`
-	SparsePaths []string `json:"sparse_paths,omitempty"`
+	URL            string               `json:"url"`
+	Description    string               `json:"description,omitempty"`
+	Ref            string               `json:"ref,omitempty"`
+	SparsePaths    []string             `json:"sparse_paths,omitempty"`
+	WorktreeShared *util.WorktreeShared `json:"worktree_shared,omitempty"`
 }
 
 // ProjectResourceData mirrors handler.ProjectResourceData — a single project

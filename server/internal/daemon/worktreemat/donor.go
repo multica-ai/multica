@@ -118,17 +118,37 @@ func FindSiblingDonor(workspacesRoot, workspaceID, repoDirName, destWorktreeDir 
 // lockfiles present at the root of repoDir, plus a boolean indicating whether
 // any lockfile was found.
 func LockfileFingerprint(repoDir string) (string, bool) {
+	digest, err := lockfileFingerprint(repoDir, false)
+	return digest, err == nil && digest != ""
+}
+
+// SharedFingerprint distinguishes a repository without a lockfile from an
+// unreadable or indirect one. The latter must never select a shared tree.
+func SharedFingerprint(repoDir string) (string, error) {
+	return lockfileFingerprint(repoDir, true)
+}
+
+func lockfileFingerprint(repoDir string, strict bool) (string, error) {
 	h := sha256.New()
 	found := false
 	for _, name := range lockfileNames {
 		p := filepath.Join(repoDir, name)
 		info, err := os.Lstat(p)
-		if err != nil || !info.Mode().IsRegular() {
+		if os.IsNotExist(err) || !strict && (err != nil || !info.Mode().IsRegular()) {
 			continue
 		}
-		data, err := os.ReadFile(p)
 		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", os.ErrInvalid
+		}
+		data, err := os.ReadFile(p)
+		if !strict && err != nil {
 			continue
+		}
+		if err != nil {
+			return "", err
 		}
 		found = true
 		_, _ = h.Write([]byte(name))
@@ -137,9 +157,9 @@ func LockfileFingerprint(repoDir string) (string, bool) {
 		_, _ = h.Write([]byte{0})
 	}
 	if !found {
-		return "", false
+		return "", nil
 	}
-	return hex.EncodeToString(h.Sum(nil)), true
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func hasAnyCowPath(repoDir string, cowPaths []string) bool {

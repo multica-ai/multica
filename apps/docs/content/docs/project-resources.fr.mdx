@@ -46,6 +46,20 @@ Si `multica repo checkout` affiche `the repository was busy with another checkou
 
 Pour les grands monorepos, vous pouvez configurer en option le sparse checkout Git en mode cone (`sparse_paths`) afin que les worktrees ne matérialisent que les répertoires relatifs listés (ainsi que les fichiers à la racine). Définissez les valeurs par défaut de l'espace de travail avec `multica repo add <url> --sparse-paths <dir1,dir2>` (`--clear-sparse-paths` pour les effacer), les surcharges de projet avec `multica project resource add/update --sparse-paths <dir1,dir2>` (`update --clear-sparse-paths` pour les effacer), ou des surcharges par checkout avec `multica repo checkout <url> --sparse-paths <dir1,dir2>` ou `--no-sparse`. L'ordre de priorité est `--no-sparse` > CLI `--sparse-paths` > `github_repo.sparse_paths` du projet > `repos[].sparse_paths` de l'espace de travail > checkout complet. `--no-sparse` ne s'applique qu'à un nouveau checkout (par exemple le premier checkout dans une tâche, ou avec `--fresh`, qui supprime les modifications non commitées) ; un checkout conservé garde son état sparse existant. Un agent peut étendre un checkout existant à la demande sans perdre son travail avec `git -C <path> sparse-checkout add <dir>` ou `git -C <path> sparse-checkout disable` (pour tout déployer).
 
+### Partager les dépendances installées
+
+À l’ajout du dépôt ou lors de la modification de la branche de départ, indiquez les dossiers ignorés par Git, séparés par des virgules. Réservez les fichiers modifiables aux tâches de confiance. La ressource prime pour chaque chemin indiqué. Les autres suivent le dépôt. Videz les deux champs ou utilisez `--clear-shared-paths` pour annuler la surcharge.
+
+```bash
+multica project resource update <project-id> <resource-id> --ref main --shared-paths node_modules,web/deps --shared-ttl 72h
+```
+
+Le premier checkout ne lance aucune installation. Installez vos dépendances normalement et conservez cet arbre de travail. Les checkouts suivants peuvent copier une installation compatible une fois et la partager par lien dans le même espace. Le dépôt, la branche résolue (y compris celle par défaut), les fichiers de verrouillage à la racine et le chemin déterminent le cache. Les arbres conservés restent intacts.
+
+La copie initiale est limitée à 2 GiB et 50 000 entrées par défaut. Réglez `worktree_shared.copy_budget.max_entries` ou `max_bytes` dans le JSON de la ressource. Les sources absentes, non sûres ou trop volumineuses sont ignorées.
+
+Seules les copies gérées expirées sans lien actif sont supprimées. La durée de la ressource prime. Utilisez `0` pour tout conserver.
+
 ## Ajouter un répertoire local
 
 L'interface d'ajout d'un répertoire local n'existe que dans l'application de bureau, car les navigateurs ne peuvent pas sélectionner de dossiers sur votre ordinateur.

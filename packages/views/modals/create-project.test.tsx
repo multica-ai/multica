@@ -325,6 +325,8 @@ describe("CreateProjectModal", () => {
       screen.getByLabelText(/starting branch/i),
       "release/2026-09",
     );
+    await user.type(screen.getByLabelText("Shared directories"), "node_modules");
+    await user.type(screen.getByLabelText("Retention"), "72h");
     await user.click(screen.getByRole("button", { name: /^add$/i }));
     await user.click(screen.getByRole("button", { name: /^create project$/i }));
 
@@ -335,7 +337,11 @@ describe("CreateProjectModal", () => {
     expect(payload.resources).toEqual([
       {
         resource_type: "github_repo",
-        resource_ref: { url: apiRepoUrl, ref: "release/2026-09" },
+        resource_ref: {
+          url: apiRepoUrl,
+          ref: "release/2026-09",
+          worktree_shared: { paths: ["node_modules"], ttl: "72h" },
+        },
       },
     ]);
   });

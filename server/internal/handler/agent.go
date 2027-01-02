@@ -356,10 +356,11 @@ func withoutRuntimeBrief(raw json.RawMessage) json.RawMessage {
 // RepoData holds repository information included in claim responses so the
 // daemon can set up worktrees for each workspace repo.
 type RepoData struct {
-	URL         string   `json:"url"`
-	Description string   `json:"description,omitempty"`
-	Ref         string   `json:"ref,omitempty"`
-	SparsePaths []string `json:"sparse_paths,omitempty"`
+	URL            string               `json:"url"`
+	Description    string               `json:"description,omitempty"`
+	Ref            string               `json:"ref,omitempty"`
+	SparsePaths    []string             `json:"sparse_paths,omitempty"`
+	WorktreeShared *util.WorktreeShared `json:"worktree_shared,omitempty"`
 }
 
 // ProjectResourceData is the wire shape for a project resource included in a

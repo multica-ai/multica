@@ -272,6 +272,7 @@ func init() {
 	projectResourceAddCmd.Flags().String("type", "github_repo", "Resource type (e.g. github_repo, local_directory — see docs)")
 	projectResourceAddCmd.Flags().String("url", "", "Shortcut: the repo URL (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("default-branch-hint", "", "Shortcut: optional default branch hint (only used when --type github_repo)")
+	addSharedFlags(projectResourceAddCmd)
 	projectResourceAddCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: optional cone-mode sparse-checkout directories, comma-separated or repeated (only used when --type github_repo)")
 	projectResourceAddCmd.Flags().String("local-path", "", "Shortcut: absolute path to the working directory (only used when --type local_directory)")
 	projectResourceAddCmd.Flags().String("daemon-id", "", "Shortcut: id of the daemon that owns the local path (only used when --type local_directory)")
@@ -285,6 +286,8 @@ func init() {
 	// optional so the caller can edit one thing at a time.
 	projectResourceUpdateCmd.Flags().String("url", "", "Shortcut: new repo URL (github_repo)")
 	projectResourceUpdateCmd.Flags().String("default-branch-hint", "", "Shortcut: new default branch hint (github_repo)")
+	addSharedFlags(projectResourceUpdateCmd)
+	projectResourceUpdateCmd.Flags().Bool("clear-shared-paths", false, "Remove the resource sharing policy (github_repo)")
 	projectResourceUpdateCmd.Flags().StringSlice("sparse-paths", nil, "Shortcut: new cone-mode sparse-checkout directories, comma-separated or repeated (github_repo)")
 	projectResourceUpdateCmd.Flags().Bool("clear-sparse-paths", false, "Shortcut: clear sparse-checkout directories back to full checkout (github_repo)")
 	projectResourceUpdateCmd.Flags().String("local-path", "", "Shortcut: new absolute local path (local_directory)")
@@ -1218,6 +1221,9 @@ func runProjectResourceUpdate(cmd *cobra.Command, args []string) error {
 }
 
 func buildResourceRefFromRefFlag(cmd *cobra.Command, resourceType string, existingRef map[string]any) (any, bool, error) {
+	if sharedFlagsChanged(cmd) && resourceType != "github_repo" {
+		return nil, false, fmt.Errorf("sharing flags require github_repo")
+	}
 	if !cmd.Flags().Changed("ref") {
 		return nil, false, nil
 	}
@@ -1231,6 +1237,9 @@ func buildResourceRefFromRefFlag(cmd *cobra.Command, resourceType string, existi
 	// actually meant as JSON; otherwise json.Unmarshal would accept "2024" as a
 	// number and silently swallow a legitimate checkout ref.
 	if rawRef != "" && (resourceType != "github_repo" || looksLikeJSONPayload(rawRef)) {
+		if sharedFlagsChanged(cmd) {
+			return nil, false, fmt.Errorf("sharing flags cannot be combined with a JSON --ref")
+		}
 		var ref any
 		if err := json.Unmarshal([]byte(rawRef), &ref); err != nil {
 			return nil, false, fmt.Errorf("--ref is not valid JSON: %w", err)
@@ -1252,6 +1261,55 @@ func looksLikeJSONPayload(raw string) bool {
 	return strings.HasPrefix(raw, "{") || strings.HasPrefix(raw, "[")
 }
 
+func addSharedFlags(cmd *cobra.Command) {
+	cmd.Flags().StringSlice("shared-paths", nil, "Gitignored dependency directories to share per ref, comma-separated or repeated (github_repo)")
+	cmd.Flags().String("shared-ttl", "", "Shared cache grace period, e.g. 72h, 0 to retain, empty to inherit (github_repo)")
+}
+
+func sharedFlagsChanged(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("shared-paths") || cmd.Flags().Changed("shared-ttl") || cmd.Flags().Changed("clear-shared-paths")
+}
+
+func applySharingFlags(cmd *cobra.Command, ref, existing map[string]any) error {
+	clearPaths, _ := cmd.Flags().GetBool("clear-shared-paths")
+	if clearPaths {
+		if cmd.Flags().Changed("shared-paths") || cmd.Flags().Changed("shared-ttl") {
+			return fmt.Errorf("--clear-shared-paths cannot be combined with --shared-paths or --shared-ttl")
+		}
+		return nil
+	}
+	current, _ := existing["worktree_shared"].(map[string]any)
+	if !sharedFlagsChanged(cmd) {
+		if current != nil {
+			ref["worktree_shared"] = current
+		}
+		return nil
+	}
+	policy := util.WorktreeShared{Paths: existingStringSlice(current, "paths")}
+	policy.TTL, _ = current["ttl"].(string)
+	if raw, ok := current["copy_budget"]; ok {
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &policy.CopyBudget); err != nil {
+			return err
+		}
+	}
+	if cmd.Flags().Changed("shared-paths") {
+		policy.Paths, _ = cmd.Flags().GetStringSlice("shared-paths")
+	}
+	if cmd.Flags().Changed("shared-ttl") {
+		policy.TTL, _ = cmd.Flags().GetString("shared-ttl")
+	}
+	normalized, err := policy.Normalize()
+	if err != nil {
+		return err
+	}
+	ref["worktree_shared"] = normalized
+	return nil
+}
+
 // buildResourceRefFromFlags collects the per-type shortcut flags into a
 // resource_ref payload, seeding from existingRef so partial edits (only
 // --default-branch-hint, only --ref-label) preserve the unmentioned fields.
@@ -1268,7 +1326,7 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 		refSet := cmd.Flags().Changed("ref")
 		sparseSet := cmd.Flags().Changed("sparse-paths")
 		clearSparse, _ := cmd.Flags().GetBool("clear-sparse-paths")
-		if !urlSet && !hintSet && !refSet && !sparseSet && !clearSparse {
+		if !urlSet && !hintSet && !refSet && !sparseSet && !clearSparse && !sharedFlagsChanged(cmd) {
 			return nil, false, nil
 		}
 		if sparseSet && clearSparse {
@@ -1329,6 +1387,9 @@ func buildResourceRefFromFlags(cmd *cobra.Command, resourceType string, existing
 		}
 		if clearSparse {
 			delete(ref, "sparse_paths")
+		}
+		if err := applySharingFlags(cmd, ref, existingRef); err != nil {
+			return nil, false, err
 		}
 		if _, ok := ref["url"]; !ok {
 			return nil, false, fmt.Errorf("github_repo: --url is required (no existing url to merge with)")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -32,6 +33,8 @@ func TestValidateProjectStatus(t *testing.T) {
 // without spinning up a server.
 func newProjectResourceUpdateTestCmd() *cobra.Command {
 	c := &cobra.Command{Use: "update"}
+	addSharedFlags(c)
+	c.Flags().Bool("clear-shared-paths", false, "")
 	c.Flags().String("url", "", "")
 	c.Flags().String("default-branch-hint", "", "")
 	c.Flags().StringSlice("sparse-paths", nil, "")
@@ -471,4 +474,44 @@ func TestBuildResourceRefFromFlagsLocalDirectoryExecutionMode(t *testing.T) {
 			t.Errorf("expected execution_mode cleared, got %v", ref["execution_mode"])
 		}
 	})
+}
+
+func TestSharedResourceFlags(t *testing.T) {
+	var existing map[string]any
+	apply := func(args ...string) error {
+		cmd := newProjectResourceUpdateTestCmd()
+		if err := cmd.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		ref, ok, err := buildResourceRefFromFlags(cmd, "github_repo", existing)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(ref)
+		existing = nil
+		if !ok || err != nil || json.Unmarshal(data, &existing) != nil {
+			t.Fatalf("bad update: %s", data)
+		}
+		return nil
+	}
+	for _, args := range [][]string{{"--url=https://github.com/example/app", "--shared-paths=web/deps/,deps", "--shared-ttl=48h", "--sparse-paths=web"}, {"--ref=release"}, {"--shared-ttl=0"}} {
+		if err := apply(args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shared := existing["worktree_shared"].(map[string]any)
+	if shared["ttl"] != "0" || !slices.Equal(existingStringSlice(shared, "paths"), []string{"web/deps", "deps"}) || existing["ref"] != "release" || existing["sparse_paths"] == nil {
+		t.Fatalf("lost fields: %v", existing)
+	}
+	for _, args := range [][]string{{"--shared-paths=../secret"}, {"--shared-ttl=-1h"}, {"--clear-shared-paths", "--shared-paths=deps"}} {
+		if err := apply(args...); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	if err := apply("--clear-shared-paths"); err != nil || existing["worktree_shared"] != nil || existing["ref"] != "release" {
+		t.Fatalf("clear: %v %v", existing, err)
+	}
+	if err := apply("--shared-ttl=1h"); err == nil {
+		t.Fatal("TTL without paths")
+	}
 }
