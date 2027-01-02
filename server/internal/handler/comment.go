@@ -5485,6 +5485,7 @@ func (h *Handler) retriggerCancelledTaskSurvivors(ctx context.Context, issue db.
 				}, agentID)...)
 			}
 		}
+		scoped = filterSuppressedCommentAgentTriggers(scoped, comment.SuppressedAgentIds)
 		if len(scoped) > 0 {
 			h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, scoped)
 		}

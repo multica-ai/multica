@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -621,6 +622,33 @@ func TestSmartRuntimeCommentDeliveryFinalRefusalAndStrategySwitch(t *testing.T) 
 	})
 }
 
+func claimTaskByRuntimeAsUser(t *testing.T, userID, runtimeID string) *AgentTaskResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := withURLParam(newRequestAsUser(userID, http.MethodPost, "/api/daemon/runtimes/"+runtimeID+"/tasks/claim", nil), "runtimeId", runtimeID)
+	testHandler.ClaimTaskByRuntime(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("claim task for runtime %s: status=%d body=%s", runtimeID, w.Code, w.Body.String())
+	}
+	var resp struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode claim response: %v", err)
+	}
+	return resp.Task
+}
+
+func startTaskAsUser(t *testing.T, userID, taskID string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	req := withURLParam(newRequestAsUser(userID, http.MethodPost, "/api/daemon/tasks/"+taskID+"/start", nil), "taskId", taskID)
+	testHandler.StartTask(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("start task %s: status=%d body=%s", taskID, w.Code, w.Body.String())
+	}
+}
+
 func completeTaskAsUser(t *testing.T, userID, taskID, output string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -858,8 +886,210 @@ func TestSmartRuntimeStaleSourcePickRejectedWhenOtherMemberQueued(t *testing.T) 
 	runtimeB := dbfx.Runtime(t, "qa02 runtime B", testutil.Cols{"provider": "codex", "owner_id": other})
 	agentID := seedSmartAgentWithWorkspaceAccess(t, "qa02 agent")
 
-	t.Run("stale pick rejected without folding into member B queued task", func(t *testing.T) {
-		issueID := dbfx.Issue(t, "qa02 stale pick issue", testutil.Cols{"status": "in_progress"})
+	for _, tc := range []struct {
+		name         string
+		anotherIssue bool
+	}{
+		{name: "cancelled never-dispatched task", anotherIssue: false},
+		{name: "dispatched task on another issue", anotherIssue: true},
+	} {
+		t.Run("stale pick stays refused after completion and drain/"+tc.name, func(t *testing.T) {
+			issueID := dbfx.Issue(t, "qa02 stale pick "+tc.name, testutil.Cols{"status": "in_progress"})
+			dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+			dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+
+			root := dbfx.Comment(t, issueID, "Initial thread comment")
+			var staleTask string
+			if tc.anotherIssue {
+				otherIssueID := dbfx.Issue(t, "qa02 other issue", testutil.Cols{"status": "in_progress"})
+				dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, otherIssueID)
+				dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, otherIssueID)
+				otherRoot := dbfx.Comment(t, otherIssueID, "Other issue initial comment")
+				staleTask = dbfx.Task(t, agentID, testutil.Cols{
+					"runtime_id":            runtimeA,
+					"issue_id":              otherIssueID,
+					"trigger_comment_id":    otherRoot,
+					"status":                "completed",
+					"dispatched_at":         testutil.Raw("now() - interval '10 minutes'"),
+					"started_at":            testutil.Raw("now() - interval '10 minutes'"),
+					"completed_at":          testutil.Raw("now() - interval '9 minutes'"),
+					"runtime_config_source": "recommended_match",
+				})
+			} else {
+				staleTask = dbfx.Task(t, agentID, testutil.Cols{
+					"runtime_id":            runtimeA,
+					"issue_id":              issueID,
+					"trigger_comment_id":    root,
+					"status":                "cancelled",
+					"runtime_config_source": "recommended_match",
+				})
+			}
+
+			var commentB CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAsUser(other, http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+				"content":                 "[@Target](mention://agent/" + agentID + ") Member B queued task",
+				"parent_id":               root,
+				"runtime_originator_mode": "requester",
+			}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
+			if len(commentB.TriggerOutcomes) != 1 || commentB.TriggerOutcomes[0].Status != DispatchQueued {
+				t.Fatalf("expected member B comment queued, got %+v", commentB.TriggerOutcomes)
+			}
+
+			var staleReply CommentResponse
+			testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+				"content":                 "[@Target](mention://agent/" + agentID + ") Use stale task",
+				"parent_id":               root,
+				"runtime_source_task_ids": map[string]string{agentID: staleTask},
+			}), "id", issueID)).Want(http.StatusCreated).JSON(&staleReply)
+			if len(staleReply.TriggerOutcomes) != 1 || staleReply.TriggerOutcomes[0].Status != DispatchBlocked || staleReply.TriggerOutcomes[0].ReasonCode != ReasonStaleRuntimePick {
+				t.Fatalf("expected blocked/%s, got %+v", ReasonStaleRuntimePick, staleReply.TriggerOutcomes)
+			}
+			assertNoRefusedDelivery := func(stage string) {
+				t.Helper()
+				if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id=$1`, staleReply.ID); n != 0 {
+					t.Fatalf("%s: stale pick retained %d obligations, want 0", stage, n)
+				}
+				if n := dbfx.Count(t, `
+					SELECT count(*) FROM agent_task_queue
+					WHERE issue_id=$1 AND (trigger_comment_id=$2 OR $2=ANY(coalesced_comment_ids) OR $2=ANY(delivered_comment_ids))
+				`, issueID, staleReply.ID); n != 0 {
+					t.Fatalf("%s: stale pick appeared on %d tasks, want 0", stage, n)
+				}
+			}
+			assertNoRefusedDelivery("after submit")
+
+			claimedB := claimTaskByRuntimeAsUser(t, other, runtimeB)
+			if claimedB == nil {
+				t.Fatal("expected member B task to be claimed")
+			}
+			if claimedB.TriggerCommentID == nil || *claimedB.TriggerCommentID != commentB.ID {
+				t.Fatalf("member B claimed trigger_comment_id=%v, want %s", claimedB.TriggerCommentID, commentB.ID)
+			}
+			startTaskAsUser(t, other, claimedB.ID)
+			if w := completeTaskAsUser(t, other, claimedB.ID, "done"); w.Code != http.StatusOK {
+				t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
+			}
+
+			// Immediately after completion, BEFORE any drain runs.
+			assertNoRefusedDelivery("immediately after completion")
+			wantIssueTasks := 1
+			if !tc.anotherIssue {
+				wantIssueTasks = 2
+			}
+			if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1`, issueID); n != wantIssueTasks {
+				t.Fatalf("immediately after completion: issue task count=%d, want %d", n, wantIssueTasks)
+			}
+
+			for i := 1; i <= 2; i++ {
+				if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+					t.Fatalf("drain #%d: %v", i, err)
+				}
+				assertNoRefusedDelivery(fmt.Sprintf("after drain #%d", i))
+				if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1`, issueID); n != wantIssueTasks {
+					t.Fatalf("after drain #%d: issue task count=%d, want %d", i, n, wantIssueTasks)
+				}
+			}
+
+			if extraB := claimTaskByRuntimeAsUser(t, other, runtimeB); extraB != nil {
+				t.Fatalf("member B unexpectedly claimed task %s (trigger=%v delivered=%v)", extraB.ID, extraB.TriggerCommentID, extraB.DeliveredCommentIDs)
+			}
+			if extraA := claimTaskByRuntimeAsUser(t, testUserID, runtimeA); extraA != nil {
+				t.Fatalf("member A unexpectedly claimed task %s (trigger=%v delivered=%v)", extraA.ID, extraA.TriggerCommentID, extraA.DeliveredCommentIDs)
+			}
+			assertNoRefusedDelivery("after second claim attempts")
+		})
+	}
+
+	t.Run("preserves valid sibling comment and other mentioned agent while keeping stale pick refused", func(t *testing.T) {
+		issueID := dbfx.Issue(t, "qa02 preserve valid deliveries", testutil.Cols{"status": "in_progress"})
+		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
+		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
+
+		otherRuntime := dbfx.Runtime(t, "qa02 other agent runtime", testutil.Cols{"provider": "codex"})
+		otherAgent := dbfx.Agent(t, "qa02 other fixed agent", otherRuntime)
+
+		root := dbfx.Comment(t, issueID, "Initial thread comment")
+		staleTask := dbfx.Task(t, agentID, testutil.Cols{
+			"runtime_id":            runtimeA,
+			"issue_id":              issueID,
+			"trigger_comment_id":    root,
+			"status":                "cancelled",
+			"runtime_config_source": "recommended_match",
+		})
+
+		var commentB CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequestAsUser(other, http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":                 "[@Target](mention://agent/" + agentID + ") Member B running task",
+			"parent_id":               root,
+			"runtime_originator_mode": "requester",
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
+		claimedB := claimTaskByRuntimeAsUser(t, other, runtimeB)
+		if claimedB == nil || claimedB.TriggerCommentID == nil || *claimedB.TriggerCommentID != commentB.ID {
+			t.Fatalf("unexpected member B initial claim: %+v", claimedB)
+		}
+
+		// Mention both the smart agent (with a stale pick) and another fixed agent.
+		// Keep taskB in dispatched state so validFollowUp below enters completion
+		// reconciliation rather than bypassing reconcile via a fresh queue row.
+		var staleReply CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":                 "[@Target](mention://agent/" + agentID + ") [@Other](mention://agent/" + otherAgent + ") Mixed delivery",
+			"parent_id":               root,
+			"runtime_source_task_ids": map[string]string{agentID: staleTask},
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&staleReply)
+		if len(staleReply.TriggerOutcomes) != 2 {
+			t.Fatalf("expected 2 outcomes, got %+v", staleReply.TriggerOutcomes)
+		}
+		outcomeByAgent := make(map[string]CommentTriggerOutcome, 2)
+		for _, o := range staleReply.TriggerOutcomes {
+			outcomeByAgent[o.TargetID] = o
+		}
+		if got := outcomeByAgent[agentID]; got.Status != DispatchBlocked || got.ReasonCode != ReasonStaleRuntimePick {
+			t.Fatalf("smart agent outcome=%+v, want blocked/%s", got, ReasonStaleRuntimePick)
+		}
+		if got := outcomeByAgent[otherAgent]; got.Status != DispatchQueued {
+			t.Fatalf("other agent outcome=%+v, want queued", got)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND trigger_comment_id=$3 AND status='queued'`, issueID, otherAgent, staleReply.ID); n != 1 {
+			t.Fatalf("other mentioned agent queued tasks=%d, want 1", n)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id=$1 AND agent_id=$2`, staleReply.ID, agentID); n != 0 {
+			t.Fatalf("refused smart agent retained %d obligations, want 0", n)
+		}
+
+		// A valid sibling comment addressed to the smart agent while B is dispatched.
+		var validFollowUp CommentResponse
+		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
+			"content":   "[@Target](mention://agent/" + agentID + ") Valid sibling follow-up",
+			"parent_id": root,
+		}), "id", issueID)).Want(http.StatusCreated).JSON(&validFollowUp)
+		if len(validFollowUp.TriggerOutcomes) != 1 || validFollowUp.TriggerOutcomes[0].Status != DispatchDeferred {
+			t.Fatalf("expected valid sibling deferred, got %+v", validFollowUp.TriggerOutcomes)
+		}
+
+		startTaskAsUser(t, other, claimedB.ID)
+		if w := completeTaskAsUser(t, other, claimedB.ID, "done"); w.Code != http.StatusOK {
+			t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
+		}
+		followUp := claimTaskByRuntimeAsUser(t, other, runtimeB)
+		if followUp == nil {
+			t.Fatal("expected valid sibling follow-up to be delivered after completion")
+		}
+		if followUp.TriggerCommentID == nil || *followUp.TriggerCommentID != validFollowUp.ID {
+			t.Fatalf("follow-up trigger=%v, want %s", followUp.TriggerCommentID, validFollowUp.ID)
+		}
+		for _, id := range append(append([]string{}, followUp.CoalescedCommentIDs...), followUp.DeliveredCommentIDs...) {
+			if id == staleReply.ID {
+				t.Fatalf("refused stale reply %s leaked into valid follow-up task %s", staleReply.ID, followUp.ID)
+			}
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND (trigger_comment_id=$3 OR $3=ANY(coalesced_comment_ids) OR $3=ANY(delivered_comment_ids))`, issueID, agentID, staleReply.ID); n != 0 {
+			t.Fatalf("refused stale reply appeared on %d smart agent tasks, want 0", n)
+		}
+	})
+
+	t.Run("editing refused comment to new content clears terminal refusal", func(t *testing.T) {
+		issueID := dbfx.Issue(t, "qa02 edit refused comment", testutil.Cols{"status": "in_progress"})
 		dbfx.Cleanup(t, `DELETE FROM comment_delivery_obligation WHERE issue_id=$1`, issueID)
 		dbfx.Cleanup(t, `DELETE FROM agent_task_queue WHERE issue_id=$1`, issueID)
 
@@ -878,31 +1108,45 @@ func TestSmartRuntimeStaleSourcePickRejectedWhenOtherMemberQueued(t *testing.T) 
 			"parent_id":               root,
 			"runtime_originator_mode": "requester",
 		}), "id", issueID)).Want(http.StatusCreated).JSON(&commentB)
-		if len(commentB.TriggerOutcomes) != 1 || commentB.TriggerOutcomes[0].Status != DispatchQueued {
-			t.Fatalf("expected member B comment queued, got %+v", commentB.TriggerOutcomes)
-		}
 
 		var staleReply CommentResponse
 		testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest(http.MethodPost, "/api/issues/"+issueID+"/comments", map[string]any{
-			"content":                 "[@Target](mention://agent/" + agentID + ") Use cancelled never-dispatched task",
+			"content":                 "[@Target](mention://agent/" + agentID + ") Use cancelled task",
 			"parent_id":               root,
 			"runtime_source_task_ids": map[string]string{agentID: staleTask},
 		}), "id", issueID)).Want(http.StatusCreated).JSON(&staleReply)
 		if len(staleReply.TriggerOutcomes) != 1 || staleReply.TriggerOutcomes[0].Status != DispatchBlocked || staleReply.TriggerOutcomes[0].ReasonCode != ReasonStaleRuntimePick {
 			t.Fatalf("expected blocked/%s, got %+v", ReasonStaleRuntimePick, staleReply.TriggerOutcomes)
 		}
-		if n := dbfx.Count(t, `SELECT count(*) FROM comment_delivery_obligation WHERE comment_id=$1`, staleReply.ID); n != 0 {
-			t.Fatalf("stale pick retained %d obligations, want 0", n)
+
+		claimedB := claimTaskByRuntimeAsUser(t, other, runtimeB)
+		if claimedB == nil {
+			t.Fatal("expected member B task to be claimed")
 		}
-		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND (trigger_comment_id=$2 OR $2=ANY(coalesced_comment_ids))`, issueID, staleReply.ID); n != 0 {
-			t.Fatalf("stale pick folded into %d tasks", n)
+		startTaskAsUser(t, other, claimedB.ID)
+		if w := completeTaskAsUser(t, other, claimedB.ID, "done"); w.Code != http.StatusOK {
+			t.Fatalf("complete member B task: status=%d body=%s", w.Code, w.Body.String())
 		}
-		claimedB, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, parseUUID(runtimeB))
-		if err != nil || claimedB == nil {
-			t.Fatalf("claim member B task: task=%v err=%v", claimedB, err)
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND (trigger_comment_id=$2 OR $2=ANY(coalesced_comment_ids) OR $2=ANY(delivered_comment_ids))`, issueID, staleReply.ID); n != 0 {
+			t.Fatalf("refused stale reply replayed before edit (%d tasks)", n)
 		}
-		if uuidToString(claimedB.TriggerCommentID) != commentB.ID {
-			t.Fatalf("member B claimed trigger_comment_id=%s, want %s", uuidToString(claimedB.TriggerCommentID), commentB.ID)
+
+		var edited CommentResponse
+		testutil.Call(t, testHandler.UpdateComment, withURLParam(newRequest(http.MethodPatch, "/api/comments/"+staleReply.ID, map[string]any{
+			"content":           "[@Target](mention://agent/" + agentID + ") Updated valid request",
+			"expected_revision": staleReply.Revision,
+		}), "commentId", staleReply.ID)).Want(http.StatusOK).JSON(&edited)
+		if edited.Revision != staleReply.Revision+1 {
+			t.Fatalf("edited revision=%d, want %d", edited.Revision, staleReply.Revision+1)
+		}
+		if len(edited.TriggerOutcomes) != 1 || edited.TriggerOutcomes[0].Status != DispatchQueued {
+			t.Fatalf("expected edited comment queued, got %+v", edited.TriggerOutcomes)
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM comment WHERE id=$1 AND $2::uuid = ANY(suppressed_agent_ids)`, staleReply.ID, agentID); n != 0 {
+			t.Fatal("content edit did not clear terminal refusal suppression")
+		}
+		if n := dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND agent_id=$2 AND trigger_comment_id=$3 AND status='queued'`, issueID, agentID, staleReply.ID); n != 1 {
+			t.Fatalf("edited comment queued tasks=%d, want 1", n)
 		}
 	})
 

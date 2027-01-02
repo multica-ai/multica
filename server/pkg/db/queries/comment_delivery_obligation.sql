@@ -21,6 +21,7 @@ WITH admission_agent AS MATERIALIZED (
     WHERE c.id = @comment_id
       AND c.revision = @source_revision AND c.content = @source_content
       AND c.deleted_at IS NULL
+      AND NOT COALESCE(@agent_id::uuid = ANY(c.suppressed_agent_ids), false)
     FOR SHARE OF c
 )
 INSERT INTO comment_delivery_obligation (
@@ -99,6 +100,59 @@ WHERE workspace_id = @workspace_id AND comment_id = @comment_id AND agent_id = @
 DELETE FROM comment_delivery_obligation
 WHERE workspace_id = @workspace_id AND comment_id = @comment_id
   AND agent_id = @agent_id AND comment_revision = @comment_revision;
+
+-- name: SettleRefusedCommentDeliveryObligation :exec
+-- Settles a deterministic terminal refusal for one claimed (comment, revision,
+-- agent) obligation: deletes the claimed obligation and records the refused
+-- agent in comment.suppressed_agent_ids for this exact comment text without
+-- advancing comment.revision or updated_at. Completion reconciliation skips
+-- suppressed agents for this version, while a later content edit resets
+-- suppressed_agent_ids in UpdateComment.
+-- Lock order matches UpdateComment / DeleteComment:
+-- issue -> comment -> comment_delivery_obligation.
+WITH locked_issue AS MATERIALIZED (
+    SELECT issue.id
+    FROM issue
+    JOIN comment ON comment.issue_id = issue.id
+                AND comment.workspace_id = issue.workspace_id
+    WHERE comment.id = @comment_id
+      AND comment.workspace_id = @workspace_id
+    FOR KEY SHARE OF issue
+), issue_fence AS MATERIALIZED (
+    SELECT count(*) AS locked_count FROM locked_issue
+), locked_comment AS MATERIALIZED (
+    SELECT c.id
+    FROM comment c
+    CROSS JOIN issue_fence
+    WHERE c.id = @comment_id
+      AND c.workspace_id = @workspace_id
+      AND issue_fence.locked_count >= 0
+    FOR NO KEY UPDATE OF c
+), comment_fence AS MATERIALIZED (
+    SELECT count(*) AS comment_count FROM locked_comment
+), deleted_obligation AS (
+    DELETE FROM comment_delivery_obligation o
+    USING comment_fence
+    WHERE o.workspace_id = @workspace_id
+      AND o.comment_id = @comment_id
+      AND o.agent_id = @agent_id
+      AND o.comment_revision = @comment_revision
+      AND o.lease_until = @lease_until
+      AND comment_fence.comment_count >= 0
+    RETURNING o.comment_id
+)
+UPDATE comment
+SET suppressed_agent_ids = CASE
+    WHEN COALESCE(@agent_id::uuid = ANY(comment.suppressed_agent_ids), false)
+    THEN comment.suppressed_agent_ids
+    ELSE array_append(COALESCE(comment.suppressed_agent_ids, ARRAY[]::uuid[]), @agent_id::uuid)
+END
+WHERE comment.id = @comment_id
+  AND comment.workspace_id = @workspace_id
+  AND EXISTS (SELECT 1 FROM deleted_obligation)
+  AND comment.deleted_at IS NULL
+  AND comment.revision >= @comment_revision
+  AND comment.content = @comment_content;
 
 -- name: ClaimCommentDeliveryObligations :many
 -- Retry backoff is independent of active ownership. Completed attempts release
