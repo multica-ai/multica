@@ -146,14 +146,15 @@ func cursorWarmArgs() []string {
 // excluded by computeWarmSessionFingerprint.
 func cursorWarmFingerprint(execPath string, opts ExecOptions, envMap map[string]string) string {
 	return computeWarmSessionFingerprint(WarmSessionFingerprintInput{
-		Provider:   "cursor",
-		Executable: execPath,
-		Args:       cursorWarmArgs(),
-		Cwd:        opts.Cwd,
-		Model:      opts.Model,
-		McpConfig:  opts.McpConfig,
-		BriefHash:  opts.WarmPoolBriefHash,
-		Env:        envMap,
+		Provider:      "cursor",
+		Executable:    execPath,
+		Args:          cursorWarmArgs(),
+		Cwd:           opts.Cwd,
+		Model:         opts.Model,
+		ThinkingLevel: opts.ThinkingLevel,
+		McpConfig:     opts.McpConfig,
+		BriefHash:     opts.WarmPoolBriefHash,
+		Env:           envMap,
 	})
 }
 
@@ -284,6 +285,26 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 			}
 			return b.resumeCursorViaPrint(ctx, execPath, prompt, opts, started, "not recorded in the ACP store; it may live in the print store")
 		}
+		if errors.Is(turnErr, errCursorPrintTransportRequired) {
+			// Setup on a NEW conversation (no recorded id) hit a transport-
+			// only incompatibility: the requested CLI model or reasoning level
+			// cannot be satisfied on the ACP transport. No recovery semantics
+			// are involved — the print transport takes the claim with the
+			// original model and its session becomes the conversation's
+			// pointer. A print run is never presented as RESTORING a recorded
+			// session.
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if opts.Timeout > 0 {
+				opts.Timeout -= time.Since(started)
+				if opts.Timeout <= 0 {
+					return nil, context.DeadlineExceeded
+				}
+			}
+			b.cfg.Logger.Info("cursor using print transport for CLI model compatibility")
+			return b.executePrintCursor(ctx, execPath, prompt, opts)
+		}
 		return nil, turnErr
 	}
 
@@ -320,6 +341,33 @@ func (b *cursorBackend) executeWarmCursor(ctx context.Context, execPath, prompt 
 // so a print run cannot prove it restored anything (verified against the
 // real CLI).
 var errCursorSessionLost = errors.New("cursor session lost")
+
+// errCursorPrintTransportRequired is returned only for a NEW conversation (no
+// recorded id) whose requested CLI model or parameter configuration cannot be
+// confirmed on the ACP transport: the print transport takes the claim with the
+// original model and its session becomes the conversation's pointer. It must
+// never carry a resume id — see errCursorSessionLost for why a print run cannot
+// be trusted to restore one.
+var errCursorPrintTransportRequired = errors.New("cursor print transport required")
+
+func cursorACPModelUnavailable(sessionResult json.RawMessage, model string) bool {
+	var session struct {
+		Models struct {
+			Available []struct {
+				ID string `json:"modelId"`
+			} `json:"availableModels"`
+		} `json:"models"`
+	}
+	if model == "" || json.Unmarshal(sessionResult, &session) != nil || session.Models.Available == nil {
+		return false
+	}
+	for _, available := range session.Models.Available {
+		if available.ID == model {
+			return false
+		}
+	}
+	return true
+}
 
 // acquireWarmCursor checks out the process parked for opts.ResumeSessionID,
 // refreshing its task-env overlay with this turn's credentials, or spawns a
@@ -756,7 +804,11 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 				"name":    "multica-agent-sdk",
 				"version": "0.2.0",
 			},
-			"clientCapabilities": map[string]any{},
+			"clientCapabilities": map[string]any{
+				"_meta": map[string]any{
+					"parameterizedModelPicker": true,
+				},
+			},
 		})
 		if err != nil {
 			status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", "initialize", err, opts.Timeout, p.cfg.Logger)
@@ -839,48 +891,13 @@ func (p *cursorWarmProcess) runTurn(ctx context.Context, prompt string, opts Exe
 		}
 		p.client.sessionID = sessionID
 
-		if strings.TrimSpace(opts.Model) == "" {
-			p.storeEffectiveModel(extractACPCurrentModelID(sessionResult))
-		}
-
 		// Session-scoped model selection, the ACP transport's counterpart of
 		// the one-shot `--model` flag. Runs once per process; later turns keep
 		// the session's settled configuration, and a claim that changes the
-		// model changes the fingerprint and gets its own process.
-		if model := strings.TrimSpace(opts.Model); model != "" {
-			if _, err := p.client.request(setupCtx, "session/set_model", map[string]any{
-				"sessionId": sessionID,
-				"modelId":   model,
-			}); err != nil {
-				p.cfg.Logger.Warn("cursor set_model failed", "error", err, "requested_model", model)
-				// The runtime can also refuse a RESUMED session id at set_model
-				// time — it echoed the id from session/load but has nothing
-				// behind it. Same boundary as the session/load branch: no
-				// prompt has been sent, and the ACP refusal is the trusted
-				// verdict, so the caller reruns on a fresh session with the
-				// continuity notice. A print "restore" would silently rebuild
-				// (verified against the real CLI), and a non-rejection
-				// set_model failure (auth, model routing) keeps
-				// the session and reports normally.
-				if setupCtx.Err() == nil && opts.ResumeSessionID != "" && isACPSessionNotFound(err) {
-					p.cfg.Logger.Warn("cursor refused the resumed session at set_model",
-						"session_id", sessionID,
-						"error", err,
-					)
-					p.Close()
-					p.turnMu.Unlock()
-					return nil, errCursorSessionLost
-				}
-				status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", "set_model", err, opts.Timeout, p.cfg.Logger)
-				keep := sessionID
-				if setupFailureWithholdsSessionID(opts) {
-					keep = ""
-				}
-				p.Close()
-				return result(status, errText, keep), nil
-			}
-			p.storeEffectiveModel(model)
-			p.cfg.Logger.Info("cursor session model set", "model", model)
+		// model or thinking level changes the fingerprint and gets its own process.
+		if setupSess, setupErr := p.configureSessionModel(setupCtx, sessionID, sessionResult, opts, result); setupSess != nil || setupErr != nil {
+			stopBlockedSetup()
+			return setupSess, setupErr
 		}
 		// Setup is done: the process now has its session, and the prompt's
 		// own write window is guarded by the prompt context's callback below.
@@ -1148,4 +1165,262 @@ func cursorWarmMaxInt64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+func (p *cursorWarmProcess) failIncompatibleModelSetup(
+	opts ExecOptions,
+	sessionID, message string,
+	resultFn func(status, errText, sid string) *Session,
+) (*Session, error) {
+	p.Close()
+	if opts.ResumeSessionID == "" {
+		p.turnMu.Unlock()
+		return nil, errCursorPrintTransportRequired
+	}
+	return resultFn("failed", message, sessionID), nil
+}
+
+func (p *cursorWarmProcess) failModelSetupRPC(
+	setupCtx context.Context,
+	opts ExecOptions,
+	sessionID, rpcLabel string,
+	err error,
+	resultFn func(status, errText, sid string) *Session,
+) (*Session, error) {
+	// The runtime can refuse a RESUMED session id after session/load — it
+	// echoed the id from session/load but has nothing behind it. No prompt
+	// has been sent and the ACP refusal is the trusted verdict, so the
+	// caller reruns on a fresh session with the continuity notice. A
+	// non-rejection failure (auth, model routing) keeps the
+	// session and reports normally.
+	if setupCtx.Err() == nil && opts.ResumeSessionID != "" && isACPSessionNotFound(err) {
+		p.cfg.Logger.Warn("cursor refused the resumed session during model setup",
+			"session_id", sessionID,
+			"rpc", rpcLabel,
+			"error", err,
+		)
+		p.Close()
+		p.turnMu.Unlock()
+		return nil, errCursorSessionLost
+	}
+	status, errText, _ := classifyACPResumeFailure(setupCtx, "cursor", rpcLabel, err, opts.Timeout, p.cfg.Logger)
+	keep := sessionID
+	if setupFailureWithholdsSessionID(opts) {
+		keep = ""
+	}
+	p.Close()
+	return resultFn(status, errText, keep), nil
+}
+
+func (p *cursorWarmProcess) applyAndConfirmConfigOption(
+	setupCtx context.Context,
+	sessionID string,
+	call cursorACPParamUpdate,
+	modelLabel string,
+	opts ExecOptions,
+	resultFn func(status, errText, sid string) *Session,
+) (json.RawMessage, *Session, error) {
+	updated, err := p.client.request(setupCtx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID,
+		"configId":  call.ConfigID,
+		"value":     call.Value,
+	})
+	if err != nil {
+		p.cfg.Logger.Warn("cursor set_config_option parameter failed",
+			"error", err,
+			"requested_model", modelLabel,
+			"config_id", call.ConfigID,
+			"value", call.Value,
+		)
+		sess, retErr := p.failModelSetupRPC(setupCtx, opts, sessionID, "set_config_option", err, resultFn)
+		return nil, sess, retErr
+	}
+	cur, ok := acpConfigOptionCurrentValue(updated, call.ConfigID)
+	if !ok || cur != call.Value {
+		sess, retErr := p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP did not confirm %s=%q for %s (got %q); select a supported model, or start a new chat to use this CLI model in print mode. The existing conversation was preserved", call.ConfigID, call.Value, modelLabel, cur),
+			resultFn,
+		)
+		return nil, sess, retErr
+	}
+	return updated, nil, nil
+}
+
+func (p *cursorWarmProcess) configureSessionModel(
+	setupCtx context.Context,
+	sessionID string,
+	sessionResult json.RawMessage,
+	opts ExecOptions,
+	resultFn func(status, errText, sid string) *Session,
+) (*Session, error) {
+	model := strings.TrimSpace(opts.Model)
+	thinking := strings.TrimSpace(opts.ThinkingLevel)
+	if cursorACPSupportsParameterized(sessionResult) {
+		return p.configureParameterizedSessionModel(setupCtx, sessionID, sessionResult, model, thinking, opts, resultFn)
+	}
+	if model == "" {
+		p.storeEffectiveModel(extractACPCurrentModelID(sessionResult))
+		return nil, nil
+	}
+	if cursorACPModelUnavailable(sessionResult, model) {
+		return p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP does not support model %q for this session; select an exact ACP model ID, or start a new chat to use this CLI model in print mode. The existing conversation was preserved", model),
+			resultFn,
+		)
+	}
+	if _, err := p.client.request(setupCtx, "session/set_model", map[string]any{
+		"sessionId": sessionID,
+		"modelId":   model,
+	}); err != nil {
+		p.cfg.Logger.Warn("cursor set_model failed", "error", err, "requested_model", model)
+		return p.failModelSetupRPC(setupCtx, opts, sessionID, "set_model", err, resultFn)
+	}
+	p.storeEffectiveModel(model)
+	p.cfg.Logger.Info("cursor session model set", "model", model)
+	return nil, nil
+}
+
+func (p *cursorWarmProcess) configureParameterizedSessionModel(
+	setupCtx context.Context,
+	sessionID string,
+	sessionResult json.RawMessage,
+	model, thinking string,
+	opts ExecOptions,
+	resultFn func(status, errText, sid string) *Session,
+) (*Session, error) {
+	if model == "" {
+		effective := extractACPCurrentModelID(sessionResult)
+		if effective == "" {
+			effective, _ = acpConfigOptionCurrentValue(sessionResult, "model")
+		}
+		p.storeEffectiveModel(effective)
+		if thinking == "" {
+			return nil, nil
+		}
+		effortOpt, ok := findCursorACPEffortOption(parseCursorACPConfigOptions(sessionResult))
+		if !ok {
+			return p.failIncompatibleModelSetup(
+				opts,
+				sessionID,
+				fmt.Sprintf("cursor ACP does not support reasoning level %q for the default model on this session; select a supported model or clear thinking_level. The existing conversation was preserved", thinking),
+				resultFn,
+			)
+		}
+		matched, ok := matchCursorACPOptionValue(effortOpt, thinking, true)
+		if !ok {
+			return p.failIncompatibleModelSetup(
+				opts,
+				sessionID,
+				fmt.Sprintf("cursor ACP does not support reasoning level %q for the default model on this session; select a supported model or clear thinking_level. The existing conversation was preserved", thinking),
+				resultFn,
+			)
+		}
+		finalOptions := sessionResult
+		if effortOpt.currentValue() != matched {
+			updated, sess, err := p.applyAndConfirmConfigOption(
+				setupCtx,
+				sessionID,
+				cursorACPParamUpdate{ConfigID: effortOpt.ID, Value: matched},
+				"the default model",
+				opts,
+				resultFn,
+			)
+			if sess != nil || err != nil {
+				return sess, err
+			}
+			finalOptions = updated
+		}
+		if err := verifyCursorACPFinalConfig(finalOptions, effective, []cursorACPParamUpdate{{ConfigID: effortOpt.ID, Value: matched}}); err != nil {
+			return p.failIncompatibleModelSetup(
+				opts,
+				sessionID,
+				fmt.Sprintf("cursor ACP final configuration mismatch for the default model (%v); select a supported model or clear thinking_level. The existing conversation was preserved", err),
+				resultFn,
+			)
+		}
+		return nil, nil
+	}
+
+	plan, ok := resolveCursorACPParameterizedSelection(sessionResult, model, thinking)
+	if !ok {
+		return p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP does not support model %q for this session; select a supported model, or start a new chat to use this CLI model in print mode. The existing conversation was preserved", model),
+			resultFn,
+		)
+	}
+
+	switched, err := p.client.request(setupCtx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID,
+		"configId":  "model",
+		"value":     plan.BaseModelID,
+	})
+	if err != nil {
+		p.cfg.Logger.Warn("cursor set_config_option model failed",
+			"error", err,
+			"requested_model", model,
+			"base_model", plan.BaseModelID,
+		)
+		return p.failModelSetupRPC(setupCtx, opts, sessionID, "set_config_option", err, resultFn)
+	}
+	if !hasACPConfigOptions(switched) {
+		return p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP did not return configOptions after switching to %q for model %q. The existing conversation was preserved", plan.BaseModelID, model),
+			resultFn,
+		)
+	}
+
+	paramCalls, err := plan.resolveParameterUpdates(switched)
+	if err != nil {
+		return p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP does not support model %q for this session (%v); select a supported model, or start a new chat to use this CLI model in print mode. The existing conversation was preserved", model, err),
+			resultFn,
+		)
+	}
+
+	latestOptions := switched
+	appliedParams := make([]string, 0, len(paramCalls))
+	for _, call := range paramCalls {
+		if cur, ok := acpConfigOptionCurrentValue(latestOptions, call.ConfigID); ok && cur == call.Value {
+			continue
+		}
+		updated, sess, err := p.applyAndConfirmConfigOption(
+			setupCtx,
+			sessionID,
+			call,
+			fmt.Sprintf("model %q", model),
+			opts,
+			resultFn,
+		)
+		if sess != nil || err != nil {
+			return sess, err
+		}
+		latestOptions = updated
+		appliedParams = append(appliedParams, call.ConfigID+"="+call.Value)
+	}
+	if err := verifyCursorACPFinalConfig(latestOptions, plan.BaseModelID, paramCalls); err != nil {
+		return p.failIncompatibleModelSetup(
+			opts,
+			sessionID,
+			fmt.Sprintf("cursor ACP final configuration mismatch for model %q (%v); select a supported model, or start a new chat to use this CLI model in print mode. The existing conversation was preserved", model, err),
+			resultFn,
+		)
+	}
+
+	p.storeEffectiveModel(model)
+	p.cfg.Logger.Info("cursor session model set",
+		"requested_model", model,
+		"base_model", plan.BaseModelID,
+		"parameters", strings.Join(appliedParams, ","),
+	)
+	return nil, nil
 }
