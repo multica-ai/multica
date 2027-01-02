@@ -34,6 +34,14 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn(),
 }));
 
+vi.mock("../../links/components/links-section", () => ({
+  LinksSection: ({ projectId }: { projectId?: string }) => (
+    <div data-testid="project-links" data-project-id={projectId} />
+  ),
+}));
+
+vi.mock("../../links/components/links-bar", () => ({ LinksBar: () => null }));
+
 vi.mock("@multica/ui/lib/clipboard", () => ({
   copyText: mocks.copyText,
   copyTextAndHtml: mocks.copyTextAndHtml,
@@ -555,6 +563,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByText("Ship the launch.")).toBeInTheDocument();
     expect(screen.queryByText("Agent context")).not.toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "true");
+    expect(screen.queryByTestId("project-links")).not.toBeInTheDocument();
   });
 
   it("locks the properties for guests", () => {
@@ -595,6 +604,7 @@ describe("ProjectDetail for a guest", () => {
     expect(screen.getByRole("button", { name: "Rename project" })).toBeInTheDocument();
     expect(screen.getByText("Agent context")).toBeInTheDocument();
     expect(screen.getByTestId("project-resources")).toHaveAttribute("data-read-only", "false");
+    expect(screen.getByTestId("project-links")).toHaveAttribute("data-project-id", PROJECT.id);
     expect(within(screen.getByTestId("project-properties")).getByRole("button", { name: "No lead" }).closest("[inert]")).toBeNull();
   });
 });
@@ -1110,6 +1120,23 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(screen.getByTestId("project-workbench")).toBe(activityWb);
     expect(activityWb).toHaveAttribute("data-open-conversation", "true");
     expect(activityWb).toHaveAttribute("data-open-panel", "");
+  });
+
+  it("reopens a workbench link drawer URL on the full-screen issue board", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail("?tab=link%3Adashboard");
+    const workbench = await screen.findByTestId("project-workbench");
+    expect(workbench).toHaveAttribute("data-initial-tasks", "true");
+    expect(workbench).toHaveAttribute("data-open-conversation", "false");
   });
 
   it("preserves legacy ?tab=activity page for guests and archived projects without chat", () => {

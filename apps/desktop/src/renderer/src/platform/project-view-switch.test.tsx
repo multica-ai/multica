@@ -16,6 +16,10 @@ import { DesktopNavigationProvider } from "./navigation";
 import { IssueViewUrlSync } from "./issue-view-tabs";
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws" }));
+// This navigation harness does not bootstrap the desktop auth store.
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: null, isLoading: true, isError: false }),
+}));
 vi.mock("@multica/core/issue-statuses/hooks", () => ({ useIssueStatuses: () => ({ statuses: [] }) }));
 vi.mock("@multica/core/projects", () => ({ createOverviewDraft: () => ({}) }));
 vi.mock("../../../../../../packages/views/projects/components/project-workbench-chat", () => ({

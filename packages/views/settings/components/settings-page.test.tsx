@@ -57,6 +57,7 @@ vi.mock("./notifications-tab", stub("NotificationsTab"));
 vi.mock("./taxonomy-tab", stub("TaxonomyTab"));
 vi.mock("../../workflows/workflows-tab", stub("WorkflowsTab"));
 vi.mock("./quick-actions-tab", stub("QuickActionsTab"));
+vi.mock("../../links/components/links-section", stub("LinksSection"));
 vi.mock("./keyboard-shortcuts-tab", stub("KeyboardShortcutsTab"));
 vi.mock("./voice-input-tab", stub("VoiceInputTab"));
 vi.mock("./plugins-tab", stub("PluginsTab"));
@@ -208,6 +209,12 @@ describe("SettingsPage nav trigger", () => {
 });
 
 describe("SettingsPage header", () => {
+  it("still mounts the workspace quick-links editor at the existing settings URL", () => {
+    navigationState.search = "tab=links";
+    renderWithI18n(<SettingsPage />);
+    expect(screen.getByText("LinksSection")).toBeInTheDocument();
+  });
+
   function pageHeader() {
     return within(screen.getByRole("banner"));
   }

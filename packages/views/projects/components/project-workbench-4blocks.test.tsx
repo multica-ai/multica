@@ -57,6 +57,9 @@ vi.mock("../../editor", () => ({
 vi.mock("./project-resources-section", () => ({
   ProjectResourcesSection: () => <div data-testid="mock-resources-section" />,
 }));
+vi.mock("../../links/components/links-section", () => ({
+  LinksSection: ({ projectId }: { projectId: string }) => <div data-testid="project-quick-links">{projectId}</div>,
+}));
 vi.mock("./project-lead-picker", () => ({
   ProjectLeadPicker: ({ renderTrigger }: { renderTrigger: (name: string) => React.ReactNode }) => (
     <>{renderTrigger("Alice")}</>
@@ -302,6 +305,8 @@ describe("Project Workbench 4-block redesign", () => {
     );
 
     expect(screen.getByTestId("project-overview-core-properties")).toBeTruthy();
+    expect(screen.getByTestId("project-quick-links")).toHaveTextContent(project.id);
+    expect(screen.getByTestId("mock-resources-section")).toBeInTheDocument();
     expect(screen.queryByTestId("project-overview-more-properties-panel")).toBeNull();
     expect(screen.queryByText(/Recent activity/i)).toBeNull();
     expect(screen.queryByTestId("project-overview-progress-section")).toBeNull();
@@ -313,6 +318,34 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.getByText("Start date")).toBeTruthy();
     expect(screen.getByText("Access")).toBeTruthy();
     expect(screen.getByText("Workflow")).toBeTruthy();
+  });
+
+  it("shows Overview links only for a project in the active workspace", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const project = {
+      id: "proj-1",
+      workspace_id: "ws-other",
+      title: "Project Workbench",
+      status: "planned",
+      priority: "none",
+    } as Project;
+    const overview = createOverviewDraft(qc, project.workspace_id, project.id);
+    const view = (currentProject: Project) => wrap(
+      <ProjectWorkbenchOverview
+        project={currentProject}
+        overview={overview}
+        onUpdate={vi.fn()}
+        onStatusChange={vi.fn()}
+        onOpenWorkflow={vi.fn()}
+      />,
+      qc,
+    );
+
+    const { rerender } = render(view(project));
+    expect(screen.getByTestId("project-workbench-overview")).toBeInTheDocument();
+    expect(screen.queryByTestId("project-quick-links")).toBeNull();
+    rerender(view({ ...project, workspace_id: "ws-1" }));
+    expect(screen.getByTestId("project-quick-links")).toHaveTextContent(project.id);
   });
 
   it("Block 4: workbench storage defaults new projects to Issues while preserving prior tab and expanded choices per project", () => {
@@ -333,6 +366,9 @@ describe("Project Workbench 4-block redesign", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
     expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
+    window.localStorage.setItem("multica_project_workbench_tab:proj-a", "link:dashboard-1");
+    expect(readSavedWorkbenchTab("proj-a")).toBe("link:dashboard-1");
+    expect(readSavedWorkbenchTab("proj-b")).toBe("issues");
   });
 
   it("persists workbench list display settings (including no grouping) per project and sanitizes manual sort", () => {

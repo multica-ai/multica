@@ -146,6 +146,7 @@ func TestGuestRoutesAreDenyByDefault(t *testing.T) {
 		"/api/chat/pending-tasks": `{"tasks":[]}`,
 		"/api/issue-views":        `[]`,
 		"/api/project-folders":    `{"folders":[],"filed":[]}`,
+		"/api/links":              `{"links":[]}`,
 	} {
 		rec := guestRequest(t, ok, f.guest, http.MethodGet, path, nil)
 		if rec.Code != http.StatusOK || rec.Body.String() != want {

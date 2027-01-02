@@ -1356,6 +1356,17 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	// Workspace teardown holds its exclusive workspace lock while removing
+	// links, before it removes projects. Enter through the same shared fence
+	// as link writes before taking any project or link lock.
+	if _, err := qtx.LockWorkspaceForChatSessionCreate(r.Context(), project.WorkspaceID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "project not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to lock workspace")
+		return
+	}
 	if _, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,
@@ -1427,6 +1438,13 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: project.WorkspaceID,
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to delete project subscribers")
+		return
+	}
+	if err := qtx.DeleteProjectWorkspaceLinks(r.Context(), db.DeleteProjectWorkspaceLinksParams{
+		WorkspaceID: project.WorkspaceID,
+		ProjectID:   project.ID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete project links")
 		return
 	}
 	// No foreign key detaches issues and autopilots or deletes resources any

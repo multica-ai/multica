@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { useEffect, type ReactNode, type Ref } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { ApiError } from "@multica/core/api";
 import { issueListOptions } from "@multica/core/issues/queries";
 import type { Issue, Project } from "@multica/core/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +10,8 @@ import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from
 import common from "../../locales/en/common.json";
 import issues from "../../locales/en/issues.json";
 import projects from "../../locales/en/projects.json";
+import settings from "../../locales/en/settings.json";
+import { readSavedWorkbenchTab, saveWorkbenchTab } from "./workbench-storage";
 import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import { CurrentIssueRenderContextProvider } from "../../issues/current-issue-render-context";
 import { IssueMentionCard } from "../../issues/components/issue-mention-card";
@@ -112,8 +115,27 @@ vi.mock("./project-activity", () => ({
   },
 }));
 
-vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-1" }));
+const linkTestScope = vi.hoisted(() => ({
+  enabled: false,
+  workspaceId: "ws-1",
+  role: "member",
+  list: vi.fn(),
+}));
+vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => linkTestScope.workspaceId }));
+vi.mock("@multica/core/api", async (original) => {
+  const actual = await original<typeof import("@multica/core/api")>();
+  return {
+    ...actual,
+    api: new Proxy(actual.api, {
+      get: (target, key) => key === "listWorkspaceLinks" ? linkTestScope.list : Reflect.get(target, key),
+    }),
+  };
+});
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({ role: linkTestScope.enabled ? linkTestScope.role : null, isLoading: false }),
+}));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => linkTestScope.enabled ? { id: linkTestScope.workspaceId, slug: "dev" } : null,
   issueRouteRef: (issue: { id: string; identifier?: string | null }) => issue.identifier || issue.id,
   useWorkspacePaths: () => ({
     issueDetail: (id: string) => `/dev/issues/${id}`,
@@ -302,19 +324,23 @@ function renderWorkbench(options?: {
   openTasks?: boolean;
   openPanel?: "overview" | "activity";
   withSidebar?: boolean;
+  seedProjectLinks?: boolean;
 }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: linkTestScope.enabled ? Infinity : 0 } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
     byStatus: {
       started: { issues: ISSUES, total: ISSUES.length },
     },
   });
   const activeProject = options?.project ?? PROJECT;
+  if (options?.seedProjectLinks) {
+    qc.setQueryData(["links", "ws-1", "list", activeProject.id], []);
+  }
   const ui = (overrides?: Partial<NonNullable<typeof options>>) => {
     const merged = { ...options, ...overrides };
     return (
       <QueryClientProvider client={qc}>
-        <I18nProvider locale="en" resources={{ en: { common, issues, projects } }}>
+        <I18nProvider locale="en" resources={{ en: { common, issues, projects, settings } }}>
           <NavigationProvider value={navigation}>
             <ProjectWorkbench
               key={(merged.project ?? activeProject).id}
@@ -341,6 +367,84 @@ function renderWorkbench(options?: {
       rendered.rerender(ui(overrides)),
   };
 }
+
+describe("ProjectWorkbench link preference", () => {
+  it.each(["member", "guest"])("keeps a mounted project's saved link when the workspace route is for a different %s", async (role) => {
+    window.localStorage.clear();
+    linkTestScope.enabled = true;
+    linkTestScope.workspaceId = "ws-other";
+    linkTestScope.role = role;
+    linkTestScope.list.mockImplementation(async (projectId?: string) => projectId
+      ? [{ id: "saved", projectId, name: "Launch dashboard", openMode: "embed", urlTemplate: "https://example.com/launch" }]
+      : []);
+    try {
+      saveWorkbenchTab(PROJECT.id, "link:saved");
+      const { rerenderWorkbench } = renderWorkbench({ seedProjectLinks: true });
+      expect(screen.getByTestId("project-workbench-tab-issues").getAttribute("aria-selected")).toBe("true");
+      expect(readSavedWorkbenchTab(PROJECT.id)).toBe("link:saved");
+      expect(linkTestScope.list).not.toHaveBeenCalled();
+      linkTestScope.workspaceId = "ws-1";
+      linkTestScope.role = "member";
+      rerenderWorkbench();
+      expect((await screen.findByRole("tab", { name: "Launch dashboard" })).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      linkTestScope.list.mockReset();
+      linkTestScope.workspaceId = "ws-1";
+      linkTestScope.role = "member";
+      linkTestScope.enabled = false;
+    }
+  });
+
+  it("rechecks an empty cached catalog before discarding a saved link", async () => {
+    window.localStorage.clear();
+    linkTestScope.enabled = true;
+    linkTestScope.list.mockImplementation(async (projectId?: string) => {
+      if (!projectId) throw new ApiError("Workspace catalog unavailable", 503, "Unavailable");
+      return [{ id: "saved", projectId, name: "Launch dashboard", openMode: "embed", urlTemplate: "https://example.com/launch" }];
+    });
+    try {
+      saveWorkbenchTab(PROJECT.id, "link:saved");
+      const { qc } = renderWorkbench({ seedProjectLinks: true });
+      await waitFor(() => expect(qc.getQueryState(["links", "ws-1", "list", null])?.status).toBe("error"));
+      expect(readSavedWorkbenchTab(PROJECT.id)).toBe("link:saved");
+      expect((await screen.findByRole("tab", { name: "Launch dashboard" })).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      linkTestScope.list.mockReset();
+      linkTestScope.enabled = false;
+    }
+  });
+
+  it.each([
+    [503, 200, "link:saved"],
+    [403, 200, "issues"],
+    [404, 503, "issues"],
+    [200, 503, "issues"],
+  ] as const)(
+    "falls back on project catalog %s and workspace catalog %s, clearing only a definitive miss",
+    async (projectStatus, workspaceStatus, savedTab) => {
+      window.localStorage.clear();
+      linkTestScope.enabled = true;
+      linkTestScope.list.mockImplementation(async (projectId?: string) => {
+        const status = projectId ? projectStatus : workspaceStatus;
+        if (status !== 200) throw new ApiError("Catalog unavailable", status, "Catalog unavailable");
+        return [];
+      });
+      try {
+        saveWorkbenchTab(PROJECT.id, "link:saved");
+        const { qc } = renderWorkbench();
+        await waitFor(() => {
+          expect(qc.getQueryState(["links", "ws-1", "list", PROJECT.id])?.status).toBe(projectStatus === 200 ? "success" : "error");
+          expect(qc.getQueryState(["links", "ws-1", "list", null])?.status).toBe(workspaceStatus === 200 ? "success" : "error");
+          expect(screen.getByTestId("project-workbench-tab-issues").getAttribute("aria-selected")).toBe("true");
+        });
+        expect(readSavedWorkbenchTab(PROJECT.id)).toBe(savedTab);
+      } finally {
+        linkTestScope.list.mockReset();
+        linkTestScope.enabled = false;
+      }
+    },
+  );
+});
 
 describe("ProjectWorkbench single-point mention highlight", () => {
   beforeEach(() => {

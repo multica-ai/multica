@@ -158,6 +158,44 @@ export class TestApiClient {
     return res.json();
   }
 
+  async getLinks(projectId?: string): Promise<{ id: string; name: string }[]> {
+    const res = await this.authedFetch(`/api/links${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`);
+    if (!res.ok) throw new Error(`list links failed: ${res.status}`);
+    return (await res.json()).links;
+  }
+
+  async createLink(name: string, urlTemplate: string, options: {
+    projectId?: string;
+    openMode?: "embed" | "new_tab";
+    position?: number;
+  } = {}): Promise<{ id: string }> {
+    const res = await this.authedFetch("/api/links", {
+      method: "POST",
+      body: JSON.stringify({
+        name,
+        url_template: urlTemplate,
+        project_id: options.projectId,
+        open_mode: options.openMode ?? "embed",
+        position: options.position ?? 0,
+      }),
+    });
+    if (!res.ok) throw new Error(`create link failed: ${res.status}`);
+    return res.json();
+  }
+
+  async updateLinkMode(id: string, mode: "embed" | "new_tab") {
+    const res = await this.authedFetch(`/api/links/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ open_mode: mode }),
+    });
+    if (!res.ok) throw new Error(`update link failed: ${res.status}`);
+  }
+
+  async deleteLink(id: string) {
+    const res = await this.authedFetch(`/api/links/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (!res.ok && res.status !== 404) throw new Error(`delete link failed: ${res.status}`);
+  }
+
   setWorkspaceId(id: string) {
     this.workspaceId = id;
   }

@@ -34,6 +34,7 @@ export type RouteIconName =
   | "Monitor"
   | "Server"
   | "BookOpenText"
+  | "Globe"
   | "Plug"
   | "Settings"
   | "File"

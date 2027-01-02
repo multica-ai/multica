@@ -10,6 +10,7 @@ import {
   FolderGit2,
   HardDrive,
   Keyboard,
+  Link,
   MessagesSquare,
   Mic,
   Palette,
@@ -243,6 +244,10 @@ export function useVisibleSettingsTabs({
               }),
               entry("quick-actions", t(($) => $.page.tabs.quick_actions), Zap, {
                 wide: true,
+              }),
+              entry("links", t(($) => $.links.title), Link, {
+                wide: true,
+                adminOnly: true,
               }),
             ],
           },
