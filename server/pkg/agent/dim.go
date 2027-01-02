@@ -580,9 +580,10 @@ func (b *dimBackend) Execute(ctx context.Context, prompt string, opts ExecOption
 		applyACPEffortOption(runCtx, c.request, "dim", b.cfg.Logger,
 			sessionID, sessionResult, opts.ThinkingLevel, opts.Model == "")
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		// Session pin for the daemon (PinTaskSession keys off

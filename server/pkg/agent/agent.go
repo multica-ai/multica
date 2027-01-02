@@ -101,7 +101,7 @@ type ExecOptions struct {
 	// clear). When it is true but the backend ends up on a fresh thread — the
 	// live resume RPC was rejected, or a transport failure forced a fresh retry —
 	// the backend surfaces a continuity notice instead of silently
-	// restarting. Honoured by Codex and Hermes.
+	// restarting. Honoured by Codex and the ACP backends.
 	ResumeExpected bool
 	// ResumeContinuityNotice is the text to prepend to the first turn when
 	// ResumeExpected holds but the backend lands on a fresh thread anyway. The
@@ -119,7 +119,7 @@ type ExecOptions struct {
 	// FreshFallbackPrompt renders the complete first-turn input for a brand-new
 	// session: the full user request, every per-turn context baseline, and the
 	// skill selection that matches them. The primary prompt may omit whatever the
-	// expected session already holds, so Codex and Hermes call this once their
+	// expected session already holds, so Codex and the ACP backends call this once their
 	// handshake shows the resume did not land (MUL-11662, MUL-11498). It is lazy
 	// so a successful resume never renders it. The backend still applies
 	// ResumeContinuityNotice and native skills.
@@ -277,6 +277,17 @@ func (o *ExecOptions) turnText(prompt string, resumed bool) string {
 		return o.ResumeContinuityNotice + prompt
 	}
 	return prompt
+}
+
+// acpPromptForSession restores the complete input and continuity notice when
+// an ACP agent answers a resume with a different session. Successful resumes
+// and initial sessions keep the original prompt unchanged.
+func (o *ExecOptions) acpPromptForSession(prompt, sessionID string) string {
+	if o.ResumeSessionID == "" || sessionID == o.ResumeSessionID {
+		return prompt
+	}
+	turnPrompt, _ := o.promptForSession(prompt, false)
+	return o.turnText(turnPrompt, false)
 }
 
 // runContext derives the execution context for an agent subprocess from the

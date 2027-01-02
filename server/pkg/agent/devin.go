@@ -313,9 +313,10 @@ func (b *devinBackend) Execute(ctx context.Context, prompt string, opts ExecOpti
 		// cannot leave a dead resume pointer behind on the task row.
 		trySend(msgCh, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		streamingCurrentTurn.Store(true)

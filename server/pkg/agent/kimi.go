@@ -390,9 +390,10 @@ func (b *kimiBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 		}
 
 		// 4. Build the prompt content. If we have a system prompt, prepend it.
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		// 5. Send the prompt and wait for PromptResponse.

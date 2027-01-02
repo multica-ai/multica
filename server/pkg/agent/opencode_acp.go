@@ -603,10 +603,11 @@ func (b *opencodeBackend) executeACP(ctx context.Context, execPath, prompt strin
 		turnStart := time.Now()
 		type promptOutcome struct{ err error }
 		promptCh := make(chan promptOutcome, 1)
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
 		go func() {
 			_, err := c.requestAndNotifySent(context.Background(), "session/prompt", map[string]any{
 				"sessionId": sessionID,
-				"prompt":    []map[string]any{{"type": "text", "text": prompt + mcpDropNotice}},
+				"prompt":    []map[string]any{{"type": "text", "text": turnPrompt + mcpDropNotice}},
 			}, func() {
 				promptSent.Store(true)
 				supplements.sent.Store(true)

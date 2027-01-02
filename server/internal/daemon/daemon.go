@@ -11579,6 +11579,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		cold.PriorSessionID = ""
 		execOpts.FreshFallbackPrompt = func() (string, *agent.SkillInvocation) {
 			text, skills := buildRuntimePrompt(cold, provider, env.SkillDirectories, promptOptions...)
+			if traeFileDelivery {
+				text, _ = traeRuntimeBriefPrompt(text, runtimeBrief, env.WorkDir, runtimeBriefWritten)
+			}
 			fallbackPrompt.Store(&text)
 			return text, skills
 		}

@@ -43,6 +43,9 @@ while IFS= read -r line; do
     *'"method":"session/load"'*missing-session*)
       touch "$TRAE_BRIEF_CAPTURE/rejected"
       printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"session not found"}}\n' "$id";;
+    *'"method":"session/load"'*replaced-session*)
+      phase=replaced
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"replacement-session"}}\n' "$id";;
     *'"method":"session/load"'*)
       phase=resume
       printf '{"jsonrpc":"2.0","id":%s,"result":{}}\n' "$id";;
@@ -282,5 +285,32 @@ func TestRunTaskTraeRuntimeBriefOverReadLimit(t *testing.T) {
 	}
 	if prompt := readTraeBriefPrompt(t, capture, "initial"); !strings.Contains(prompt, traeBriefCanary) || !strings.Contains(prompt, tail) {
 		t.Error("a brief over TraeX's AGENTS.md limit must be sent inline in full")
+	}
+}
+
+func TestRunTaskTraeRestoresFullInputWhenResumeChangesSession(t *testing.T) {
+	d, task, capture := newTraeBriefTest(t)
+	first, err := d.runTask(t.Context(), task, "traecli", 0, d.logger)
+	if err != nil || first.Status != "completed" {
+		t.Fatalf("first run = %+v, error = %v", first, err)
+	}
+	resume := "SECOND_TURN_SHORT"
+	task.ID, task.ChatMessage = "test-replaced", "SECOND_TURN_FULL_WITH_CORRECTION"
+	task.ChatResumeMessage = &resume
+	task.PriorWorkDir, task.PriorSessionID = first.WorkDir, "replaced-session"
+	result, err := d.runTask(t.Context(), task, "traecli", 0, d.logger)
+	if err != nil || result.Status != "completed" || result.SessionID != "replacement-session" {
+		t.Fatalf("replaced run = %+v, error = %v", result, err)
+	}
+	prompt := readTraeBriefPrompt(t, capture, "replaced")
+	if !strings.Contains(prompt, "SECOND_TURN_FULL_WITH_CORRECTION") || strings.Contains(prompt, resume) {
+		t.Errorf("replacement session did not receive the full input: %s", prompt)
+	}
+	if !strings.Contains(prompt, "Follow the Multica runtime brief in the task's `AGENTS.md`.") {
+		t.Errorf("replacement session prompt lost the AGENTS.md reference: %s", prompt)
+	}
+	notice := strings.TrimSpace(backendResumeContinuityNotice(task))
+	if notice == "" || strings.Count(prompt, notice) != 1 {
+		t.Errorf("replacement session prompt must contain one continuity notice: %s", prompt)
 	}
 }

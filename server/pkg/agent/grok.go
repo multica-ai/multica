@@ -493,11 +493,12 @@ func (b *grokBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 			b.cfg.Logger.Info("grok session model set", "model", opts.Model)
 		}
 
-		userText := prompt
+		turnPrompt := opts.acpPromptForSession(prompt, sessionID)
+		userText := turnPrompt
 		if opts.SystemPrompt != "" {
 			// Grok also reads AGENTS.md from cwd; inline system prompt covers
 			// Multica runtime brief delivery when file injection is not enough.
-			userText = opts.SystemPrompt + "\n\n---\n\n" + prompt
+			userText = opts.SystemPrompt + "\n\n---\n\n" + turnPrompt
 		}
 
 		// Session pin for the daemon (PinTaskSession keys off
