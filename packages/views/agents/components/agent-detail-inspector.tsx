@@ -15,6 +15,7 @@ import {
   hasMinimalRuntimeBrief,
   isAgentDescriptionWithinLimit,
   withMinimalRuntimeBrief,
+  qoderContextWindowFromConfig,
 } from "@multica/core/agents";
 import { useAuthStore } from "@multica/core/auth";
 import { useConfigStore, useFeatureEnabled } from "@multica/core/config";
@@ -43,6 +44,7 @@ import { ConversationStartersEditor } from "./conversation-starters-editor";
 import { NewChatPreview } from "./new-chat-preview";
 import { useConversationStartersFocus } from "./use-conversation-starters-focus";
 import { ModelPicker } from "./inspector/model-picker";
+import { QoderModelFields } from "./qoder-model-fields";
 import { RuntimePicker } from "./inspector/runtime-picker";
 import { ThinkingSettingField } from "./inspector/thinking-prop-row";
 import { ServiceTierSettingField } from "./inspector/service-tier-setting-field";
@@ -413,7 +415,31 @@ export function AgentDetailInspector({
                   onChange={changeRuntime}
                 />
               </SettingsRow>
-              {qoderRuntime ? null : (
+              {qoderRuntime ? (
+                <div className="px-4 pb-4">
+                  <QoderModelFields
+                    stacked
+                    disabled={!canEdit}
+                    value={{
+                      model: agent.model ?? "",
+                      thinkingLevel: agent.thinking_level ?? "",
+                      contextWindow: qoderContextWindowFromConfig(
+                        agent.runtime_config,
+                      ),
+                    }}
+                    onChange={(next) =>
+                      update({
+                        model: next.model,
+                        thinking_level: next.thinkingLevel,
+                        runtime_config: {
+                          ...agent.runtime_config,
+                          qoder_context_window: next.contextWindow,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              ) : (
                 <>
                   <SettingsRow
                     label={t(($) => $.inspector.prop_model)}

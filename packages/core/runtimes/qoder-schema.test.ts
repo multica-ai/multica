@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { parseQoderConnection, parseQoderCatalog } from "./qoder-schema";
+import { parseQoderConnection, parseQoderCatalog, parseQoderModels } from "./qoder-schema";
 describe("QCA response boundary", () => {
   it("disables configuration for malformed responses", () => {
     for (const input of [
@@ -72,5 +72,36 @@ it("validates catalogs and strips provider secrets", () => {
   expect(parseQoderCatalog({ items: [{ id: "env_a", name: "Web", config: { token: "secret" } }] })).toEqual([{ id: "env_a", name: "Web" }]);
   for (const malformed of [null, {}, { items: "bad" }, { items: [{ id: 1, name: "bad" }] }]) {
     expect(parseQoderCatalog(malformed)).toEqual([]);
+  }
+});
+
+it("parses and redacts the Qoder model catalog", () => {
+  const [model] = parseQoderModels({
+    items: [
+      {
+        id: "ultimate",
+        display_name: "Ultimate",
+        efforts: ["low", "high"],
+        default_effort: "high",
+        available_context_windows: [200000, 400000],
+        default_context_window: 200000,
+        max_input_tokens: 1000000,
+        price_factor: 1.6,
+        source: "system",
+      },
+    ],
+  });
+  expect(model).toEqual({
+    id: "ultimate",
+    displayName: "Ultimate",
+    efforts: ["low", "high"],
+    defaultEffort: "high",
+    availableContextWindows: [200000, 400000],
+    defaultContextWindow: 200000,
+    maxInputTokens: 1000000,
+  });
+  expect(JSON.stringify(model)).not.toContain("price_factor");
+  for (const malformed of [null, {}, { items: "bad" }, { items: [{ display_name: "no id" }] }]) {
+    expect(parseQoderModels(malformed)).toEqual([]);
   }
 });

@@ -30,8 +30,17 @@ type run struct {
 	SubmissionDeadline time.Time `json:"submission_deadline,omitempty"`
 	RetryAt            time.Time `json:"retry_at,omitempty"`
 	AgentID            string    `json:"agent_id,omitempty"`
-	Page               string    `json:"page,omitempty"`
-	TaskID             string    `json:"task_id"`
+	// Model, ThinkingLevel and ContextWindow are session-level overrides
+	// applied with a Session agent patch before this run's message. All empty
+	// means the Qoder Agent's own configuration is used.
+	Model         string `json:"model,omitempty"`
+	ThinkingLevel string `json:"thinking_level,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	// AppliedModelPatch is the fingerprint of the model override already
+	// applied to this run's session; it keeps a retry from patching twice.
+	AppliedModelPatch string           `json:"applied_model_patch,omitempty"`
+	Page              string           `json:"page,omitempty"`
+	TaskID            string           `json:"task_id"`
 	// IssueID/ChatSessionID mirror the task's owner so the remote session's
 	// metadata can be matched to Multica without the task row still existing.
 	IssueID       string           `json:"issue_id,omitempty"`

@@ -48,6 +48,11 @@ type multiHarness struct {
 	resourceStatus []int
 	// calls records credential updates, attachment mounts and message sends in order.
 	calls []string
+	// patches records session agent patches and their beta header.
+	patches map[string][]map[string]any
+	betas   []string
+	// patchStatus, when set, is returned by the next session patch.
+	patchStatus int
 }
 
 type mountedResource struct {
@@ -74,7 +79,7 @@ func newTask(id, prior string) *daemon.Task {
 
 func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 	t.Helper()
-	h := &multiHarness{queue: tasks, status: map[string]string{}, completed: map[string]map[string]any{}, failed: map[string]map[string]any{}, sessions: map[string][]map[string]any{}, sessionStatus: map[string]string{}, prompts: map[string]string{}, metadata: map[string]map[string]string{}, resources: map[string][]map[string]any{}, downloads: map[string]string{}, mounts: map[string][]map[string]any{}, mounted: map[string][]mountedResource{}}
+	h := &multiHarness{queue: tasks, status: map[string]string{}, completed: map[string]map[string]any{}, failed: map[string]map[string]any{}, sessions: map[string][]map[string]any{}, sessionStatus: map[string]string{}, prompts: map[string]string{}, metadata: map[string]map[string]string{}, resources: map[string][]map[string]any{}, downloads: map[string]string{}, mounts: map[string][]map[string]any{}, mounted: map[string][]mountedResource{}, patches: map[string][]map[string]any{}}
 	taskID := func(path string) string {
 		rest := strings.TrimPrefix(path, "/api/daemon/tasks/")
 		return rest[:strings.Index(rest, "/")]
@@ -239,6 +244,18 @@ func setupMulti(t *testing.T, limit int, tasks ...*daemon.Task) *multiHarness {
 			io.WriteString(w, `{"data":[]}`)
 		case len(parts) == 3 && parts[2] == "events":
 			json.NewEncoder(w).Encode(eventListPage(r, h.sessions[parts[1]]))
+		case len(parts) == 2 && r.Method == http.MethodPost:
+			if h.patchStatus != 0 {
+				w.WriteHeader(h.patchStatus)
+				io.WriteString(w, `{"error":{"message":"rejected"}}`)
+				return
+			}
+			var body map[string]any
+			json.NewDecoder(r.Body).Decode(&body)
+			h.patches[parts[1]] = append(h.patches[parts[1]], body)
+			h.betas = append(h.betas, r.Header.Get("x-qoder-beta"))
+			h.calls = append(h.calls, "patch "+parts[1])
+			io.WriteString(w, `{}`)
 		case len(parts) == 2 && r.Method == http.MethodGet:
 			status, ok := h.sessionStatus[parts[1]]
 			if !ok {

@@ -18,3 +18,14 @@ export function qoderDefaultRepository(config: unknown): QoderRepository {
     ref: "ref" in repo && typeof repo.ref === "string" ? repo.ref : "",
   };
 }
+
+// Session-level context-window override stored in runtime_config. Zero / null
+// means "follow the Qoder Agent's default".
+export function qoderContextWindowFromConfig(config: unknown): number | null {
+  if (!config || typeof config !== "object" || !("qoder_context_window" in config))
+    return null;
+  const value = (config as { qoder_context_window?: unknown }).qoder_context_window;
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : null;
+}

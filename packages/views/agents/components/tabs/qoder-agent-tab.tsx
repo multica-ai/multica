@@ -3,10 +3,18 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { Agent } from "@multica/core/types";
-import { qoderAgentId, qoderDefaultRepository } from "@multica/core/agents";
+import {
+  qoderAgentId,
+  qoderContextWindowFromConfig,
+  qoderDefaultRepository,
+} from "@multica/core/agents";
 import { Button } from "@multica/ui/components/ui/button";
 import { Input } from "@multica/ui/components/ui/input";
 import { QoderAgentSelect } from "../qoder-agent-select";
+import {
+  QoderModelFields,
+  type QoderModelSelection,
+} from "../qoder-model-fields";
 import { useT } from "../../../i18n";
 
 export function QoderAgentTab({
@@ -19,23 +27,35 @@ export function QoderAgentTab({
   canEdit?: boolean;
   onSave: (updates: {
     runtime_config: Record<string, unknown>;
+    model?: string;
+    thinking_level?: string;
   }) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { t } = useT("runtimes");
   const savedAgentId = qoderAgentId(agent.runtime_config);
   const savedRepo = qoderDefaultRepository(agent.runtime_config);
+  const savedSelection: QoderModelSelection = {
+    model: agent.model ?? "",
+    thinkingLevel: agent.thinking_level ?? "",
+    contextWindow: qoderContextWindowFromConfig(agent.runtime_config),
+  };
   const [draft, setDraft] = useState<string | null>(null);
   const [repoUrl, setRepoUrl] = useState<string | null>(null);
   const [repoRef, setRepoRef] = useState<string | null>(null);
+  const [selection, setSelection] = useState<QoderModelSelection | null>(null);
   const [saving, setSaving] = useState(false);
   const value = draft ?? savedAgentId;
   const url = repoUrl ?? savedRepo.url;
   const ref = repoRef ?? savedRepo.ref;
+  const modelSelection = selection ?? savedSelection;
   const dirty =
     value !== savedAgentId ||
     url.trim() !== savedRepo.url ||
-    ref.trim() !== savedRepo.ref;
+    ref.trim() !== savedRepo.ref ||
+    modelSelection.model !== savedSelection.model ||
+    modelSelection.thinkingLevel !== savedSelection.thinkingLevel ||
+    modelSelection.contextWindow !== savedSelection.contextWindow;
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
@@ -53,14 +73,25 @@ export function QoderAgentTab({
             runtime_config: {
               ...rest,
               qoder_agent_id: value,
+              ...(modelSelection.contextWindow !==
+              savedSelection.contextWindow
+                ? { qoder_context_window: modelSelection.contextWindow }
+                : {}),
               ...(url.trim()
                 ? { repository: { url: url.trim(), ref: ref.trim() } }
                 : {}),
             },
+            ...(modelSelection.model !== savedSelection.model
+              ? { model: modelSelection.model }
+              : {}),
+            ...(modelSelection.thinkingLevel !== savedSelection.thinkingLevel
+              ? { thinking_level: modelSelection.thinkingLevel }
+              : {}),
           });
           setDraft(null);
           setRepoUrl(null);
           setRepoRef(null);
+          setSelection(null);
           toast.success(t(($) => $.qoder.agent_saved));
         } catch (error) {
           toast.error(
@@ -74,6 +105,12 @@ export function QoderAgentTab({
       }}
     >
       <QoderAgentSelect value={value} onChange={setDraft} disabled={disabled} />
+      <QoderModelFields
+        stacked
+        disabled={disabled}
+        value={modelSelection}
+        onChange={setSelection}
+      />
       <fieldset className="space-y-3">
         <legend className="text-caption font-medium">
           {t(($) => $.qoder.default_repository)}

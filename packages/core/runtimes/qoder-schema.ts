@@ -95,3 +95,35 @@ export function parseQoderCatalog(data: unknown): QoderCatalogItem[] {
     { endpoint: "qoder/catalog" },
   ).items;
 }
+
+// Non-sensitive subset of Qoder's GET /models response. Nullable numbers are
+// normalised to "not offered" so callers never render an undefined option.
+const modelSchema = z
+  .object({
+    id: z.string().min(1),
+    display_name: z.string().catch(""),
+    efforts: z.array(z.string()).catch([]),
+    default_effort: z.string().catch(""),
+    available_context_windows: z.array(z.number().int().positive()).catch([]),
+    default_context_window: z.number().int().positive().nullish().catch(null),
+    max_input_tokens: z.number().int().positive().nullish().catch(null),
+  })
+  .transform((v) => ({
+    id: v.id,
+    displayName: v.display_name || v.id,
+    efforts: v.efforts,
+    defaultEffort: v.default_effort,
+    availableContextWindows: v.available_context_windows,
+    defaultContextWindow: v.default_context_window ?? null,
+    maxInputTokens: v.max_input_tokens ?? null,
+  }));
+const modelsSchema = z.object({ items: z.array(modelSchema).catch([]) });
+export type QoderModel = z.output<typeof modelSchema>;
+export function parseQoderModels(data: unknown): QoderModel[] {
+  return parseWithFallback(
+    data,
+    modelsSchema,
+    { items: [] },
+    { endpoint: "qoder/models" },
+  ).items;
+}
