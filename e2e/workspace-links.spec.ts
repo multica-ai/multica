@@ -221,6 +221,8 @@ test("keeps project links in the workbench without remounting the conversation",
     await page.getByRole("menuitem", { name: "Launch dashboard" }).click();
     const drawer = page.getByRole("complementary", { name: "Launch dashboard", exact: true });
     await expect(drawer.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    await expect(page).toHaveURL((url) => url.searchParams.get("tab") === `link:${first.id}`);
+    const drawerUrl = page.url();
     await captureLinkEvidence(page, "board-drawer-en");
     await page.keyboard.press("Escape");
     await expect(drawer.locator("iframe")).toHaveCount(0);
@@ -244,6 +246,13 @@ test("keeps project links in the workbench without remounting the conversation",
     await expect(right.getByRole("button", { name: "新标签页打开", exact: true })).toBeVisible();
     await expect(right.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
     await captureLinkEvidence(page, "split-zh");
+
+    const splitUrl = page.url();
+    await page.goto(drawerUrl);
+    await expect(board).toBeVisible();
+    await expect(drawer.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    await page.goto(splitUrl);
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
 
     const missingAccess = (url: URL) => url.pathname === "/api/links" && url.searchParams.get("project_id") === project.id;
     await page.route(missingAccess, (route) => route.fulfill({ status: 403, json: { error: "Forbidden" } }));

@@ -33,7 +33,7 @@ import { ProjectInsights } from "./project-insights";
 import { ProjectPropertiesPanel } from "./project-properties";
 import { ProjectActivityPage } from "./project-activity";
 import { ProjectOverviewBody, ProjectOverviewHeader, ProjectTabs } from "./project-overview";
-import { saveWorkbenchTab } from "./workbench-storage";
+import { isWorkbenchLinkTab, saveWorkbenchTab } from "./workbench-storage";
 
 const ProjectWorkbench = lazy(() =>
   import("./project-workbench").then((m) => ({ default: m.ProjectWorkbench })),
@@ -778,7 +778,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         key={project.id}
         linkedStore={linkedStore}
         openConversation={!!target || tabParam === "chat"}
-        initialTasks={!target && tabParam !== "chat" && (linkedIssues || tabParam === "issues")}
+        initialTasks={!target && tabParam !== "chat" && (linkedIssues || tabParam === "issues" || isWorkbenchLinkTab(tabParam))}
         openTasks={!target && tabParam !== "chat" && (tabParam === "issues" || (linkedIssues && !tabParam))}
         openPanel={!target && (tabParam === "overview" || tabParam === "activity") ? tabParam : undefined}
         isMobile={isMobile}

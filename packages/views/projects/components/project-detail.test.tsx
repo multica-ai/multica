@@ -1122,6 +1122,23 @@ describe("ProjectDetail shared project with private Lead chat", () => {
     expect(activityWb).toHaveAttribute("data-open-panel", "");
   });
 
+  it("reopens a workbench link drawer URL on the full-screen issue board", async () => {
+    qc.setQueryData(["workspaces"], [
+      { id: "workspace-1", feature_flags: { multica_v1: true } },
+    ]);
+    qc.setQueryData(projectKeys.detail("workspace-1", PROJECT.id), {
+      ...PROJECT,
+      lead_agent_id: "agent-lead",
+      chat_session_id: "chat-owner",
+      chat_session_owner_id: "user-1",
+    });
+
+    renderProjectDetail("?tab=link%3Adashboard");
+    const workbench = await screen.findByTestId("project-workbench");
+    expect(workbench).toHaveAttribute("data-initial-tasks", "true");
+    expect(workbench).toHaveAttribute("data-open-conversation", "false");
+  });
+
   it("preserves legacy ?tab=activity page for guests and archived projects without chat", () => {
     qc.setQueryData(["workspaces"], [
       { id: "workspace-1", feature_flags: { multica_v1: true } },
