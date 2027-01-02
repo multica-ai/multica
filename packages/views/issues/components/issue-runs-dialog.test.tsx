@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTask, TaskUsage } from "@multica/core/types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ApiClient, setApiInstance } from "@multica/core/api";
 import { issueKeys } from "@multica/core/issues/queries";
 import { useCustomPricingStore } from "@multica/core/runtimes/custom-pricing-store";
 import { renderWithI18n } from "../../test/i18n";
@@ -92,6 +93,79 @@ afterEach(() => {
 });
 
 describe("IssueRunsDialog", () => {
+  it("batches running rows and labels a partial sample without claiming a successful call", async () => {
+    const running = makeTask({ status: "running", completed_at: null });
+    const health: NonNullable<AgentTask["health"]> = {
+      reasons: ["repeated_output", "push_rejections"],
+      checked_at: "2026-09-27T18:00:00Z",
+      last_event_at: "2026-09-27T17:59:00Z",
+      consecutive_sleeps: 0, pending_calls: 0,
+      truncated: true, events: 128, recent_results: 30,
+      eligible_outputs: 20, most_frequent: 12, distinct_outputs: 21, sample_outputs: 50,
+      argument_errors: 0, transport_errors: 1, push_rejections: 3,
+    };
+    const client = new ApiClient("https://api.example.test");
+    setApiInstance(client);
+    const list = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([
+      { ...running, health },
+      { ...running, id: "other", health: { ...health, reasons: [] } },
+    ]);
+    try {
+      open([running, { ...running, id: "other", started_at: "2026-09-27T08:00:00" }]);
+      const indicator = await screen.findByLabelText("Possible stall");
+      expect(list).toHaveBeenCalledTimes(1);
+      expect(list).toHaveBeenCalledWith("issue-1", false, { view: "timeline", activeHealth: true });
+      expect(indicator.closest("[title]")).toHaveAttribute("title", "Possible stall · Repeated output · Rejected pushes");
+      fireEvent.click(screen.getAllByRole("button", { name: "Run details" })[0]!);
+      expect(screen.getByText("Repeated output · Rejected pushes")).toBeInTheDocument();
+      expect(screen.getByText(/Latest 128 events only/)).toBeInTheDocument();
+      expect(screen.getByText("Not observed")).toBeInTheDocument();
+      expect(screen.getByText("12 / 20")).toBeInTheDocument();
+      expect(screen.getByText("21 / 50")).toBeInTheDocument();
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it("labels the evidence limit when a tool result has not been reported", async () => {
+    const running = makeTask({ status: "running", completed_at: null });
+    const client = new ApiClient("https://api.example.test");
+    setApiInstance(client);
+    const list = vi.spyOn(client, "listTasksByIssue").mockResolvedValue([{
+      ...running,
+      health: {
+        checked_at: "2026-09-27T18:00:00Z", last_event_at: "2026-09-27T17:31:00Z",
+        reasons: ["waiting_for_result"], pending_since: "2026-09-27T17:31:00Z",
+        pending_tool: "shell", pending_calls: 1, events: 1, truncated: false,
+        recent_results: 0, eligible_outputs: 0, most_frequent: 0, distinct_outputs: 0, sample_outputs: 0,
+        consecutive_sleeps: 0, argument_errors: 0, transport_errors: 0, push_rejections: 0,
+      },
+    }]);
+    try {
+      open([running]);
+      await screen.findByLabelText("Possible stall");
+      fireEvent.click(screen.getByRole("button", { name: "Run details" }));
+      expect(screen.getByText("shell")).toBeInTheDocument();
+      expect(screen.getByText(/Unmatched calls 1 .*29m/)).toBeInTheDocument();
+      expect(screen.getByText(/A missing result does not confirm/)).toBeInTheDocument();
+    } finally {
+      list.mockRestore();
+    }
+  });
+
+  it("does not poll completed runs or show a stale warning", () => {
+    const client = new ApiClient("https://api.example.test");
+    setApiInstance(client);
+    const list = vi.spyOn(client, "listTasksByIssue");
+    try {
+      open([makeTask()]);
+      expect(list).not.toHaveBeenCalled();
+      expect(screen.queryByLabelText("Possible stall")).not.toBeInTheDocument();
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("names the issue and sums what the runs spent and took", () => {
     open([
       makeTask({ id: "a", usage: [usage()] }),
