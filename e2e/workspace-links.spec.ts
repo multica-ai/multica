@@ -1,6 +1,6 @@
 import "./env";
 import { expect, test } from "@playwright/test";
-import { createTestApi } from "./helpers";
+import { createTestApi, signIn } from "./helpers";
 
 test("configures workspace and project quick links and opens the embedded page", async ({ page }) => {
   test.setTimeout(180_000);
@@ -10,14 +10,10 @@ test("configures workspace and project quick links and opens the embedded page",
   api.setWorkspaceSlug(workspace.slug);
   const project = await api.createProject("Quick links project");
   const screenshotDir = process.env.LINKS_SCREENSHOT_DIR;
+  let workspaceLinkId: string | undefined;
 
   try {
-    const token = api.getToken();
-    if (!token) throw new Error("E2E login failed");
-    await page.addInitScript((authToken) => {
-      localStorage.setItem("multica_token", authToken);
-      localStorage.setItem("multica:chat:isOpen", "false");
-    }, token);
+    await signIn(page, api.getToken());
     // A deterministic external document keeps review screenshots independent
     // of example.com's availability and framing policy. The API remains real.
     await page.route("https://example.com/**", async (route) => {
@@ -68,7 +64,8 @@ test("configures workspace and project quick links and opens the embedded page",
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByText("Team documentation", { exact: true })).toBeVisible();
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/workspace-links.png` });
+    workspaceLinkId = (await api.getLinks()).find((link) => link.name === "Team documentation")?.id;
+    expect(workspaceLinkId).toBeTruthy();
     await page.goto(`/${workspace.slug}/issues`);
     const iconOnly = page
       .getByRole("navigation", { name: "Quick links" })
@@ -80,8 +77,11 @@ test("configures workspace and project quick links and opens the embedded page",
     await expect(page.locator("iframe")).toHaveAttribute(
       "src",
       `https://example.com/${workspace.slug}?workspace=${workspace.id}`,
+      { timeout: 25_000 },
     );
+    await expect(page.locator("iframe")).toHaveAttribute("sandbox", /(?:^| )allow-scripts(?: |$)/);
     await expect(page.locator("iframe")).not.toHaveAttribute("sandbox", /allow-same-origin/);
+    await expect(page.locator("iframe")).toHaveAttribute("referrerpolicy", "no-referrer");
     await expect(page.getByRole("button", { name: "Open in new tab" }).last()).toBeVisible();
     await expect(
       page.frameLocator("iframe").getByRole("heading", { name: "Team documentation", exact: true }),
@@ -95,13 +95,10 @@ test("configures workspace and project quick links and opens the embedded page",
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(overview.getByText("Project dashboard", { exact: true })).toBeVisible();
-    const header = page.getByRole("banner").getByRole("navigation", { name: "Quick links" });
-    await header.getByRole("button", { name: "Quick links", exact: true }).click();
-    const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem")).toHaveText(["Project dashboard", "Team documentation"]);
-    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/project-links.png` });
-    await menu.getByRole("menuitem", { name: "Project dashboard" }).click();
-    await expect(page.locator("iframe")).toHaveAttribute("src", `https://example.com/projects/${project.id}`);
+    await overview.getByRole("button", { name: "Project dashboard", exact: true }).click();
+    await expect(page.getByTestId("project-workbench-right").locator("iframe")).toHaveAttribute(
+      "src", `https://example.com/projects/${project.id}`,
+    );
     await page.goto(`/${workspace.slug}/issues`);
     await page.setViewportSize({ width: 480, height: 900 });
     await page.getByRole("button", { name: "Quick links", exact: true }).click();
@@ -121,7 +118,138 @@ test("configures workspace and project quick links and opens the embedded page",
     ).toBe("zh-Hans");
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/settings-links-zh.png` });
   } finally {
-    for (const link of await api.getLinks()) await api.deleteLink(link.id);
+    if (workspaceLinkId) await api.deleteLink(workspaceLinkId);
+    await api.cleanup();
+  }
+});
+
+test("keeps project links in the workbench without remounting the conversation", async ({ page }) => {
+  test.setTimeout(150_000);
+  const api = await createTestApi("links-workbench");
+  const workspace = (await api.getWorkspaces())[0]!;
+  const project = await api.createProject("Website launch");
+  const lead = await api.createAgent("Launch coordinator");
+  await api.updateProject(project.id, { lead_agent_id: lead.id });
+  await api.createIssue("Review navigation", { project_id: project.id });
+  await api.createIssue("Check release notes", { project_id: project.id });
+  const overviewTab = page.getByTestId("project-workbench-tab-overview");
+  const tasksTab = page.getByTestId("project-workbench-tab-issues");
+  const right = page.getByTestId("project-workbench-right");
+  const chat = page.getByTestId("project-workbench-chat");
+  const primary = right.getByRole("tab", { name: "Launch dashboard", exact: true });
+  const linkMenu = right.getByRole("button", { name: "Quick links", exact: true });
+  const screenshotDir = process.env.LINKS_SCREENSHOT_DIR;
+  const projectPath = `/${workspace.slug}/projects/${project.id}`;
+  let workspaceLinkId: string | undefined;
+  try {
+    await signIn(page, api.getToken());
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.route("https://example.com/launch/**", async (route) => {
+      const title = new URL(route.request().url()).pathname.endsWith("/notes") ? "Release notes" : "Launch dashboard";
+      await route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html>
+        <html lang="en"><meta charset="utf-8"><title>${title}</title>
+        <body style="margin:0;padding:2rem;background:#f4f7fc;color:#172543;font:16px system-ui">
+          <main><p>WEBSITE LAUNCH · DEMO DATA</p><h1>${title}</h1>
+          <p>Release readiness</p><progress value="72" max="100" aria-label="Readiness">72%</progress>
+          <p>7 checks complete; 3 more before launch.</p></main></body></html>` });
+    });
+    await page.goto(projectPath);
+    await expect(tasksTab).toHaveAttribute("aria-selected", "true", { timeout: 45_000 });
+    await expect(right.getByRole("tab")).toHaveCount(2);
+    await expect(linkMenu).toHaveCount(0);
+    await expect(chat).toBeVisible();
+
+    const external = await api.createLink("Public handbook", "https://example.com/launch/handbook", {
+      projectId: project.id, openMode: "new_tab", position: 0,
+    });
+    const first = await api.createLink("Launch dashboard", "https://example.com/launch/dashboard", {
+      projectId: project.id, position: 1,
+    });
+    const secondary = await api.createLink("Release notes", "https://example.com/launch/notes", {
+      projectId: project.id, position: 2,
+    });
+    workspaceLinkId = (await api.createLink("Team resources", "https://example.com/launch/resources")).id;
+    await page.reload();
+    await expect(tasksTab).toHaveAttribute("aria-selected", "true");
+    await expect(primary).toBeVisible();
+    await expect(right.getByRole("tab")).toHaveCount(3);
+    const mountedChat = await chat.elementHandle();
+    const composer = chat.locator('[contenteditable="true"]').last();
+    await composer.fill("Keep this draft while I check the dashboard.");
+    await primary.focus();
+    await page.keyboard.press("Enter");
+    await expect(primary).toHaveAttribute("aria-selected", "true");
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Launch dashboard" })).toBeVisible();
+    expect(await mountedChat!.evaluate((node) => node === document.querySelector('[data-testid="project-workbench-chat"]'))).toBe(true);
+    await expect(composer).toHaveText("Keep this draft while I check the dashboard.");
+    await expect(page).toHaveURL(new RegExp(`/projects/${project.id}(?:\\?.*)?$`));
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/split-en.png` });
+
+    await linkMenu.click();
+    await expect(page.getByRole("menuitem", { name: "Release notes" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Public handbook" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Team resources" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Launch dashboard" })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Release notes" }).click();
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Release notes" })).toBeVisible();
+    await page.reload();
+    await expect(right.frameLocator("iframe").getByRole("heading", { name: "Release notes" })).toBeVisible();
+    await api.updateLinkMode(secondary.id, "new_tab");
+    await page.reload();
+    await expect(tasksTab).toHaveAttribute("aria-selected", "true");
+    await expect(right.locator("iframe")).toHaveCount(0);
+
+    await overviewTab.click();
+    const overview = right.getByTestId("project-workbench-overview");
+    await expect(overview.getByRole("button", { name: "Launch dashboard", exact: true })).toBeVisible();
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/overview-en.png` });
+    await overview.getByRole("button", { name: "Launch dashboard", exact: true }).click();
+    await expect(right.locator("iframe")).toBeVisible();
+    await page.getByTestId("project-workbench-expand-btn").click();
+    const board = page.getByTestId("project-workbench-expanded");
+    await expect(board).toBeVisible();
+    const boardMenu = page.getByRole("button", { name: "Quick links", exact: true });
+    await boardMenu.click();
+    await page.getByRole("menuitem", { name: "Launch dashboard" }).click();
+    const drawer = page.getByRole("complementary", { name: "Launch dashboard", exact: true });
+    await expect(drawer.locator("iframe")).toBeVisible();
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/board-drawer-en.png` });
+    await page.keyboard.press("Escape");
+    await expect(drawer.locator("iframe")).toHaveCount(0);
+    await expect(boardMenu).toBeFocused();
+    await boardMenu.click();
+    await page.getByRole("menuitem", { name: "Launch dashboard" }).click();
+    await expect(drawer.locator("iframe")).toBeVisible();
+    await page.goBack();
+    await expect(drawer.locator("iframe")).toHaveCount(0);
+    await page.getByTestId("project-workbench-restore-split-btn").click();
+
+    await page.setViewportSize({ width: 480, height: 900 });
+    if (!(await right.isVisible())) await page.getByTestId("project-workbench-toggle-right-btn").click();
+    await primary.click();
+    await expect(right.locator("iframe")).toBeVisible();
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/narrow-en.png` });
+    await page.setViewportSize({ width: 1440, height: 960 });
+    await page.context().addCookies([{ name: "multica-locale", value: "zh-Hans", url: new URL(page.url()).origin }]);
+    await page.reload();
+    await expect(right.getByRole("button", { name: "新标签页打开", exact: true })).toBeVisible();
+    if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/split-zh.png` });
+
+    const missingAccess = (url: URL) => url.pathname === "/api/links" && url.searchParams.get("project_id") === project.id;
+    await page.route(missingAccess, (route) => route.fulfill({ status: 403, json: { error: "Forbidden" } }));
+    await page.reload();
+    await expect(tasksTab).toHaveAttribute("aria-selected", "true");
+    await expect(right.locator("iframe")).toHaveCount(0);
+    await page.unroute(missingAccess);
+    await page.reload();
+    await primary.click();
+    await expect(right.locator("iframe")).toBeVisible();
+    await api.deleteLink(first.id);
+    await api.deleteLink(external.id);
+    await page.reload();
+    await expect(tasksTab).toHaveAttribute("aria-selected", "true");
+  } finally {
+    if (workspaceLinkId) await api.deleteLink(workspaceLinkId);
     await api.cleanup();
   }
 });

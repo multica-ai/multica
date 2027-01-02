@@ -79,10 +79,12 @@ export async function loginAsDefault(page: Page): Promise<string> {
  * Create a TestApiClient logged in as the default E2E user.
  * Call api.cleanup() in afterEach to remove test data created during the test.
  */
-export async function createTestApi(): Promise<TestApiClient> {
+export async function createTestApi(scenario?: string): Promise<TestApiClient> {
   const api = new TestApiClient();
-  await api.login(DEFAULT_E2E_EMAIL, DEFAULT_E2E_NAME);
-  await api.ensureWorkspace(`E2E Workspace ${E2E_WORKER}`, DEFAULT_E2E_WORKSPACE);
+  const email = scenario ? DEFAULT_E2E_EMAIL.replace("@", `-${scenario}@`) : DEFAULT_E2E_EMAIL;
+  const workspace = scenario ? `${DEFAULT_E2E_WORKSPACE}-${scenario}` : DEFAULT_E2E_WORKSPACE;
+  await api.login(email, DEFAULT_E2E_NAME);
+  await api.ensureWorkspace(`E2E Workspace ${E2E_WORKER}`, workspace);
   await api.markUserOnboarded();
   return api;
 }

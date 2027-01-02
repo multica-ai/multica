@@ -22,25 +22,26 @@ import { useT } from "../../i18n";
 import { LinkIcon } from "./link-icon";
 import { LinkEditor } from "./link-editor";
 
-export function LinksBar({ projectId, menuOnly = false }: { projectId?: string; menuOnly?: boolean }) {
+export function LinksBar({ projectId, menuOnly = false, readOnly = false }: { projectId?: string; menuOnly?: boolean; readOnly?: boolean }) {
   const wsId = useWorkspaceId();
   const ws = useCurrentWorkspace();
   const paths = useWorkspacePaths();
   const { t } = useT("settings");
   const { role } = useCurrentMember(wsId);
-  const { data: workspaceLinks = [] } = useQuery(linkListOptions(wsId));
+  const canRead = Boolean(ws && role && role !== "guest");
+  const { data: workspaceLinks = [] } = useQuery({ ...linkListOptions(wsId), enabled: canRead });
   const { data: projectLinks = [] } = useQuery({
     ...linkListOptions(wsId, projectId),
-    enabled: !!projectId,
+    enabled: canRead && !!projectId,
   });
 
-  if (!ws) return null;
+  if (!ws || !canRead) return null;
 
   const links = [...(projectId ? projectLinks : []), ...workspaceLinks].filter(
     (link) => !validateLinkUrl(link.urlTemplate, !!link.projectId),
   );
   if (!links.length) {
-    return role === "owner" || role === "admin" ? <LinkEditor projectId={projectId} compact /> : null;
+    return !readOnly && (role === "owner" || role === "admin") ? <LinkEditor projectId={projectId} compact /> : null;
   }
 
   const href = (link: WorkspaceLink) =>

@@ -574,7 +574,9 @@ export function IssueViewHeader({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <LinksBar projectId={base.kind === "project" ? base.project.id : undefined} />
+          {actionsHost === undefined && (
+            <LinksBar projectId={base.kind === "project" ? base.project.id : undefined} readOnly={base.kind === "project" && Boolean(base.project.archived_at)} />
+          )}
           {showAgentsChip && (
             <WorkspaceAgentWorkingChip
               value={agentRunningFilter}

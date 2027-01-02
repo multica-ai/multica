@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -55,6 +56,11 @@ func validateLinkURL(template string, project bool) error {
 	u, err := url.Parse(expanded)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" {
 		return fmt.Errorf("url_template must be an absolute https URL")
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return fmt.Errorf("url_template contains an invalid port")
+		}
 	}
 	if u.User != nil {
 		return fmt.Errorf("url_template must not contain userinfo")
@@ -257,11 +263,8 @@ func (h *Handler) CreateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 		writeLinkDBError(w, err)
 		return
 	}
-	if project.Valid {
-		if _, err = q.LockProjectForChatSessionCreate(r.Context(), db.LockProjectForChatSessionCreateParams{ID: project, WorkspaceID: ws}); err != nil {
-			writeLinkDBError(w, err)
-			return
-		}
+	if !lockWritableLinkProject(w, r, q, ws, project) {
+		return
 	}
 	count, err := q.CountWorkspaceLinks(r.Context(), db.CountWorkspaceLinksParams{WorkspaceID: ws, ProjectID: project})
 	if err != nil {
@@ -303,6 +306,45 @@ func (h *Handler) CreateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, workspaceLinkResponse(l))
 }
 
+func lockWritableLinkProject(w http.ResponseWriter, r *http.Request, q *db.Queries, ws, project pgtype.UUID) bool {
+	if !project.Valid {
+		return true
+	}
+	// Use the project's existing shared lock against archive and deletion.
+	archived, err := q.LockAutopilotProject(r.Context(), db.LockAutopilotProjectParams{ID: project, WorkspaceID: ws})
+	if err != nil {
+		writeLinkDBError(w, err)
+		return false
+	}
+	if archived.Valid {
+		writeError(w, http.StatusConflict, "links on an archived project are read-only")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) loadWorkspaceLinkForWrite(w http.ResponseWriter, r *http.Request, q *db.Queries, ws, id pgtype.UUID) (db.WorkspaceLink, bool) {
+	// Determine the immutable scope first, then lock project before link so
+	// project deletion can acquire the same locks in the same order.
+	link, err := q.GetWorkspaceLink(r.Context(), db.GetWorkspaceLinkParams{ID: id, WorkspaceID: ws})
+	if err != nil {
+		writeLinkDBError(w, err)
+		return link, false
+	}
+	if link.ProjectID.Valid && !h.requireProjectVisible(w, r, uuidToString(ws), link.ProjectID, http.StatusNotFound, "link or project not found") {
+		return link, false
+	}
+	if !lockWritableLinkProject(w, r, q, ws, link.ProjectID) {
+		return link, false
+	}
+	link, err = q.GetWorkspaceLinkForUpdate(r.Context(), db.GetWorkspaceLinkForUpdateParams{ID: id, WorkspaceID: ws})
+	if err != nil {
+		writeLinkDBError(w, err)
+		return link, false
+	}
+	return link, true
+}
+
 // UpdateWorkspaceLink applies an admin's edits to an existing scoped link.
 func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	ws, ok := h.linkWorkspace(w, r, true)
@@ -322,15 +364,8 @@ func (h *Handler) UpdateWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	l, err := qtx.GetWorkspaceLinkForUpdate(r.Context(), db.GetWorkspaceLinkForUpdateParams{
-		ID:          id,
-		WorkspaceID: ws,
-	})
-	if err != nil {
-		writeLinkDBError(w, err)
-		return
-	}
-	if l.ProjectID.Valid && !h.requireProjectVisible(w, r, uuidToString(ws), l.ProjectID, http.StatusNotFound, "link or project not found") {
+	l, ok := h.loadWorkspaceLinkForWrite(w, r, qtx, ws, id)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -410,15 +445,7 @@ func (h *Handler) DeleteWorkspaceLink(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
-	l, err := qtx.GetWorkspaceLinkForUpdate(r.Context(), db.GetWorkspaceLinkForUpdateParams{
-		ID:          id,
-		WorkspaceID: ws,
-	})
-	if err != nil {
-		writeLinkDBError(w, err)
-		return
-	}
-	if l.ProjectID.Valid && !h.requireProjectVisible(w, r, uuidToString(ws), l.ProjectID, http.StatusNotFound, "link or project not found") {
+	if _, ok := h.loadWorkspaceLinkForWrite(w, r, qtx, ws, id); !ok {
 		return
 	}
 	if _, err := qtx.DeleteWorkspaceLink(r.Context(), db.DeleteWorkspaceLinkParams{ID: id, WorkspaceID: ws}); err != nil {

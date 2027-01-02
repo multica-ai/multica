@@ -27,6 +27,7 @@ import type {
   ProjectPriority,
   ProjectStatus,
   UpdateProjectRequest,
+  WorkspaceLink,
 } from "@multica/core/types";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ContentEditor, type ContentEditorRef } from "../../editor";
@@ -62,6 +63,7 @@ interface ProjectWorkbenchOverviewProps {
   onUpdate: (data: UpdateProjectRequest) => void;
   onStatusChange: (status: ProjectStatus) => void;
   onOpenWorkflow: () => void;
+  onOpenLink?: (link: WorkspaceLink) => void;
 }
 
 /**
@@ -78,6 +80,7 @@ export function ProjectWorkbenchOverview({
   onUpdate,
   onStatusChange,
   onOpenWorkflow,
+  onOpenLink,
 }: ProjectWorkbenchOverviewProps) {
   const { t } = useT("projects");
   const { t: tIssues } = useT("issues");
@@ -387,7 +390,7 @@ export function ProjectWorkbenchOverview({
             defaultOpen={false}
           />
         </div>
-        <LinksSection projectId={project.id} className="p-0" />
+        <LinksSection projectId={project.id} className="p-0" readOnly={isArchived} onOpenLink={onOpenLink} />
       </div>
     </div>
   );

@@ -6671,9 +6671,9 @@ export class ApiClient {
     });
   }
 
-  async listWorkspaceLinks(projectId?: string): Promise<WorkspaceLink[]> {
+  async listWorkspaceLinks(projectId: string | undefined, scope: WorkspaceScope): Promise<WorkspaceLink[]> {
     const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
-    const raw = await this.fetch<unknown>(`/api/links${query}`);
+    const raw = await this.fetch<unknown>(`/api/links${query}`, { headers: workspaceHeader(scope) });
     return parseWithFallback(raw, WorkspaceLinksSchema, { links: [] }, {
       endpoint: "GET /api/links",
     }).links;
@@ -6692,9 +6692,10 @@ export class ApiClient {
     };
   }
 
-  async createWorkspaceLink(data: WorkspaceLinkInput): Promise<WorkspaceLink> {
+  async createWorkspaceLink(data: WorkspaceLinkInput, scope: WorkspaceScope): Promise<WorkspaceLink> {
     const raw = await this.fetch<unknown>("/api/links", {
       method: "POST",
+      headers: workspaceHeader(scope),
       body: JSON.stringify(this.workspaceLinkPayload(data)),
     });
     return parseWithFallback(raw, WorkspaceLinkSchema, EMPTY_WORKSPACE_LINK, {
@@ -6705,9 +6706,11 @@ export class ApiClient {
   async updateWorkspaceLink(
     id: string,
     data: Partial<WorkspaceLinkInput>,
+    scope: WorkspaceScope,
   ): Promise<WorkspaceLink> {
     const raw = await this.fetch<unknown>(`/api/links/${encodeURIComponent(id)}`, {
       method: "PATCH",
+      headers: workspaceHeader(scope),
       body: JSON.stringify(this.workspaceLinkPayload(data)),
     });
     return parseWithFallback(raw, WorkspaceLinkSchema, EMPTY_WORKSPACE_LINK, {
@@ -6715,8 +6718,8 @@ export class ApiClient {
     });
   }
 
-  async deleteWorkspaceLink(id: string): Promise<void> {
-    await this.fetch(`/api/links/${encodeURIComponent(id)}`, { method: "DELETE" });
+  async deleteWorkspaceLink(id: string, scope: WorkspaceScope): Promise<void> {
+    await this.fetch(`/api/links/${encodeURIComponent(id)}`, { method: "DELETE", headers: workspaceHeader(scope) });
   }
 
   async updateQuickAction(id: string, data: UpdateQuickActionRequest): Promise<QuickAction> {

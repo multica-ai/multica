@@ -40,11 +40,12 @@ export function validateLinkUrl(template: string, project = false): LinkUrlError
     if (!["workspace_slug", "workspace_id", "project_id"].includes(match[1]!)) return "variable";
     if (match[1] === "project_id" && !project) return "project";
   }
+  if (!template.startsWith("https://") || template.startsWith("https:///")) return "https";
   const sample = template.replace(/\{([^{}]*)\}/g, "sample");
   if (/[{}\\\r\n\t]/.test(sample)) return "https";
   try {
     const url = new URL(sample);
-    if (url.protocol !== "https:" || !url.hostname || !template.startsWith("https://")) return "https";
+    if (url.protocol !== "https:" || !url.hostname) return "https";
     if (url.username || url.password || /^https:\/\/[^/?#]*@/.test(template)) return "userinfo";
     const authority = template.match(/^.*?:\/\/[^/?#]*/)?.[0] ?? "";
     if (/[{}]/.test(authority) || /[{}]/.test(template.split("#").slice(1).join("#"))) return "location";

@@ -241,7 +241,7 @@ export function ProjectOverviewBody({
         </ObjectSection>
 
         <ProjectResourcesSection projectId={project.id} />
-        <LinksSection projectId={project.id} className="p-0" />
+        <LinksSection projectId={project.id} className="p-0" readOnly={readOnly || Boolean(project.archived_at)} />
       </div>
     </div>
   );

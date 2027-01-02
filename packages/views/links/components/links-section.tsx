@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import type { WorkspaceLink } from "@multica/core/types";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentMember } from "@multica/core/permissions";
 import { linkListOptions, useDeleteLink, useUpdateLink } from "@multica/core/links";
@@ -15,15 +16,23 @@ import { LinkIcon } from "./link-icon";
 export function LinksSection({
   projectId,
   className,
+  readOnly = false,
+  onOpenLink,
 }: {
   projectId?: string;
   className?: string;
+  readOnly?: boolean;
+  onOpenLink?: (link: WorkspaceLink) => void;
 }) {
   const { t } = useT("settings");
   const wsId = useWorkspaceId();
   const { role } = useCurrentMember(wsId);
-  const admin = role === "owner" || role === "admin";
-  const { data: links = [], isLoading, isError } = useQuery(linkListOptions(wsId, projectId));
+  const admin = !readOnly && (role === "owner" || role === "admin");
+  const canRead = Boolean(role && role !== "guest");
+  const { data: links = [], isLoading, isError } = useQuery({
+    ...linkListOptions(wsId, projectId),
+    enabled: canRead,
+  });
   const remove = useDeleteLink();
   const update = useUpdateLink();
   const [failed, setFailed] = useState(false);
@@ -43,7 +52,7 @@ export function LinksSection({
     }
   };
 
-  if (!admin && !links.length) return null;
+  if (!canRead || (!admin && !links.length && !isError)) return null;
 
   return (
     <section className={cn("grid gap-3 p-4", className)}>
@@ -52,11 +61,21 @@ export function LinksSection({
         {admin && <LinkEditor projectId={projectId} />}
       </div>
       {isLoading && <p>{t(($) => $.links.loading)}</p>}
-      {(isError || failed) && <p role="alert">{t(($) => $.links.failed)}</p>}
+      {isError && <p role="alert">{t(($) => $.links.load_failed)}</p>}
+      {failed && <p role="alert">{t(($) => $.links.failed)}</p>}
       {links.map((link, index) => (
         <div key={link.id} className="flex min-w-0 items-center gap-2 rounded-md border p-2">
-          <LinkIcon icon={link.icon} />
-          <span className="min-w-0 flex-1 truncate">{link.name}</span>
+          {onOpenLink ? (
+            <Button variant="ghost" size="sm" className="min-w-0 flex-1 justify-start" onClick={() => onOpenLink(link)}>
+              <LinkIcon icon={link.icon} />
+              <span className="truncate">{link.name}</span>
+            </Button>
+          ) : (
+            <>
+              <LinkIcon icon={link.icon} />
+              <span className="min-w-0 flex-1 truncate">{link.name}</span>
+            </>
+          )}
           {admin && (
             <>
               <Button

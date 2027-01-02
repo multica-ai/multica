@@ -338,6 +338,9 @@ describe("Project Workbench 4-block redesign", () => {
     expect(readSavedWorkbenchTab("proj-a")).toBe("issues");
     window.localStorage.setItem("multica_project_workbench_tab:proj-corrupt", "unknown");
     expect(readSavedWorkbenchTab("proj-corrupt")).toBe("issues");
+    window.localStorage.setItem("multica_project_workbench_tab:proj-a", "link:dashboard-1");
+    expect(readSavedWorkbenchTab("proj-a")).toBe("link:dashboard-1");
+    expect(readSavedWorkbenchTab("proj-b")).toBe("issues");
   });
 
   it("persists workbench list display settings (including no grouping) per project and sanitizes manual sort", () => {

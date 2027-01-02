@@ -11,7 +11,7 @@ import { ProjectReplyMark } from "./project-chat-activity";
 import { Activity, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "motion/react";
-import { Tabs, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@multica/ui/components/ui/tabs";
 import { isEditableShortcutTarget, isPortalLayerShortcutTarget } from "@multica/core/shortcuts";
 import { isImeComposing } from "@multica/core/utils";
 import { hasFullscreenPreview } from "../../editor/preview-dock";
@@ -51,6 +51,9 @@ import {
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentMember } from "@multica/core/permissions";
+import { linkListOptions, validateLinkUrl } from "@multica/core/links";
 import { issueListOptions } from "@multica/core/issues/queries";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
@@ -69,7 +72,7 @@ import { baselineFromQuery } from "@multica/core/issue-views/baseline";
 import { chatKeys } from "@multica/core/chat/queries";
 import { projectKeys } from "@multica/core/projects/queries";
 import { useModalStore } from "@multica/core/modals";
-import type { Project, ProjectStatus, UpdateProjectRequest } from "@multica/core/types";
+import type { Project, ProjectStatus, UpdateProjectRequest, WorkspaceLink } from "@multica/core/types";
 import { IssueDetail } from "../../issues/components/issue-detail";
 import { IssueDisplayControls, IssueFilterMenu } from "../../issues/components/issues-header";
 import {
@@ -91,6 +94,10 @@ import { IssueViewHeader } from "../../issue-views/view-header";
 import { useRightSidebarShortcut } from "../../layout/animated-right-sidebar";
 import { PAGE_GUTTER } from "../../layout/page-header";
 import { useT } from "../../i18n";
+import { openExternal } from "../../platform";
+import { EmbeddedLinkPanel, linkDestination } from "../../links/components/embedded-link-panel";
+import { LinkIcon } from "../../links/components/link-icon";
+import { ProjectLinksMenu } from "../../links/components/project-links-menu";
 import type { TourAnchor } from "@multica/core/layout-tour";
 import { ArchivedProjectNotice, ArchivedProjectTag } from "./project-archive";
 import { ProjectActivityPanel } from "./project-activity";
@@ -101,11 +108,13 @@ import {
   readSavedWorkbenchDisplay,
   readSavedWorkbenchExpanded,
   hasWorkbenchChoice,
+  isWorkbenchLinkTab,
   readSavedWorkbenchTab,
   saveWorkbenchDisplay,
   saveWorkbenchExpanded,
   saveWorkbenchTab,
   type WorkbenchIssueDisplayPrefs,
+  type WorkbenchLinkTab,
   type WorkbenchRightTab,
 } from "./workbench-storage";
 
@@ -157,6 +166,7 @@ function extractFilterSnapshot(state: IssueViewState) {
 }
 
 export type WorkbenchPanel = "overview" | "activity";
+type WorkbenchDrawerPanel = WorkbenchPanel | WorkbenchLinkTab;
 
 interface ChatActivityReturn {
   rightTab: WorkbenchRightTab;
@@ -179,7 +189,6 @@ interface ProjectWorkbenchProps {
   openTasks?: boolean;
   /** Open Overview or Activity in-place on the active surface (Chat right pane or Tasks drawer). */
   openPanel?: WorkbenchPanel;
-  quickLinks?: ReactNode;
   linkedStore?: ReturnType<typeof createScopedIssueViewStore>;
 }
 
@@ -349,7 +358,6 @@ export function ProjectWorkbench({
   initialTasks,
   openTasks,
   openPanel,
-  quickLinks,
   linkedStore,
 }: ProjectWorkbenchProps) {
   const { t } = useT("projects");
@@ -369,6 +377,20 @@ export function ProjectWorkbench({
     </>
   );
   const wsId = useWorkspaceId();
+  const router = useNavigation();
+  const workspace = useCurrentWorkspace();
+  const { role, isLoading: roleLoading } = useCurrentMember(wsId);
+  const canReadLinks = Boolean(workspace && role && role !== "guest");
+  const projectLinkQuery = useQuery({ ...linkListOptions(wsId, project.id), enabled: canReadLinks });
+  const workspaceLinkQuery = useQuery({ ...linkListOptions(wsId), enabled: canReadLinks });
+  const projectLinks = canReadLinks && !projectLinkQuery.isError ? (projectLinkQuery.data ?? []).filter(
+    (link) => link.projectId === project.id && !validateLinkUrl(link.urlTemplate, true),
+  ) : [];
+  const workspaceLinks = canReadLinks && !workspaceLinkQuery.isError ? (workspaceLinkQuery.data ?? []).filter(
+    (link) => link.projectId === null && !validateLinkUrl(link.urlTemplate),
+  ) : [];
+  const availableLinks = [...projectLinks, ...workspaceLinks];
+  const primaryLink = projectLinks.find((link) => link.openMode === "embed");
   const qc = useQueryClient();
   const overview = useMemo(() => createOverviewDraft(qc, wsId, project.id), [qc, wsId, project.id]);
   const openModal = useModalStore((s) => s.open);
@@ -381,18 +403,36 @@ export function ProjectWorkbench({
       ? true
       : readSavedWorkbenchExpanded(project.id);
   const requestedPanel: WorkbenchPanel | undefined = openPanel;
+  const urlTab = router.searchParams.get("tab");
+  const requestedDrawer = requestedPanel ?? (isWorkbenchLinkTab(urlTab) ? urlTab : undefined);
 
-  const [rightTab, setRightTab] = useState<WorkbenchRightTab>(
+  const [savedTab, setRightTab] = useState<WorkbenchRightTab>(
     () => (requestedPanel === "overview" ? "overview" : readSavedWorkbenchTab(project.id)),
   );
+  const activeLink = isWorkbenchLinkTab(savedTab) && projectLinks.length
+    ? availableLinks.find((link) => savedTab === `link:${link.id}` && link.openMode === "embed")
+    : undefined;
+  // Never render a stale destination. While the catalog loads the native
+  // tasks pane remains usable; after a definitive miss the preference resets.
+  const rightTab = isWorkbenchLinkTab(savedTab) && !activeLink ? "issues" : savedTab;
+  useEffect(() => {
+    if (!isWorkbenchLinkTab(savedTab) || activeLink || roleLoading) return;
+    if (canReadLinks && (!projectLinkQuery.isFetched || !workspaceLinkQuery.isFetched)) return;
+    setRightTab("issues");
+    saveWorkbenchTab(project.id, "issues");
+  }, [activeLink, canReadLinks, project.id, projectLinkQuery.isFetched, roleLoading, savedTab, workspaceLinkQuery.isFetched]);
   const [expanded, setExpanded] = useState<boolean>(initialExpanded);
   const [chatActivityOpen, setChatActivityOpen] = useState<boolean>(
     () => !initialExpanded && requestedPanel === "activity",
   );
   const [chatActivityReturn, setChatActivityReturn] = useState<ChatActivityReturn | null>(null);
-  const [taskDrawer, setTaskDrawer] = useState<WorkbenchPanel | null>(
-    () => (initialExpanded ? (requestedPanel ?? null) : null),
+  const [taskDrawer, setTaskDrawer] = useState<WorkbenchDrawerPanel | null>(
+    () => (initialExpanded ? (requestedDrawer ?? null) : null),
   );
+  const drawerLink = isWorkbenchLinkTab(taskDrawer)
+    ? availableLinks.find((link) => taskDrawer === `link:${link.id}` && link.openMode === "embed")
+    : undefined;
+  const visibleTaskDrawer = isWorkbenchLinkTab(taskDrawer) && !drawerLink ? null : taskDrawer;
   const [panelHistoryPushed, setPanelHistoryPushed] = useState(false);
   const [drawerPeek, setDrawerPeek] = useState<IssuePeekState | null>(null);
   const [opening, setOpening] = useState<false | "pending" | "slow">(false);
@@ -404,6 +444,7 @@ export function ProjectWorkbench({
   const revealTasks = useCallback(() => setOpening(false), []);
   const layoutTrigger = useRef<HTMLButtonElement>(null);
   const overviewTriggerRef = useRef<HTMLButtonElement>(null);
+  const taskLinksTriggerRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const [chatActions, setChatActions] = useState<HTMLDivElement | null>(null);
   const [taskActions, setTaskActions] = useState<HTMLDivElement | null>(null);
@@ -433,7 +474,6 @@ export function ProjectWorkbench({
     [project.id],
   );
   const savedStore = useMemo(() => getIssueSurfaceViewStore(issueScopeKey(issueScope)), [issueScope]);
-  const router = useNavigation();
   const viewKey = issueViewContainerKey(wsId, { scope_type: "project", scope_id: project.id });
   const activeView = useActiveIssueViewStore((s) => s.active[viewKey]);
   const fullStore = activeView ? getIssueSurfaceViewStore(`view:${activeView}`) : linkedStore ?? savedStore;
@@ -478,7 +518,7 @@ export function ProjectWorkbench({
   }, [project.id, workbenchIssueStore]);
 
   const syncPanelUrl = useCallback(
-    (nextPanel: WorkbenchPanel | null, mode: "push" | "replace") => {
+    (nextPanel: WorkbenchDrawerPanel | null, mode: "push" | "replace") => {
       const params = new URLSearchParams(router.searchParams);
       if (nextPanel) {
         params.set("tab", nextPanel);
@@ -523,7 +563,7 @@ export function ProjectWorkbench({
   );
 
   const openTaskDrawer = useCallback(
-    (panel: WorkbenchPanel) => {
+    (panel: WorkbenchDrawerPanel) => {
       const wasOpen = taskDrawer !== null;
       setTaskDrawer(panel);
       setDrawerPeek(null);
@@ -532,17 +572,35 @@ export function ProjectWorkbench({
     [syncPanelUrl, taskDrawer],
   );
 
+  const restoreDrawerFocus = useCallback((panel: WorkbenchDrawerPanel | null) => {
+    requestAnimationFrame(() => {
+      const trigger = isWorkbenchLinkTab(panel) ? taskLinksTriggerRef.current : null;
+      (trigger ?? overviewTriggerRef.current)?.focus({ preventScroll: true });
+    });
+  }, []);
+
   const closeTaskDrawer = useCallback(
     (restoreFocus = true) => {
       setTaskDrawer(null);
       setDrawerPeek(null);
       dismissPanelUrl();
-      if (restoreFocus) {
-        requestAnimationFrame(() => overviewTriggerRef.current?.focus({ preventScroll: true }));
-      }
+      if (restoreFocus) restoreDrawerFocus(taskDrawer);
     },
-    [dismissPanelUrl],
+    [dismissPanelUrl, restoreDrawerFocus, taskDrawer],
   );
+
+  const openProjectLink = (link: WorkspaceLink) => {
+    if (!workspace) return;
+    const destination = linkDestination(link, workspace);
+    if (!destination) return;
+    if (link.openMode === "new_tab") {
+      openExternal(destination);
+    } else if (expanded) {
+      openTaskDrawer(`link:${link.id}`);
+    } else {
+      handleSelectTab(`link:${link.id}`);
+    }
+  };
 
   const handleBoardPeekOpen = useCallback(() => {
     if (taskDrawer) closeTaskDrawer(false);
@@ -619,14 +677,14 @@ export function ProjectWorkbench({
   // chat or reset scroll nodes.
   const entryKey = openConversation
     ? "chat"
-    : `${requestedTasks ? "tasks" : ""}:${requestedPanel ?? ""}`;
+    : `${requestedTasks ? "tasks" : ""}:${requestedDrawer ?? ""}`;
   const [previousEntry, setPreviousEntry] = useState(() => ({
     key: entryKey,
-    panel: requestedPanel,
+    panel: requestedDrawer,
   }));
   if (previousEntry.key !== entryKey) {
     const prevPanel = previousEntry.panel;
-    setPreviousEntry({ key: entryKey, panel: requestedPanel });
+    setPreviousEntry({ key: entryKey, panel: requestedDrawer });
     if (openConversation) {
       setOpening(false);
       setExpanded(false);
@@ -642,12 +700,15 @@ export function ProjectWorkbench({
       setOpening(false);
       setExpanded(true);
       setVisited(true);
-      setTaskDrawer(requestedPanel ?? null);
+      setTaskDrawer(requestedDrawer ?? null);
       setDrawerPeek(null);
       setChatActivityOpen(false);
       setChatActivityReturn(null);
       setPanelHistoryPushed(false);
       setPeek(null);
+    } else if (expanded && isWorkbenchLinkTab(requestedDrawer ?? null)) {
+      setTaskDrawer(requestedDrawer ?? null);
+      setDrawerPeek(null);
     } else if (requestedPanel === "activity") {
       if (!prevPanel) setPanelHistoryPushed(true);
       if (expanded) {
@@ -706,13 +767,14 @@ export function ProjectWorkbench({
     function onPopState() {
       const nextTab = new URLSearchParams(window.location.search).get("tab");
       if (expanded) {
-        if (nextTab === "overview" || nextTab === "activity") {
+        if (nextTab === "overview" || nextTab === "activity" || isWorkbenchLinkTab(nextTab)) {
           setTaskDrawer(nextTab);
           setDrawerPeek(null);
         } else {
           setTaskDrawer(null);
           setDrawerPeek(null);
           setPanelHistoryPushed(false);
+          restoreDrawerFocus(taskDrawer);
         }
       } else if (chatActivityOpen && nextTab !== "activity") {
         setChatActivityOpen(false);
@@ -730,7 +792,7 @@ export function ProjectWorkbench({
     }
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [chatActivityOpen, chatActivityReturn, compact, expanded, taskDrawer]);
+  }, [chatActivityOpen, chatActivityReturn, compact, expanded, restoreDrawerFocus, taskDrawer]);
 
   // A sidebar revisit can restore the task view into the URL after chat
   // has opened. Keep that URL unambiguous on the next reload too.
@@ -873,14 +935,14 @@ export function ProjectWorkbench({
 
   // Move keyboard focus into the Tasks drawer when it opens or switches
   // between Overview and Activity so Tab never lands on covered header controls.
-  const previousTaskDrawer = useRef<WorkbenchPanel | null>(null);
+  const previousTaskDrawer = useRef<WorkbenchDrawerPanel | null>(null);
   useLayoutEffect(() => {
-    const active = expanded ? taskDrawer : null;
+    const active = expanded ? visibleTaskDrawer : null;
     if (active && previousTaskDrawer.current !== active) {
       drawerRef.current?.focus({ preventScroll: true });
     }
     previousTaskDrawer.current = active;
-  }, [expanded, taskDrawer]);
+  }, [expanded, visibleTaskDrawer]);
 
   useEffect(() => {
     if (!showRight || expanded) return;
@@ -898,7 +960,7 @@ export function ProjectWorkbench({
   }, [chatActivityOpen, closeChatActivity, expanded, selectedIssueId, showRight]);
 
   useEffect(() => {
-    if (!expanded || !taskDrawer) return;
+    if (!expanded || !visibleTaskDrawer) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented || event.repeat || isImeComposing(event)) return;
       if (isEditableShortcutTarget(event.target) || isPortalLayerShortcutTarget(event.target)) return;
@@ -909,7 +971,7 @@ export function ProjectWorkbench({
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [closeTaskDrawer, drawerPeekId, expanded, taskDrawer]);
+  }, [closeTaskDrawer, drawerPeekId, expanded, visibleTaskDrawer]);
 
   const handleSwapLeadAgent = useCallback(
     async (agentId: string) => {
@@ -1079,32 +1141,35 @@ export function ProjectWorkbench({
                 layoutHost,
               )}
               beforeCreate={
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        ref={overviewTriggerRef}
-                        type="button"
-                        variant={taskDrawer ? "secondary" : "ghost"}
-                        size="sm"
-                        data-testid="project-workbench-overview-btn"
-                        aria-label={t(($) => $.workbench.tab_overview)}
-                        aria-expanded={Boolean(taskDrawer)}
-                        onClick={() => openTaskDrawer("overview")}
-                        className={cn(
-                          "h-7 gap-1.5 px-2 text-caption",
-                          taskDrawer ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <FileText className="size-3.5" />
-                        <span className="hidden whitespace-nowrap @min-[440px]/issue-header:inline">
-                          {t(($) => $.workbench.tab_overview)}
-                        </span>
-                      </Button>
-                    }
-                  />
-                  <TooltipContent side="bottom">{t(($) => $.workbench.tab_overview)}</TooltipContent>
-                </Tooltip>
+                <>
+                  <ProjectLinksMenu links={availableLinks} onOpen={openProjectLink} triggerRef={taskLinksTriggerRef} />
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <Button
+                          ref={overviewTriggerRef}
+                          type="button"
+                          variant={visibleTaskDrawer && !drawerLink ? "secondary" : "ghost"}
+                          size="sm"
+                          data-testid="project-workbench-overview-btn"
+                          aria-label={t(($) => $.workbench.tab_overview)}
+                          aria-expanded={Boolean(visibleTaskDrawer && !drawerLink)}
+                          onClick={() => openTaskDrawer("overview")}
+                          className={cn(
+                            "h-7 gap-1.5 px-2 text-caption",
+                            visibleTaskDrawer && !drawerLink ? "text-foreground" : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <FileText className="size-3.5" />
+                          <span className="hidden whitespace-nowrap @min-[440px]/issue-header:inline">
+                            {t(($) => $.workbench.tab_overview)}
+                          </span>
+                        </Button>
+                      }
+                    />
+                    <TooltipContent side="bottom">{t(($) => $.workbench.tab_overview)}</TooltipContent>
+                  </Tooltip>
+                </>
               }
               trailing={searchChip}
             />
@@ -1186,10 +1251,14 @@ export function ProjectWorkbench({
 
       {/* Main Tabs Surface — isolated stacking context so ListView sticky headers
           (z-10) stay beneath WorkbenchActivityOverlay (z-10) and WorkbenchDetail (z-20). */}
-      <div
+      <Tabs
+        value={activeLink && activeLink.id !== primaryLink?.id ? null : rightTab}
+        onValueChange={(tab) => {
+          if (typeof tab === "string") handleSelectTab(tab as WorkbenchRightTab);
+        }}
         aria-hidden={Boolean(selectedIssueId || chatActivityOpen)}
         inert={Boolean(selectedIssueId || chatActivityOpen) || undefined}
-        className="relative z-0 isolate flex h-full min-h-0 min-w-0 flex-1 flex-col"
+        className="relative z-0 isolate h-full min-h-0 min-w-0 flex-1 gap-0"
       >
         {/* 48px Header — Overview + Issues | + New issue */}
         <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
@@ -1210,12 +1279,8 @@ export function ProjectWorkbench({
               />
             </Button>
           )}
-          <Tabs
-            value={rightTab}
-            onValueChange={(tab) => handleSelectTab(tab as WorkbenchRightTab)}
-            className="min-w-0"
-          >
-            <TabsList aria-label={t(($) => $.workbench.tabs_aria)} className="max-w-full">
+          <div className="flex min-w-0 items-center gap-1">
+            <TabsList aria-label={t(($) => $.workbench.tabs_aria)} className="min-w-0 max-w-full">
               <TabsTrigger
                 value="overview"
                 className="min-w-0 flex-initial px-2 text-label"
@@ -1235,8 +1300,24 @@ export function ProjectWorkbench({
                   <span className="text-micro tabular-nums text-foreground">{totalIssueCount}</span>
                 )}
               </TabsTrigger>
+              {primaryLink && (
+                <TabsTrigger
+                  value={`link:${primaryLink.id}`}
+                  title={primaryLink.name}
+                  className="min-w-0 flex-initial px-2 text-label"
+                >
+                  <LinkIcon icon={primaryLink.icon} />
+                  <span className="truncate">{primaryLink.name}</span>
+                </TabsTrigger>
+              )}
             </TabsList>
-          </Tabs>
+            {projectLinks.length > 0 && (
+              <ProjectLinksMenu
+                links={availableLinks.filter((link) => link.id !== primaryLink?.id)}
+                onOpen={openProjectLink}
+              />
+            )}
+          </div>
 
           <div className="flex shrink-0 items-center gap-1">
             {rightTab === "overview" && (
@@ -1279,7 +1360,7 @@ export function ProjectWorkbench({
                       <span
                         className={cn(
                           "hidden whitespace-nowrap",
-                          rightTab === "overview"
+                          primaryLink || rightTab === "overview"
                             ? "@min-[500px]/workbench-right:inline"
                             : "@min-[440px]/workbench-right:inline",
                         )}
@@ -1299,18 +1380,21 @@ export function ProjectWorkbench({
             Keep mounted across Chat <-> Tasks switches so scroll and disclosure state
             survive; unmount only while the Tasks Overview drawer is actively mounted. */}
         {rightTab === "overview" && !(expanded && taskDrawer === "overview") && (
-          <ProjectWorkbenchOverview
-            project={project}
-            overview={overview}
-            onUpdate={onUpdate}
-            onStatusChange={onStatusChange}
-            onOpenWorkflow={onOpenWorkflow}
-          />
+          <TabsContent value="overview" className="flex min-h-0 min-w-0 flex-col">
+            <ProjectWorkbenchOverview
+              project={project}
+              overview={overview}
+              onUpdate={onUpdate}
+              onStatusChange={onStatusChange}
+              onOpenWorkflow={onOpenWorkflow}
+              onOpenLink={openProjectLink}
+            />
+          </TabsContent>
         )}
 
         {/* TAB 2: ISSUES (Strictly List mode in dual-pane right column) */}
         {rightTab === "issues" && (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <TabsContent value="issues" className="flex min-h-0 flex-col overflow-hidden">
             <IssueSurfaceWithStore
               store={workbenchIssueStore}
               baseline={WORKBENCH_ISSUE_BASELINE}
@@ -1325,9 +1409,18 @@ export function ProjectWorkbench({
               renderEmpty={renderIssuesEmpty}
               batchToolbar="list"
             />
-          </div>
+          </TabsContent>
         )}
-      </div>
+        {workspace && activeLink && (activeLink.id === primaryLink?.id ? (
+          <TabsContent value={`link:${activeLink.id}`} className="flex min-h-0 min-w-0 flex-col">
+            <EmbeddedLinkPanel link={activeLink} workspace={workspace} />
+          </TabsContent>
+        ) : (
+          <section aria-label={activeLink.name} className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <EmbeddedLinkPanel link={activeLink} workspace={workspace} />
+          </section>
+        ))}
+      </Tabs>
     </section>
   );
 
@@ -1393,7 +1486,6 @@ export function ProjectWorkbench({
           <ProjectIdentity ref={header} project={project} onUpdate={onUpdate} compact />
         </div>
         {switcher}
-        {!showingTasks && quickLinks}
         {/* Keep chat actions in layout under the board toolbar so the title
             has the same intrinsic space in both views, even after a resize. */}
         <div className={compact ? "contents" : "relative flex flex-1 items-center"}>
@@ -1506,14 +1598,14 @@ export function ProjectWorkbench({
       {/* Tasks-mode side drawer (Overview / Activity + in-place IssueDetail peek).
           Overlays the right side of the task surface without resizing or remounting it. */}
       <AnimatePresence initial={false}>
-        {expanded && taskDrawer && (
+        {expanded && visibleTaskDrawer && (
           <WorkbenchDrawer
             panelRef={drawerRef}
             compact={compact}
             label={
-              taskDrawer === "activity"
+              drawerLink?.name ?? (taskDrawer === "activity"
                 ? t(($) => $.detail.tab_activity)
-                : t(($) => $.workbench.tab_overview)
+                : t(($) => $.workbench.tab_overview))
             }
           >
             <IssuePeekActionsContext.Provider value={drawerPeekActions}>
@@ -1554,7 +1646,24 @@ export function ProjectWorkbench({
                       inert={Boolean(drawerPeekId) || undefined}
                       className="relative z-0 isolate flex h-full min-h-0 min-w-0 flex-1 flex-col"
                     >
-                      {taskDrawer === "overview" ? (
+                      {drawerLink && workspace ? (
+                        <EmbeddedLinkPanel
+                          link={drawerLink}
+                          workspace={workspace}
+                          trailing={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              data-testid="project-workbench-panel-close-btn"
+                              aria-label={t(($) => $.workbench.close_panel)}
+                              onClick={() => closeTaskDrawer()}
+                            >
+                              <X />
+                            </Button>
+                          }
+                        />
+                      ) : taskDrawer === "overview" ? (
                         <>
                           <header className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3">
                             <div className="flex min-w-0 items-center gap-2">
@@ -1596,6 +1705,7 @@ export function ProjectWorkbench({
                             onUpdate={onUpdate}
                             onStatusChange={onStatusChange}
                             onOpenWorkflow={onOpenWorkflow}
+                            onOpenLink={openProjectLink}
                           />
                         </>
                       ) : (

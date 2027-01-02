@@ -34,6 +34,7 @@ describe("link URLs", () => {
     "https://example.com/{unknown}",
     "https://example.com/{project_id}",
     "https://{workspace_slug}.example.com",
+    "https:///{workspace_slug}.example.com",
     "https://user:pass@example.com",
     "https://example.com/#{workspace_id}",
     "https://example.com/" + "a".repeat(2048),

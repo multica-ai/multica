@@ -3349,6 +3349,34 @@ describe("ApiClient workspace MCP servers", () => {
   });
 });
 
+describe("workspace quick links", () => {
+  it("keeps a queued read and a retried write in the originating workspace", async () => {
+    setCurrentWorkspace("workspace-a", "ws-a");
+    const mock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ links: [] }))
+      .mockImplementationOnce(async () => {
+        setCurrentWorkspace("workspace-b", "ws-b");
+        return Response.json({ error: "CSRF validation failed" }, { status: 403 });
+      })
+      .mockResolvedValueOnce(Response.json({ id: "link", workspace_id: "ws-a", name: "Docs", url_template: "https://example.com" }, { status: 201 }));
+    vi.stubGlobal("fetch", mock);
+    try {
+      const client = new ApiClient("https://api.example.test");
+      const scope = { workspaceId: "ws-a" };
+      setCurrentWorkspace("workspace-b", "ws-b");
+      await client.listWorkspaceLinks(undefined, scope);
+      setCurrentWorkspace("workspace-a", "ws-a");
+      await client.createWorkspaceLink({
+        name: "Docs", icon: "", urlTemplate: "https://example.com", openMode: "embed", allowSameOrigin: false,
+      }, scope);
+      expect(mock.mock.calls.map((call) => call[1].headers["X-Workspace-ID"])).toEqual(["ws-a", "ws-a", "ws-a"]);
+      expect(mock.mock.calls.map((call) => call[1].headers["X-Workspace-Slug"])).toEqual(["", "", ""]);
+    } finally {
+      setCurrentWorkspace(null, null);
+    }
+  });
+});
+
 describe("importSkillArchive", () => {
   it("pins archive upload and CSRF retry headers to the original workspace", async () => {
     setCurrentWorkspace("workspace-a", "ws-1");

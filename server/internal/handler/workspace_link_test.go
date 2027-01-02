@@ -23,6 +23,8 @@ func TestWorkspaceLinkValidation(t *testing.T) {
 		project, valid bool
 	}{
 		{"https", "https://example.com/{workspace_slug}?id={workspace_id}", false, true},
+		{"valid port", "https://example.com:65535/", false, true},
+		{"invalid port", "https://example.com:65536/", false, false},
 		{"project", "https://example.com/{project_id}", true, true},
 		{"http", "http://example.com", false, false},
 		{"javascript", "javascript:alert(1)", false, false},
@@ -148,6 +150,46 @@ func TestWorkspaceLinkLifecycle(t *testing.T) {
 	call("POST", map[string]any{"name": "Denied", "url_template": "https://example.com"}, "", 403)
 	call("PATCH", map[string]any{"name": "Denied"}, uuid.NewString(), 403)
 	call("DELETE", nil, uuid.NewString(), 403)
+}
+
+func TestWorkspaceLinkArchivedProjectIsReadOnly(t *testing.T) {
+	ws := dbfx.Workspace(t, "Archived links", "links-archived-"+uuid.NewString())
+	dbfx.Member(t, ws, testUserID, "owner")
+	project := dbfx.Insert(t, "project", testutil.Cols{
+		"workspace_id": ws,
+		"title":        "Shipped",
+		"archived_at":  testutil.Raw("now()"),
+	})
+	link := dbfx.Insert(t, "workspace_link", testutil.Cols{
+		"workspace_id": ws,
+		"project_id":   project,
+		"name":         "Shipped dashboard",
+		"url_template": "https://example.com/dashboard",
+	})
+	for _, tc := range []struct {
+		method string
+		body   any
+		want   int
+		run    http.HandlerFunc
+	}{
+		{http.MethodGet, nil, http.StatusOK, testHandler.ListWorkspaceLinks},
+		{http.MethodPost, map[string]any{"project_id": project, "name": "New", "url_template": "https://example.com"}, http.StatusConflict, testHandler.CreateWorkspaceLink},
+		{http.MethodPatch, map[string]any{"name": "Renamed"}, http.StatusConflict, testHandler.UpdateWorkspaceLink},
+		{http.MethodDelete, nil, http.StatusConflict, testHandler.DeleteWorkspaceLink},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			req := newRequest(tc.method, "/api/links?project_id="+project, tc.body)
+			req.Header.Set("X-Workspace-ID", ws)
+			w := httptest.NewRecorder()
+			tc.run.ServeHTTP(w, withURLParam(req, "id", link))
+			if w.Code != tc.want {
+				t.Fatalf("want %d, got %d: %s", tc.want, w.Code, w.Body.String())
+			}
+			if tc.method == http.MethodGet && !strings.Contains(w.Body.String(), link) {
+				t.Fatalf("archived link was not listed: %s", w.Body.String())
+			}
+		})
+	}
 }
 
 func TestWorkspaceLinkConcurrentDisjointPatches(t *testing.T) {

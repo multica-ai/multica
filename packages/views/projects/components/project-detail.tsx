@@ -707,7 +707,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
             badge={archived ? <ArchivedProjectTag /> : undefined}
             trailing={
               <>
-                {!guest && <LinksBar projectId={project.id} menuOnly />}
+                {!guest && <LinksBar projectId={project.id} menuOnly readOnly={archived} />}
                 {sidebarToggle}
               </>
             }
@@ -790,7 +790,6 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
         onStatusChange={handleStatusChange}
         onOpenWorkflow={openWorkflowSheet}
         menu={projectMenu}
-        quickLinks={<LinksBar projectId={project.id} menuOnly />}
       />
     </Suspense>
   ) : !breakpointReady ? (
