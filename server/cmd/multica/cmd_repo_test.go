@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -626,5 +627,105 @@ func TestRunRepoCheckoutReportsBusyRepositoryWhenWaitEnds(t *testing.T) {
 				t.Fatalf("error = %q, want the caller's cancellation", err)
 			}
 		})
+	}
+}
+
+func TestRepoMutationConfirmation(t *testing.T) {
+	const url = "https://user:secret@git.example.com/web.git"
+	const other = "git@example.com:org/api.git"
+	web := workspaceRepo{URL: url}
+	api := workspaceRepo{URL: other}
+	sparse := workspaceRepo{URL: url, SparsePaths: []string{"src"}}
+	for _, tc := range []struct {
+		name              string
+		initial, response []workspaceRepo
+		args              []string
+		flags             map[string]string
+		remove            bool
+		action            string
+	}{
+		{name: "ignored add", response: []workspaceRepo{}},
+		{name: "partial add", args: []string{other, url}, response: []workspaceRepo{api}},
+		{name: "ignored description", initial: []workspaceRepo{web}, response: []workspaceRepo{web}, flags: map[string]string{"description": "new"}},
+		{name: "ignored sparse paths", initial: []workspaceRepo{web}, response: []workspaceRepo{web}, flags: map[string]string{"sparse-paths": "src"}},
+		{name: "ignored clear", initial: []workspaceRepo{sparse}, response: []workspaceRepo{sparse}, flags: map[string]string{"clear-sparse-paths": "true"}},
+		{name: "ignored removal", initial: []workspaceRepo{web}, response: []workspaceRepo{web}, remove: true},
+		{name: "partial removal", initial: []workspaceRepo{api, web}, args: []string{other, url}, response: []workspaceRepo{web}, remove: true},
+		{name: "null registry", initial: []workspaceRepo{web}, remove: true},
+		{name: "last removal", initial: []workspaceRepo{web}, remove: true, response: []workspaceRepo{}, action: "removed"},
+		{name: "add with unrelated entry", response: []workspaceRepo{api, sparse}, action: "added"},
+		{name: "normalized update", initial: []workspaceRepo{web}, flags: map[string]string{"description": " new "}, response: []workspaceRepo{{URL: url, Description: "new"}}, action: "updated"},
+		{name: "already present", initial: []workspaceRepo{web}, flags: map[string]string{"description": " "}, action: "noop"},
+		{name: "normalized sparse paths", initial: []workspaceRepo{web}, flags: map[string]string{"sparse-paths": "src/,docs"}, response: []workspaceRepo{{URL: url, SparsePaths: []string{"docs", "src"}}}, action: "updated"},
+		{name: "clear", initial: []workspaceRepo{sparse}, response: []workspaceRepo{web}, flags: map[string]string{"clear-sparse-paths": "true"}, action: "updated"},
+	} {
+		for _, format := range []string{"json", "table"} {
+			t.Run(tc.name+"/"+format, func(t *testing.T) {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					repos := tc.initial
+					if r.Method == http.MethodPatch {
+						if tc.action == "noop" {
+							t.Error("unexpected PATCH")
+						}
+						repos = tc.response
+					}
+					json.NewEncoder(w).Encode(repoWorkspaceResponse{ID: "ws-1", Repos: repos})
+				}))
+				defer srv.Close()
+				cmd := newRepoRegistryTestCmd(srv.URL)
+				for key, val := range tc.flags {
+					if err := cmd.Flags().Set(key, val); err != nil {
+						t.Fatal(err)
+					}
+				}
+				cmd.Flags().Set("output", format)
+				run := runRepoAdd
+				if tc.remove {
+					run = runRepoRemove
+				}
+				args := tc.args
+				if args == nil {
+					args = []string{url}
+				}
+				out, err := captureStdout(t, func() error { return run(cmd, args) })
+				if tc.action == "" {
+					if err == nil || !strings.Contains(err.Error(), "confirm") || strings.Contains(err.Error(), "secret") || out != "" {
+						t.Errorf("expected safe failure without output, got %q, %v", out, err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if format == "table" {
+					if tc.action == "noop" {
+						if strings.TrimSpace(out) != "No repository changes." {
+							t.Error(out)
+						}
+					} else if !strings.Contains(strings.ToLower(out), tc.action) || !strings.Contains(out, url) {
+						t.Error(out)
+					}
+					return
+				}
+				var result repoMutationResult
+				if err := json.Unmarshal([]byte(out), &result); err != nil {
+					t.Fatal(err)
+				}
+				want := repoMutationResult{WorkspaceID: "ws-1", Repos: tc.response}
+				switch tc.action {
+				case "noop":
+					want.Repos = tc.initial
+				case "added":
+					want.Added = []workspaceRepo{sparse}
+				case "updated":
+					want.Updated = tc.response
+				case "removed":
+					want.Removed = tc.initial
+				}
+				if !reflect.DeepEqual(result, want) {
+					t.Errorf("got %+v, want %+v", result, want)
+				}
+			})
+		}
 	}
 }
