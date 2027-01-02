@@ -239,3 +239,88 @@ func TestDispatchBuffersGroupMessagesForLaterMentions(t *testing.T) {
 		t.Fatalf("previous mention should appear as members saw it:\n%s", seen[2].Text)
 	}
 }
+
+// Telegram gives a message sent as the group or as a channel a placeholder bot
+// as its sender. The bot cannot act for it, since it names no member, but
+// members read it as part of the conversation.
+func TestDispatchBuffersMessagesSentAsAChat(t *testing.T) {
+	var seen []channel.InboundMessage
+	c := &telegramChannel{
+		botID: 999, botUsername: "my_bot",
+		handler: func(_ context.Context, msg channel.InboundMessage) error {
+			seen = append(seen, msg)
+			return nil
+		},
+		logger: testLogger(),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+	}
+	admin := groupUpdate(1, &User{ID: 1087968824, IsBot: true, FirstName: "Group"}, "@my_bot release is on hold", nil, 0)
+	admin.Message.SenderChat = &Chat{ID: -100200, Type: "supergroup", Title: "Team"}
+	asChannel := groupUpdate(2, &User{ID: 136817688, IsBot: true, FirstName: "Channel"}, "until Monday", nil, 0)
+	asChannel.Message.SenderChat = &Chat{ID: -100300, Type: "channel", Title: "News"}
+	for _, u := range []Update{admin, asChannel, groupUpdate(3, &User{ID: 111, FirstName: "Ada"}, "@my_bot can we ship?", nil, 0)} {
+		if err := c.dispatch(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 1 {
+		t.Fatalf("handler calls = %+v, want only the member's", seen)
+	}
+	want := "<recent_context count=\"2\">\n[Team]: @my_bot release is on hold\n[News]: until Monday\n</recent_context>\n\ncan we ship?"
+	if seen[0].Text != want {
+		t.Errorf("Text =\n%s\nwant\n%s", seen[0].Text, want)
+	}
+}
+
+// A channel post Telegram copies into the channel's discussion group comes
+// from the Telegram service account, which is not flagged as a bot. It names
+// no member either: an @-mention in it must not reach the handler, while
+// members still see it in the conversation under the channel's name.
+func TestDispatchBuffersButDoesNotRunAutomaticForwards(t *testing.T) {
+	var seen []channel.InboundMessage
+	c := &telegramChannel{
+		botID: 999, botUsername: "my_bot",
+		handler: func(_ context.Context, msg channel.InboundMessage) error {
+			seen = append(seen, msg)
+			return nil
+		},
+		logger: testLogger(),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+	}
+	post := groupUpdate(1, &User{ID: 777000, FirstName: "Telegram"}, "@my_bot v2 is out", nil, 0)
+	post.Message.SenderChat = &Chat{ID: -100300, Type: "channel", Title: " News "}
+	if err := c.dispatch(context.Background(), post); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatalf("an automatic forward must not reach the handler, got %+v", seen)
+	}
+	got := c.recent.Snapshot(-100200, 0)
+	if len(got) != 1 || got[0].Sender != "News" || got[0].Text != "@my_bot v2 is out" {
+		t.Fatalf("window = %+v, want the post under the channel's name", got)
+	}
+}
+
+// Only group conversations have a recent window, whoever the sender is.
+func TestDispatchDoesNotBufferMessagesSentAsAChatOutsideGroups(t *testing.T) {
+	c := &telegramChannel{
+		botID: 999, botUsername: "my_bot",
+		handler: func(_ context.Context, msg channel.InboundMessage) error {
+			t.Fatalf("handler called with %+v", msg)
+			return nil
+		},
+		logger: testLogger(),
+		recent: newRecentContextBuffer(DefaultRecentContextSize),
+	}
+	for _, chatType := range []string{"private", "channel"} {
+		u := groupUpdate(1, &User{ID: 136817688, IsBot: true, FirstName: "Channel"}, "hello", nil, 0)
+		u.Message.Chat = Chat{ID: 4242, Type: chatType}
+		u.Message.SenderChat = &Chat{ID: -100300, Type: "channel", Title: "News"}
+		if err := c.dispatch(context.Background(), u); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.recent.Snapshot(4242, 0); len(got) != 0 {
+			t.Fatalf("%s chat buffered %+v", chatType, got)
+		}
+	}
+}
