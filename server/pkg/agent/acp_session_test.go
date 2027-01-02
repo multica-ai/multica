@@ -43,6 +43,59 @@ func TestIsACPResumeRejected(t *testing.T) {
 			want: true,
 		},
 		{
+			// A real Cursor frame, verbatim: Cursor answers
+			// session/load with invalid_params whose data is a JSON object
+			// wrapping the provider message, and the JSON encoding of the
+			// embedded id (escaped quotes) breaks every literal and the
+			// adjacency window on the raw text. The same error with a plain
+			// string data DID match — which is why the fix reads the decoded
+			// values out of the object rather than widening any wording.
+			name: "cursor session not found inside a JSON data object",
+			err: &acpRPCError{
+				Method:  "session/load",
+				Code:    -32602,
+				Message: "Invalid params",
+				Data:    `{"message":"Session \"cdc1ed30-aef7-4f27-8c81-1394f4fb9c15\" not found"}`,
+			},
+			want: true,
+		},
+		{
+			name: "kimi session not found inside a JSON data object",
+			err:  &acpRPCError{Method: "session/resume", Code: -32602, Message: "Invalid params", Data: `{"session_id":"Session not found"}`},
+			want: true,
+		},
+		{
+			// The adjacency window must stay shut when the object's string
+			// fields carry request prose instead of a rejection: extracting
+			// them widens the reading, never the vocabulary.
+			name: "request complaint inside a JSON data object",
+			err: &acpRPCError{
+				Method:  "session/load",
+				Code:    -32602,
+				Message: "Invalid params",
+				Data:    `{"message":"invalid session request: cwd must be absolute"}`,
+			},
+			want: false,
+		},
+		{
+			name: "auth wording inside a JSON data object",
+			err:  &acpRPCError{Method: "session/load", Code: -32602, Message: "Invalid params", Data: `{"message":"invalid token for session ses_abc"}`},
+			want: false,
+		},
+		{
+			// Only string fields are extracted, so an id-shaped value in the
+			// object still cannot satisfy the adjacency window by itself:
+			// "ses_healthy" names no session noun next to a verdict.
+			name: "object data fields alone never satisfy the window",
+			err: &acpRPCError{
+				Method:  "session/resume",
+				Code:    -32602,
+				Message: "Invalid params: mcpServers[0] transport unreachable",
+				Data:    `{"sessionId":"ses_healthy","retry":3}`,
+			},
+			want: false,
+		},
+		{
 			name: "session expired",
 			err:  &acpRPCError{Method: "session/load", Code: -32602, Message: "session expired"},
 			want: true,
