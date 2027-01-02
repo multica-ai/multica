@@ -371,3 +371,42 @@ func TestInboxResponsesKeepSettleOrderWithinASecond(t *testing.T) {
 		withURLParam(newRequest(http.MethodPost, "/api/inbox/"+id+"/read", nil), "id", id)).Want(http.StatusOK).JSON(&single)
 	check("single", single)
 }
+
+// A reply to a person need not dispatch an agent or opt into auto-archive.
+func TestPlainReplySettlesOnlyEarlierDirectMentions(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database not available")
+	}
+	issue := createIssueForTest(t, map[string]any{"title": "Reply to a person"})
+	other := dbfx.User(t, "Other recipient", "other-reply@multica.test")
+	dbfx.Cleanup(t, "DELETE FROM inbox_item WHERE issue_id = $1", issue.ID)
+	seed := func(recipient, via string, at time.Time) string {
+		return insertOldInboxRow(t, testWorkspaceID, "Mention", testutil.Cols{
+			"recipient_id": recipient, "type": "mentioned", "issue_id": issue.ID,
+			"details": `{"comment_id":"source","mention_via":"` + via + `"}`, "created_at": at,
+		})
+	}
+	before := time.Now().Add(-time.Minute)
+	cases := []struct {
+		name        string
+		id          string
+		wantSettled bool
+	}{
+		{"my direct mention", seed(testUserID, "member", before), true},
+		{"another recipient", seed(other, "member", before), false},
+		{"broadcast", seed(testUserID, "all", before), false},
+		{"later mention", seed(testUserID, "member", time.Now().Add(time.Hour)), false},
+		{"open question", insertOldInboxRow(t, testWorkspaceID, "Question", testutil.Cols{"issue_id": issue.ID, "type": "agent_question"}), false},
+	}
+	testutil.Call(t, testHandler.CreateComment, withURLParam(newRequest("POST", "/api/issues/"+issue.ID+"/comments",
+		map[string]any{"content": "Approved."}), "id", issue.ID)).Want(http.StatusCreated)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var settled, read, archived bool
+			dbfx.QueryRow(t, "SELECT settled_at IS NOT NULL, read, archived FROM inbox_item WHERE id = $1", tc.id).Scan(&settled, &read, &archived)
+			if settled != tc.wantSettled || read || archived {
+				t.Errorf("settled=%v read=%v archived=%v, want settled=%v, unread and active", settled, read, archived, tc.wantSettled)
+			}
+		})
+	}
+}

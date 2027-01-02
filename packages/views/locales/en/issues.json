@@ -1091,6 +1091,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "Needs you",
     "hover_header_one": "{{count}} active agent",
     "hover_header_other": "{{count}} active agents",
     "hover_header_tasks_one": "{{count}} active run",

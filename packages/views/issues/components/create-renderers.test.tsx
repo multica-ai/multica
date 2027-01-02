@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { agentTaskSnapshotKeys } from "@multica/core/agents";
+import { inboxKeys } from "@multica/core/inbox/queries";
 import { BUILT_IN_STATUS_ORDER } from "@multica/core/issues/config";
 import { BoardColumn } from "./board-column";
 import { ListView } from "./list-view";
@@ -34,8 +37,14 @@ function emptyStatusPagination(): IssueStatusPagination {
   ) as unknown as IssueStatusPagination;
 }
 
+const workspaceId = "ws-1";
 vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => workspaceId,
+}));
+
+vi.mock("@multica/core/auth", () => ({
+  useAuthStore: (selector: (state: { user: { id: string } }) => unknown) =>
+    selector({ user: { id: "user-1" } }),
 }));
 
 vi.mock("@multica/core/modals", () => ({
@@ -110,6 +119,15 @@ vi.mock("@base-ui/react/accordion", () => ({
   },
 }));
 
+function renderWithListQueries(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, gcTime: 0, retry: false } },
+  });
+  client.setQueryData(inboxKeys.list(workspaceId), []);
+  client.setQueryData(agentTaskSnapshotKeys.list(workspaceId), []);
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
 beforeEach(() => {
   openModal.mockClear();
   hideStatus.mockClear();
@@ -121,7 +139,7 @@ beforeEach(() => {
 describe("issue renderer create entrypoints", () => {
   it("does not offer creation into an archived board/list status", () => {
     const onCreateIssue = vi.fn();
-    const { container } = render(<>
+    const { container } = renderWithListQueries(<>
       <BoardColumn group={{ id: "status:retired", title: "Retired", status: "retired" }}
         issueIds={[]} issueMap={new Map()} onCreateIssue={onCreateIssue} />
       <ListView issues={[]} visibleStatuses={["retired"]} statusPagination={emptyStatusPagination()}
@@ -176,7 +194,7 @@ describe("issue renderer create entrypoints", () => {
   it.each(["todo", "in_review", "awaiting_response"])("creates in the exact list section %s", (status) => {
     const onCreateIssue = vi.fn();
 
-    render(
+    renderWithListQueries(
       <ListView
         issues={[]}
         visibleStatuses={[status]}

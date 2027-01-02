@@ -14,7 +14,8 @@ import {
   workspaceWorkingAgentsKeys,
 } from "../agents/queries";
 import { projectKeys } from "../projects/queries";
-import { inboxKeys, type ArchivedInboxCache } from "../inbox/queries";
+import { markInboxReadFresh } from "../inbox/freshness";
+import { inboxKeys, isDirectCommentMention, type ArchivedInboxCache } from "../inbox/queries";
 import {
   cancelInboxLists,
   inboxQueriesExceptSnoozed,
@@ -26,6 +27,7 @@ import {
   onInboxSummaryInvalidate,
   type QuestionClosure,
   refreshInboxFromPrimary,
+  scheduleInboxRefresh,
 } from "../inbox/ws-updaters";
 import {
   applyIssueChange,
@@ -1250,6 +1252,19 @@ export function useCreateComment(issueId: string) {
       if (ctx?.clientId) {
         recordCommittedCommentId(ctx.clientId, comment.id);
         usePendingCommentsStore.getState().remove(issueId, ctx.clientId);
+      }
+      // A successful reply can settle a mention without starting a run.
+      // Coalesce with the inbox event, but also cover clients without a socket.
+      if (comment.author_type === "member" && comment.author_id) {
+        const hasMention = (item: InboxItem) =>
+          item.issue_id === issueId && item.recipient_id === comment.author_id && isDirectCommentMention(item);
+        if (
+          qc.getQueryData<InboxItem[]>(inboxKeys.list(wsId))?.some(hasMention) ||
+          qc.getQueryData<InboxItem[]>(inboxKeys.issueMentions(wsId, comment.author_id))?.some(hasMention)
+        ) {
+          markInboxReadFresh(qc, wsId);
+          scheduleInboxRefresh(qc, wsId);
+        }
       }
       // A steered turn or triggered/reply run now reflects this comment.
       const cachedIssue = wsId

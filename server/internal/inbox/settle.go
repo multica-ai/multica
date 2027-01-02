@@ -11,13 +11,20 @@ import (
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
-// SettleActorIssueInbox records on the actor's active notifications for an issue
-// that they put an agent to work on it at actedAt, so what those asked stays
-// dealt with after the run is over. It keeps the rows, and whether they were
-// read, as they are. Notifications that arrived since and other recipients' rows
-// are untouched, and so are open questions unless setQuestionsAside is true.
-func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, setQuestionsAside bool) {
-	if actorType != "member" {
+// SettlementScope distinguishes a reply to a person from putting an agent
+// to work. Only a comment that starts work also sets open questions aside.
+type SettlementScope int
+
+const (
+	DirectMentions SettlementScope = iota
+	AgentTrigger
+	AgentComment
+)
+
+// SettleActorIssueInbox records what the actor handled without changing read
+// or archive state. Newer notifications and other recipients are untouched.
+func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publisher, workspaceID, issueID, actorType, actorID string, actedAt pgtype.Timestamptz, scope SettlementScope) {
+	if actorType != "member" || !actedAt.Valid {
 		return
 	}
 	wsUUID, err := util.ParseUUID(workspaceID)
@@ -38,7 +45,8 @@ func SettleActorIssueInbox(ctx context.Context, queries *db.Queries, pub Publish
 		RecipientID:      actorUUID,
 		IssueID:          issueUUID,
 		ActedAt:          actedAt,
-		IncludeQuestions: setQuestionsAside,
+		MentionsOnly:     scope == DirectMentions,
+		IncludeQuestions: scope == AgentComment,
 	})
 	if err != nil {
 		slog.Error("settle actor issue inbox: query failed",

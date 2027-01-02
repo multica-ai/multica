@@ -572,3 +572,61 @@ func TestInboxTrimmerWaitsForHeldDuplicateRank(t *testing.T) {
 		t.Fatalf("plain rows = %d, stale holder archived=%v; want %d kept beside the issue", n, isArchived(t, staleID), inbox.ActiveLimit-1)
 	}
 }
+
+func TestInboxIssueMentionsBeyondActiveLimit(t *testing.T) {
+	workspaceID := limitInboxWorkspace(t, "Older direct mention")
+	issueID := dbfx.Issue(t, "Decision", testutil.Cols{"workspace_id": workspaceID})
+	older := insertOldInboxRow(t, workspaceID, "Review", testutil.Cols{
+		"issue_id": issueID, "type": "mentioned", "read": true,
+		"details": `{"comment_id":"source","mention_via":"member"}`,
+	})
+	// None of these newer rows should replace the viewer's own direct ask.
+	for _, patch := range []testutil.Cols{
+		{"recipient_id": uuid.NewString()},
+		{"recipient_type": "agent"},
+		{"archived": true},
+		{"snoozed_until": time.Now().Add(time.Hour)},
+		{"details": `{"comment_id":"broadcast","mention_via":"all"}`},
+		{"details": `{"mention_via":"member"}`},
+	} {
+		row := testutil.Cols{
+			"issue_id": issueID, "type": "mentioned", "created_at": time.Now().Add(-time.Hour),
+			"details": `{"comment_id":"other","mention_via":"member"}`,
+		}
+		for k, v := range patch {
+			row[k] = v
+		}
+		insertOldInboxRow(t, workspaceID, "Other", row)
+	}
+	seedInboxRows(t, workspaceID, testUserID, inbox.ActiveLimit, time.Now(), time.Millisecond)
+	var items []InboxItemResponse
+	testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox),
+		inboxRequest(http.MethodGet, "/api/inbox?issue_mentions=1", workspaceID)).
+		Want(http.StatusOK).JSON(&items)
+	if len(items) != 1 || items[0].ID != older {
+		t.Fatalf("got %d items, want the direct mention beyond the active list limit", len(items))
+	}
+	if items[0].Read || items[0].RecipientID != testUserID || items[0].WorkspaceID != workspaceID {
+		t.Fatal("the mention must carry the viewer and the live group's unread state")
+	}
+}
+
+func TestInboxIssueMentionsRespectPrivateProjects(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	for _, user := range []string{f.insider, f.outsider} {
+		id := insertSecretInboxItem(t, f, user)
+		dbfx.Exec(t, `UPDATE inbox_item SET details = '{"comment_id":"source","mention_via":"member"}' WHERE id = $1`, id)
+		var items []InboxItemResponse
+		req := asUser(newRequest(http.MethodGet, "/api/inbox?issue_mentions=1", nil), user)
+		testutil.Call(t, inboxWorkspaceHandler(testHandler.ListInbox), req).Want(http.StatusOK).JSON(&items)
+		found := false
+		for _, item := range items {
+			if item.IssueID != nil && *item.IssueID == f.secretIssue {
+				found = true
+			}
+		}
+		if found != (user == f.insider) {
+			t.Fatalf("private mention visible=%v, insider=%v", found, user == f.insider)
+		}
+	}
+}

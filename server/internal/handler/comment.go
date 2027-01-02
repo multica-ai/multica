@@ -21,6 +21,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
+	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -2696,6 +2697,10 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	if commentResultsTriggeredAgent(enqueued) {
 		// An edit triggers again, so it is the edit that counts.
 		h.archiveActorInboxOnAgentComment(ctx, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.UpdatedAt)
+	} else if actorType == "member" && comment.Type == "comment" {
+		// A reply to a person may start no run. Editing it later does not
+		// answer mentions that arrived after the original reply.
+		inbox.SettleActorIssueInbox(ctx, h.Queries, h.Bus, uuidToString(issue.WorkspaceID), uuidToString(issue.ID), actorType, actorID, comment.CreatedAt, inbox.DirectMentions)
 	}
 	h.noteCommentInvocationDenied(ctx, issue, comment, outcomes)
 	// Blocked mentions have their own diagnostic. Suppression, a question card,

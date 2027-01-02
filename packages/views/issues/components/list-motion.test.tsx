@@ -39,11 +39,10 @@ vi.mock("@multica/core/hooks", () => ({
   useWorkspaceId: () => "ws-1",
 }));
 
-vi.mock("@multica/core/api", () => ({
-  api: { getAgentTaskSnapshot: vi.fn().mockResolvedValue([]) },
-  getApi: () => ({ getAgentTaskSnapshot: vi.fn().mockResolvedValue([]) }),
-  setApiInstance: vi.fn(),
-}));
+vi.mock("@multica/core/api", () => {
+  const api = { getAgentTaskSnapshot: async () => [], listInbox: async () => [] };
+  return { api, getApi: () => api, setApiInstance: vi.fn() };
+});
 
 vi.mock("@multica/core/paths", async () => {
   const actual =

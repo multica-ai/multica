@@ -1,11 +1,13 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, act, fireEvent } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, act, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useIssueSelectionStore } from "@multica/core/issues/stores/selection-store";
 import { issueStatusKeys } from "@multica/core/issue-statuses/queries";
-import type { Issue, IssueStatus, IssueStatusEntry } from "@multica/core/types";
+import { agentTaskSnapshotKeys } from "@multica/core/agents";
+import { inboxKeys } from "@multica/core/inbox/queries";
+import type { InboxItem, Issue, IssueStatus, IssueStatusEntry } from "@multica/core/types";
 import { ListView } from "./list-view";
 import { IssueContextMenuProvider } from "../actions";
 import { ScrollRestorationProvider, type ScrollRestorationAdapter } from "../../platform";
@@ -19,14 +21,16 @@ const TEST_RESOURCES = { en: { common: enCommon, issues: enIssues } };
 const mockToastInfo = vi.hoisted(() => vi.fn());
 vi.mock("sonner", () => ({ toast: { info: mockToastInfo } }));
 
+const workspace = vi.hoisted(() => ({ id: "ws-1" }));
 vi.mock("@multica/core/hooks", () => ({
-  useWorkspaceId: () => "ws-1",
+  useWorkspaceId: () => workspace.id,
 }));
 
 const mockGetAgentTaskSnapshot = vi.hoisted(() => vi.fn().mockResolvedValue([]));
+const mockListInbox = vi.hoisted(() => vi.fn().mockResolvedValue([]));
 vi.mock("@multica/core/api", () => ({
-  api: { getAgentTaskSnapshot: mockGetAgentTaskSnapshot },
-  getApi: () => ({ getAgentTaskSnapshot: mockGetAgentTaskSnapshot }),
+  api: { getAgentTaskSnapshot: mockGetAgentTaskSnapshot, listInbox: mockListInbox, getBaseUrl: () => "" },
+  getApi: () => ({ getAgentTaskSnapshot: mockGetAgentTaskSnapshot, listInbox: mockListInbox }),
   setApiInstance: vi.fn(),
 }));
 
@@ -244,8 +248,119 @@ function renderListView(
     </QueryClientProvider>
   );
   const view = render(tree());
-  return { ...view, refresh: () => view.rerender(tree()) };
+  return { ...view, queryClient, refresh: () => view.rerender(tree()) };
 }
+
+const directMention: InboxItem = {
+  id: "ask", type: "mentioned", workspace_id: "ws-1", issue_id: "issue-1",
+  recipient_type: "member", recipient_id: "user-1", actor_type: "agent", actor_id: "agent-1",
+  issue_status: "todo", severity: "info", read: true, archived: false,
+  title: "Decision", body: null, created_at: "2026-01-01T10:00:00Z",
+  details: { comment_id: "comment-1", mention_via: "member" },
+};
+
+describe("ListView reply cues", () => {
+  beforeEach(() => {
+    mockViewState.listGrouping = "status";
+    mockListInbox.mockClear();
+  });
+
+  afterEach(() => {
+    mockListInbox.mockReset().mockResolvedValue([]);
+    mockGetAgentTaskSnapshot.mockResolvedValue([]);
+  });
+
+  it.each(["status", "none"] as const)("keeps a read mention for its recipient only (%s)", async (grouping) => {
+    mockViewState.listGrouping = grouping;
+    mockListInbox.mockResolvedValue([
+      { ...directMention, id: "news", type: "new_comment", created_at: "2026-01-01T11:00:00Z" },
+      { ...directMention, id: "theirs", recipient_id: "user-2", issue_id: "issue-2" },
+      directMention,
+    ]);
+    const { queryClient, refresh } = renderListView(ISSUES, ["todo"], undefined, [], undefined, undefined, grouping === "none");
+    const row = (title: string) => screen.getByText(title).closest('[data-slot="issue-list-row"]');
+    await waitFor(() => expect(row(ISSUES[0]!.title)).toHaveTextContent("Needs you"));
+    expect(row(ISSUES[1]!.title)).not.toHaveTextContent("Needs you");
+    expect(mockListInbox).toHaveBeenCalledTimes(1);
+
+    // Switch accounts without clearing the workspace cache.
+    mockAuthUser.id = "user-2";
+    try {
+      refresh();
+      expect(row(ISSUES[0]!.title)).not.toHaveTextContent("Needs you");
+      expect(row(ISSUES[1]!.title)).toHaveTextContent("Needs you");
+    } finally {
+      mockAuthUser.id = "user-1";
+    }
+    refresh();
+    queryClient.setQueryData(inboxKeys.list("ws-1"), [
+      { ...directMention, settled_at: "2026-01-01T12:00:00Z" },
+      { ...directMention, id: "other-ask", type: "issue_assigned" },
+    ]);
+    await waitFor(() => expect(row(ISSUES[0]!.title)).not.toHaveTextContent("Needs you"));
+    queryClient.setQueryData(inboxKeys.list("ws-1"), [
+      { ...directMention, id: "asked-again", created_at: "2026-01-01T13:00:00Z" },
+      { ...directMention, settled_at: "2026-01-01T12:00:00Z" },
+    ]);
+    await waitFor(() => expect(row(ISSUES[0]!.title)).toHaveTextContent("Needs you"));
+  });
+
+  it("ignores broadcasts, unrelated asks and inactive or foreign notifications", async () => {
+    const excluded: Partial<InboxItem>[] = [
+      { details: { mention_via: "all", comment_id: "broadcast" } },
+      { details: { mention_via: "squad", comment_id: "squad" } },
+      { details: { mention_via: "member" } },
+      { details: { ...directMention.details, squad_handoff: "true" } },
+      { workspace_id: "ws-2" }, { recipient_type: "agent" }, { type: "agent_question" },
+      { archived: true }, { snoozed_until: "2099-01-01T00:00:00Z" },
+    ];
+    mockListInbox.mockResolvedValue([
+      ...excluded.map((patch, i) => ({ ...directMention, ...patch, id: String(i) })),
+      { ...directMention, issue_id: "issue-2", read: false },
+    ]);
+    renderListView();
+    expect(await screen.findByText("Needs you")).toBeInTheDocument();
+    expect(screen.getByText(ISSUES[0]!.title).closest('[data-slot="issue-list-row"]')).not.toHaveTextContent("Needs you");
+  });
+
+  it("retains working and waiting cues until the viewer sends the agent back to work", async () => {
+    const task = { id: "task", issue_id: "issue-1", agent_id: "agent-1", status: "running", created_at: "2026-01-01T11:00:00Z" };
+    mockGetAgentTaskSnapshot.mockResolvedValue([task]);
+    mockListInbox.mockResolvedValue([directMention]);
+    const { queryClient } = renderListView([{ ...ISSUES[0]!, blocked_count: 2 }]);
+    expect(await screen.findByText("Needs you")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Working")).toBeInTheDocument();
+    expect(screen.getByText("Waiting on issues")).toBeInTheDocument();
+    queryClient.setQueryData(agentTaskSnapshotKeys.list("ws-1"), [
+      { ...task, attribution: { source: "direct_human", originator: { id: "user-1" } } },
+    ]);
+    await waitFor(() => expect(screen.queryByText("Needs you")).toBeNull());
+    expect(screen.getByLabelText("Working")).toBeInTheDocument();
+  });
+
+  it("drops the previous workspace's cue before the next inbox resolves", async () => {
+    mockListInbox.mockResolvedValueOnce([directMention]).mockResolvedValue([]);
+    const { refresh } = renderListView();
+    expect(await screen.findByText("Needs you")).toBeInTheDocument();
+    workspace.id = "ws-2";
+    try {
+      refresh();
+      expect(screen.queryByText("Needs you")).toBeNull();
+      await waitFor(() => expect(mockListInbox).toHaveBeenCalledTimes(2));
+    } finally {
+      workspace.id = "ws-1";
+    }
+  });
+
+  it("falls back once for the whole list when the active inbox is capped", async () => {
+    const full = Array.from({ length: 2000 }, (_, i) => ({ ...directMention, id: String(i), type: "new_comment" }));
+    mockListInbox.mockResolvedValueOnce(full).mockResolvedValue([directMention]);
+    renderListView();
+    expect(await screen.findByText("Needs you")).toBeInTheDocument();
+    expect(mockListInbox).toHaveBeenCalledTimes(2);
+    expect(mockListInbox).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ issueMentions: true }));
+  });
+});
 
 describe("ListView status header collapse", () => {
   beforeEach(() => {

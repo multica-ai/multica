@@ -1282,6 +1282,14 @@ describe("ApiClient Inbox response schemas", () => {
     ).resolves.toEqual([]);
   });
 
+  it("uses the same response checks for direct mentions past the inbox limit", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ ...legacyRow, read: 3 }])));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new ApiClient("https://api.example.test");
+    await expect(client.listInbox(undefined, { issueMentions: true, fresh: true })).resolves.toEqual([]);
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://api.example.test/api/inbox?fresh=1&issue_mentions=1");
+  });
+
   it("appends fresh=1 when primary consistency is requested for inbox reads", async () => {
     const urls: string[] = [];
     vi.stubGlobal(

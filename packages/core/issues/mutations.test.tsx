@@ -1952,6 +1952,23 @@ describe("useCreateComment — sibling caches under a shared key prefix", () => 
     vi.restoreAllMocks();
   });
 
+  it("refreshes a direct mention after a reply even without an inbox event", async () => {
+    const mention = makeInboxItem("ask", ISSUE_ID, {
+      type: "mentioned", read: true, details: { mention_via: "member", comment_id: "source" },
+    });
+    const key = inboxKeys.list(WS_ID);
+    qc.setQueryData(key, [mention]);
+    const refetch = vi.fn().mockResolvedValue([{ ...mention, settled_at: "2026-08-19T00:00:00Z" }]);
+    const { result } = renderHook(() => {
+      useQuery({ queryKey: key, queryFn: refetch, staleTime: Infinity });
+      return useCreateComment(ISSUE_ID);
+    }, { wrapper: createWrapper(qc) });
+
+    await act(async () => { await result.current.mutateAsync({ content: "hello" }); });
+    await waitFor(() => expect(qc.getQueryData<InboxItem[]>(key)?.[0]?.settled_at).toBeTruthy());
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
   it("appends the created comment even when non-row table caches are loaded", async () => {
     qc.setQueryData<TimelineEntry[]>(issueKeys.timeline(ISSUE_ID), []);
     // Grouped rows are an infinite cache and facets a plain object — both live

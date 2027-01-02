@@ -1091,6 +1091,7 @@
     }
   },
   "agent_activity": {
+    "needs_you": "À vous de répondre",
     "hover_header_one": "{{count}} agent actif",
     "hover_header_other": "{{count}} agents actifs",
     "hover_header_tasks_one": "{{count}} exécution active",

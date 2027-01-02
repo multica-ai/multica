@@ -29,6 +29,28 @@ WHERE i.workspace_id = $1 AND i.recipient_type = $2 AND i.recipient_id = $3 AND 
 ORDER BY GREATEST(i.created_at, i.returned_at) DESC, i.id DESC
 LIMIT sqlc.arg('row_limit');
 
+-- name: ListInboxIssueMentions :many
+-- A full active list can omit older asks until the trimmer runs. Keep one
+-- candidate per issue, using the whole live group's read state just as
+-- Inbox does for finished issues. No comment bodies are needed.
+SELECT DISTINCT ON (i.issue_id) i.id, i.issue_id, i.created_at, i.snoozed_until,
+       i.settled_at, i.result_at, i.details, iss.status AS issue_status,
+       NOT EXISTS (
+           SELECT 1 FROM inbox_item n
+           WHERE n.workspace_id = i.workspace_id AND n.issue_id = i.issue_id
+             AND n.recipient_type = i.recipient_type AND n.recipient_id = i.recipient_id
+             AND NOT n.archived AND NOT n.read
+             AND (n.snoozed_until IS NULL OR n.snoozed_until <= now())
+       ) AS group_read
+FROM inbox_item i
+JOIN issue iss ON iss.id = i.issue_id AND iss.workspace_id = i.workspace_id
+WHERE i.workspace_id = $1 AND i.recipient_type = 'member' AND i.recipient_id = $2
+  AND NOT i.archived AND (i.snoozed_until IS NULL OR i.snoozed_until <= now())
+  AND i.type = 'mentioned' AND i.details->>'mention_via' = 'member'
+  AND i.details->>'comment_id' <> '' AND i.details->>'squad_handoff' IS DISTINCT FROM 'true'
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(iss.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY i.issue_id, GREATEST(i.created_at, i.snoozed_until, i.result_at) DESC, i.id DESC;
+
 -- name: ListArchivedInboxItems :many
 -- Archived counterpart of ListInboxItems, backing the inbox's "Archived"
 -- sub-view (MUL-3736).
@@ -300,7 +322,8 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_
   AND (sqlc.narg('arrived_before')::timestamptz IS NULL OR GREATEST(created_at, result_at) < sqlc.narg('arrived_before')::timestamptz);
 
 -- name: SettleInboxByIssue :execrows
--- The recipient put an agent to work on the issue at acted_at: what its active
+-- A plain reply settles only direct comment mentions. When the recipient
+-- put an agent to work on the issue at acted_at, what its active
 -- rows asked of them by then is dealt with. An open question is only when
 -- include_questions says so: then the recipient set it aside, and it can still
 -- be answered. A run that still waits for their two-step verification is not
@@ -308,6 +331,9 @@ WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_
 -- after that.
 UPDATE inbox_item SET settled_at = sqlc.arg('acted_at')::timestamptz
 WHERE workspace_id = $1 AND recipient_type = $2 AND recipient_id = $3 AND inbox_item.issue_id = $4 AND archived = false
+  AND (NOT sqlc.arg('mentions_only')::bool OR
+       (type = 'mentioned' AND details->>'mention_via' = 'member' AND details->>'comment_id' <> ''
+        AND details->>'squad_handoff' IS DISTINCT FROM 'true'))
   AND (type <> 'agent_question' OR sqlc.arg('include_questions')::bool)
   AND NOT (type = 'run_verification_required' AND EXISTS (
       SELECT 1 FROM agent_task_queue t

@@ -66,8 +66,8 @@ type InboxItemResponse struct {
 	// When that snooze began; the issue's rows written after it arrived
 	// while it was away.
 	SnoozedAt *string `json:"snoozed_at,omitempty"`
-	// When the recipient put an agent to work on the issue after this row
-	// arrived, which settles what it asked of them; a question is only set aside,
+	// When the recipient replied to a direct mention or put an agent to work
+	// after this row arrived. A question is only set aside,
 	// by a comment. Compared with snoozed_until, so both keep their sub-second precision.
 	SettledAt *string `json:"settled_at,omitempty"`
 	// When a handoff followed live became its request's result: news since then,
@@ -351,6 +351,10 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if r.URL.Query().Get("issue_mentions") == "1" {
+		h.listInboxIssueMentions(w, r, wsUUID, parseUUID(userID), hidden)
+		return
+	}
 	// The active list is the inbox's heaviest read, so it runs on the read
 	// replica when one is configured. Callers that just committed a change
 	// pass `?fresh=1` to read from the primary instead of racing replica lag.
@@ -380,6 +384,32 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
 
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// listInboxIssueMentions is the fallback for a capped active list. Reuse
+// the inbox response shape but omit message content and issue metadata.
+func (h *Handler) listInboxIssueMentions(w http.ResponseWriter, r *http.Request, workspaceID, userID pgtype.UUID, hidden projectaccess.Hidden) {
+	items, err := runInboxReplicaRead(r.Context(), h, dbreader.BusinessInboxList, inboxReadConsistency(r), "list", func(ctx context.Context, q *db.Queries) ([]db.ListInboxIssueMentionsRow, error) {
+		return q.ListInboxIssueMentions(ctx, db.ListInboxIssueMentionsParams{
+			WorkspaceID: workspaceID, RecipientID: userID, HiddenProjectIds: hidden.Param(),
+		})
+	})
+	if err != nil {
+		writeInboxReadError(w, err, "failed to list issue mentions")
+		return
+	}
+	resp := make([]InboxItemResponse, len(items))
+	for idx, item := range items {
+		resp[idx] = InboxItemResponse{
+			ID: uuidToString(item.ID), WorkspaceID: uuidToString(workspaceID),
+			RecipientType: "member", RecipientID: uuidToString(userID),
+			Type: "mentioned", Severity: "info", Details: item.Details,
+			IssueID: uuidToPtr(item.IssueID), IssueStatus: &item.IssueStatus, Read: item.GroupRead,
+			CreatedAt: timestampToString(item.CreatedAt), SnoozedUntil: util.TimestampToNanoPtr(item.SnoozedUntil),
+			SettledAt: util.TimestampToNanoPtr(item.SettledAt), ResultAt: util.TimestampToNanoPtr(item.ResultAt),
+		}
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
