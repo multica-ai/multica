@@ -23,16 +23,16 @@ import { SpacePanelContent } from "./space-panel";
 export function CompactNavSheet({ railFooterSlot }: { railFooterSlot?: ReactNode } = {}) {
   const { t } = useT("layout");
   const { isCompact, openMobile, setOpenMobile } = useSidebar();
-  const { pathname } = useNavigation();
+  const { pathname, searchParams } = useNavigation();
   const shell = useAppShell();
 
-  // The sheet covers the page, so leaving through it has to dismiss it or
-  // the destination renders underneath and the tap reads as nothing
-  // happened. Keying on `pathname` covers every route out at once: rail
-  // links, panel rows, pins, and the workspace switcher.
+  // Inbox rows can change the selection without changing the pathname.
+  // Ignore other query changes so the drawer stays open while filtering.
+  const inboxItem = /^\/[^/]+\/inbox$/.test(pathname) ? searchParams.get("issue") : null;
+  const inboxView = inboxItem ? searchParams.get("view") : null;
   useEffect(() => {
     setOpenMobile(false);
-  }, [pathname, setOpenMobile]);
+  }, [pathname, inboxItem, inboxView, setOpenMobile]);
 
   if (!isCompact) return null;
   const hasPanel = !!shell?.hasPanel;

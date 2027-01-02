@@ -4,13 +4,14 @@ import { CompactNavSheet } from "./compact-nav-sheet";
 
 const state = vi.hoisted(() => ({
   pathname: "/acme/issues",
+  searchParams: new URLSearchParams(),
   isCompact: true,
   openMobile: false,
   setOpenMobile: vi.fn(),
 }));
 
 vi.mock("../navigation", () => ({
-  useNavigation: () => ({ pathname: state.pathname }),
+  useNavigation: () => ({ pathname: state.pathname, searchParams: state.searchParams }),
 }));
 vi.mock("@multica/ui/components/ui/sidebar", () => ({
   useSidebar: () => ({
@@ -43,6 +44,7 @@ afterEach(() => {
 
 beforeEach(() => {
   state.pathname = "/acme/issues";
+  state.searchParams = new URLSearchParams();
   state.isCompact = true;
   state.openMobile = false;
   state.setOpenMobile.mockClear();
@@ -58,6 +60,30 @@ describe("CompactNavSheet dismissal", () => {
     state.pathname = "/acme/inbox";
     rerender(<CompactNavSheet />);
     expect(state.setOpenMobile).toHaveBeenCalledWith(false);
+  });
+
+  it("dismisses the sheet on a query-only change to the selected Inbox row", () => {
+    state.pathname = "/acme/inbox";
+    state.searchParams = new URLSearchParams("issue=ACME-1");
+    state.openMobile = true;
+    const { rerender } = renderWithI18n(<CompactNavSheet />);
+    state.setOpenMobile.mockClear();
+
+    state.searchParams = new URLSearchParams("issue=ACME-2");
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps the sheet open when only an unrelated Inbox parameter changes", () => {
+    state.pathname = "/acme/inbox";
+    state.searchParams = new URLSearchParams("issue=ACME-1");
+    state.openMobile = true;
+    const { rerender } = renderWithI18n(<CompactNavSheet />);
+    state.setOpenMobile.mockClear();
+
+    state.searchParams = new URLSearchParams("issue=ACME-1&filter=unread");
+    rerender(<CompactNavSheet />);
+    expect(state.setOpenMobile).not.toHaveBeenCalled();
   });
 
   it("does not re-dismiss while the route holds still", () => {
