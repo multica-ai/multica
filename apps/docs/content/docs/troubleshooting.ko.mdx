@@ -149,6 +149,8 @@ multica agent get <agent-id>
 multica issue runs <issue-id>
 ```
 
+`multica runtime list --output json`으로 `last_seen_at`과 `last_claim_at`을 비교하세요. 후자는 실행 용량이 남아 있을 때 보낸 작업 수령 요청 중 권한 확인을 통과한 요청의 시각입니다. 서버가 실행을 반환하지 않아도 기록되며, 런타임마다 최대 30초에 한 번 갱신됩니다. `null`은 기록된 요청이 아직 없다는 뜻입니다. 시각이 오래되었다는 이유만으로 장애로 판단할 수는 없습니다. WebSocket 연결 중에는 유휴 폴링 간격이 몇 분일 수 있으며, 실행 슬롯이 가득 찼거나 디스크 여유 공간이 심각하게 부족해도 수령이 일시 중지됩니다. 런타임이 있는 머신에서 `multica daemon status --output json`의 `claims_paused_reason`과 `multica daemon logs`를 확인하세요.
+
 런타임 목록에 예상한 도구가 없다면 같은 시스템 계정과 `PATH`에서 도구가 실행되고 로그인되어 있는지 확인한 뒤 `multica daemon restart`를 실행합니다.
 
 </Tab>

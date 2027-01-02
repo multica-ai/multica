@@ -33,3 +33,30 @@ describe("runtime concurrency cap response contract", () => {
     expect(parsed.name).toBe("Claude");
   });
 });
+
+describe("runtime claim timestamp response contract", () => {
+  it("preserves the claim timestamp independently of the heartbeat timestamp", () => {
+    const runtime = AgentRuntimeSchema.parse({
+      id: "r",
+      workspace_id: "w",
+      last_seen_at: "2026-12-01T10:20:00Z",
+      last_claim_at: "2026-12-01T10:00:00Z",
+    });
+    expect(runtime.last_seen_at).toBe("2026-12-01T10:20:00Z");
+    expect(runtime.last_claim_at).toBe("2026-12-01T10:00:00Z");
+  });
+
+  it("defaults an older server's missing claim timestamp to null", () => {
+    expect(AgentRuntimeSchema.parse({ id: "r", workspace_id: "w" }).last_claim_at).toBeNull();
+  });
+
+  it("preserves null when no claim has been recorded", () => {
+    expect(AgentRuntimeSchema.parse({ id: "r", workspace_id: "w", last_claim_at: null }).last_claim_at).toBeNull();
+  });
+
+  it.each([123, true, {}, ["2026-12-01T10:00:00Z"]])("keeps the runtime when its claim timestamp is malformed: %j", (last_claim_at) => {
+    const runtime = AgentRuntimeSchema.parse({ id: "r", workspace_id: "w", name: "Codex", last_claim_at });
+    expect(runtime.last_claim_at).toBeNull();
+    expect(runtime.name).toBe("Codex");
+  });
+});

@@ -263,6 +263,21 @@ WHERE workspace_id = @workspace_id
   AND daemon_id = @daemon_id
   AND id <> @exclude_id;
 
+-- name: TouchRuntimeClaims :exec
+-- Claim diagnostics must not block behind a runtime edit or a heartbeat.
+-- Recheck the sampling interval here in case concurrent polls saw the same
+-- old timestamp. A busy row can be sampled on the next poll.
+WITH due AS (
+    SELECT id FROM agent_runtime
+    WHERE id = ANY(@ids::uuid[])
+      AND (last_claim_at IS NULL OR last_claim_at <= now() - (sqlc.arg(interval_seconds)::int * interval '1 second'))
+    FOR NO KEY UPDATE SKIP LOCKED
+)
+UPDATE agent_runtime AS rt
+SET last_claim_at = now()
+FROM due
+WHERE rt.id = due.id;
+
 -- name: TouchAgentRuntimeLastSeen :execrows
 -- Bumps last_seen_at on an already-online runtime. Deliberately does NOT
 -- touch status or updated_at: status is unchanged on the hot heartbeat path,

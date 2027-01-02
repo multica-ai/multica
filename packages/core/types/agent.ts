@@ -100,6 +100,8 @@ export interface RuntimeDevice {
    */
   max_concurrent_tasks?: number | null;
   last_seen_at: string | null;
+  /** Last recorded request for work, sampled at most once per 30 seconds. */
+  last_claim_at?: string | null;
   created_at: string;
   updated_at: string;
 }
