@@ -543,6 +543,10 @@ export function AgentTranscriptDialog({
     nonce: number;
     behavior?: "auto" | "smooth";
   } | null>(null);
+  const [collapseFocusRequest, setCollapseFocusRequest] = useState<{
+    seq: number;
+    nonce: number;
+  } | null>(null);
   const jumpFrameRef = useRef<number | null>(null);
   const followCtl = useMemo(() => createLiveEndFollow(), []);
   const detachScrollerRef = useRef<(() => void) | null>(null);
@@ -657,12 +661,14 @@ export function AgentTranscriptDialog({
     setSelectedSeq(null);
     setExpandedGroups(new Set());
     setJumpRequest(null);
+    setCollapseFocusRequest(null);
     setFilesOpen(false);
   }, [task.id]);
 
   useEffect(() => {
     if (!open || purge) {
       savedWaterfallStateRef.current = null;
+      setCollapseFocusRequest(null);
       setFilesOpen(false);
     }
   }, [open, purge]);
@@ -823,6 +829,7 @@ export function AgentTranscriptDialog({
     (dir: TranscriptSortDirection) => {
       if (dir === sortDirection) return;
       savedWaterfallStateRef.current = null;
+      setCollapseFocusRequest(null);
       setSortDirection(dir);
       virtuosoRef.current?.scrollTo({ top: 0 });
     },
@@ -908,6 +915,18 @@ export function AgentTranscriptDialog({
     return index;
   }, [jumpRequest, displayRows, expandedGroups]);
 
+  const collapseTargetIndex = useMemo(() => {
+    if (!collapseFocusRequest) return -1;
+    const { seq } = collapseFocusRequest;
+    const index = displayRows.findIndex(
+      (row) => row.kind !== "steer" && (row.seq === seq || rowCalls(row).some((c) => c.seq === seq)),
+    );
+    if (index < 0) return -1;
+    const targetRow = displayRows[index]!;
+    if (targetRow.kind === "group" && !expandedGroups.has(targetRow.seq)) return -1;
+    return index;
+  }, [collapseFocusRequest, displayRows, expandedGroups]);
+
   // Execute a jump once the target row is rendered and its enclosing group is open.
   useEffect(() => {
     if (!jumpRequest || filesOpen || jumpTargetIndex < 0) return;
@@ -917,7 +936,14 @@ export function AgentTranscriptDialog({
     if (jumpTargetIndex > 0) followCtl.disengage();
 
     const immediateTrigger = rowTriggerRefs.current.get(seq);
+    let issuedScroll = false;
+    let scrolledIntoView = false;
     if (immediateTrigger) {
+      const immediateScroller = scrollerElRef.current;
+      const noLayout =
+        !immediateScroller ||
+        (immediateScroller.getBoundingClientRect().height === 0 &&
+          immediateTrigger.getBoundingClientRect().height === 0);
       virtuosoRef.current?.scrollToIndex({
         index: jumpTargetIndex,
         align: "center",
@@ -928,16 +954,23 @@ export function AgentTranscriptDialog({
         behavior: effectiveBehavior,
       });
       immediateTrigger.focus({ preventScroll: true });
-      setJumpRequest(null);
-      return;
+      if (noLayout) {
+        setJumpRequest(null);
+        return;
+      }
+      issuedScroll = true;
+      scrolledIntoView = true;
     }
 
+    const requiredStableFrames = prefersReducedMotion() ? 1 : 6;
     let cancelled = false;
     let frames = 0;
-    let issuedScroll = false;
     let fellBackToAuto = false;
     let idleFrames = 0;
+    let stableFrames = 0;
     let lastScrollTop = scrollerElRef.current?.scrollTop ?? 0;
+    let lastStableScrollTop = lastScrollTop;
+    let lastTriggerTop: number | null = null;
     let abortScroller: HTMLElement | null = null;
 
     const cleanup = () => {
@@ -946,6 +979,7 @@ export function AgentTranscriptDialog({
         cancelAnimationFrame(jumpFrameRef.current);
         jumpFrameRef.current = null;
       }
+      window.removeEventListener("keydown", handleUserScroll, true);
       if (abortScroller) {
         abortScroller.removeEventListener("wheel", handleUserScroll);
         abortScroller.removeEventListener("touchstart", handleUserScroll);
@@ -977,22 +1011,56 @@ export function AgentTranscriptDialog({
       jumpFrameRef.current = null;
       if (cancelled) return;
       attachUserListeners();
+      const currentScroller = scrollerElRef.current;
       const trigger = rowTriggerRefs.current.get(seq);
-      if (trigger) {
+      if (trigger && trigger.isConnected) {
         // react-virtuoso keeps rows visibility:hidden until initialItemFinalLocationReached;
         // focus() is a silent no-op until the list becomes visible.
-        trigger.focus({ preventScroll: true });
+        if (document.activeElement !== trigger) {
+          trigger.focus({ preventScroll: true });
+        }
         if (document.activeElement === trigger) {
-          trigger.scrollIntoView?.({
-            block: "nearest",
-            behavior: fellBackToAuto ? "auto" : effectiveBehavior,
-          });
-          cleanup();
-          setJumpRequest(null);
-          return;
+          if (!scrolledIntoView) {
+            scrolledIntoView = true;
+            trigger.scrollIntoView?.({
+              block: "nearest",
+              behavior: fellBackToAuto ? "auto" : effectiveBehavior,
+            });
+          }
+          const noLayout =
+            !currentScroller ||
+            (currentScroller.getBoundingClientRect().height === 0 &&
+              trigger.getBoundingClientRect().height === 0);
+          if (noLayout) {
+            cleanup();
+            setJumpRequest(null);
+            return;
+          }
+          const scrollTop = currentScroller.scrollTop;
+          const triggerTop = trigger.getBoundingClientRect().top;
+          const layoutStable =
+            Math.abs(scrollTop - lastStableScrollTop) < 0.5 &&
+            lastTriggerTop !== null &&
+            Math.abs(triggerTop - lastTriggerTop) < 0.5;
+          lastStableScrollTop = scrollTop;
+          lastTriggerTop = triggerTop;
+          if (layoutStable) {
+            stableFrames += 1;
+            if (stableFrames >= requiredStableFrames) {
+              cleanup();
+              setJumpRequest(null);
+              return;
+            }
+          } else {
+            stableFrames = 0;
+          }
+        } else {
+          stableFrames = 0;
         }
       } else {
-        const currentScroller = scrollerElRef.current;
+        stableFrames = 0;
+        lastTriggerTop = null;
+        scrolledIntoView = false;
         const hasLayout = !currentScroller || currentScroller.clientHeight > 0;
         if (!issuedScroll && hasLayout && virtuosoRef.current) {
           issuedScroll = true;
@@ -1030,10 +1098,143 @@ export function AgentTranscriptDialog({
       }
     };
 
+    window.addEventListener("keydown", handleUserScroll, true);
     attachUserListeners();
     jumpFrameRef.current = requestAnimationFrame(step);
     return cleanup;
   }, [jumpRequest, filesOpen, jumpTargetIndex, followCtl]);
+
+  // Keep the collapsed step scrolled into view and focused while PanelDisclosure
+  // exits and react-virtuoso re-measures surrounding row heights.
+  useEffect(() => {
+    if (!collapseFocusRequest || filesOpen || collapseTargetIndex < 0) return;
+    const { seq } = collapseFocusRequest;
+    const requiredStableFrames = prefersReducedMotion() ? 2 : 8;
+    let cancelled = false;
+    let frameId: number | null = null;
+    let frames = 0;
+    let lastScrollFrame = -4;
+    let stableFrames = 0;
+    let lastScrollTop = scrollerElRef.current?.scrollTop ?? 0;
+    let lastTriggerTop: number | null = null;
+    let abortScroller: HTMLElement | null = null;
+
+    const cleanup = () => {
+      cancelled = true;
+      if (frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+      }
+      window.removeEventListener("keydown", handleUserIntent, true);
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserIntent);
+        abortScroller.removeEventListener("touchstart", handleUserIntent);
+        abortScroller.removeEventListener("pointerdown", handleUserIntent);
+        abortScroller = null;
+      }
+    };
+
+    const handleUserIntent = () => {
+      cleanup();
+      setCollapseFocusRequest(null);
+    };
+
+    const attachUserListeners = () => {
+      const el = scrollerElRef.current;
+      if (!el || abortScroller === el) return;
+      if (abortScroller) {
+        abortScroller.removeEventListener("wheel", handleUserIntent);
+        abortScroller.removeEventListener("touchstart", handleUserIntent);
+        abortScroller.removeEventListener("pointerdown", handleUserIntent);
+      }
+      abortScroller = el;
+      el.addEventListener("wheel", handleUserIntent, { passive: true, once: true });
+      el.addEventListener("touchstart", handleUserIntent, { passive: true, once: true });
+      el.addEventListener("pointerdown", handleUserIntent, { passive: true, once: true });
+    };
+
+    const isTriggerInScroller = (trigger: HTMLButtonElement) => {
+      const scroller = scrollerElRef.current;
+      if (!scroller) return true;
+      const sRect = scroller.getBoundingClientRect();
+      const tRect = trigger.getBoundingClientRect();
+      if (sRect.height === 0 && tRect.height === 0) return true;
+      return tRect.top >= sRect.top - 1 && tRect.bottom <= sRect.bottom + 1;
+    };
+
+    const hasExitingDetails = (trigger: HTMLButtonElement) => {
+      const rowEl = trigger.closest(`[data-step-row="${seq}"]`);
+      return !!rowEl && rowEl.childElementCount > 1;
+    };
+
+    const step = () => {
+      frameId = null;
+      if (cancelled) return;
+      attachUserListeners();
+
+      const trigger = rowTriggerRefs.current.get(seq);
+      const canScrollNow = frames - lastScrollFrame >= 4;
+      if (!trigger || !trigger.isConnected) {
+        stableFrames = 0;
+        lastTriggerTop = null;
+        if (canScrollNow) {
+          lastScrollFrame = frames;
+          if (collapseTargetIndex > 0) followCtl.disengage();
+          virtuosoRef.current?.scrollToIndex({
+            index: collapseTargetIndex,
+            align: "center",
+            behavior: "auto",
+          });
+        }
+      } else {
+        const inView = isTriggerInScroller(trigger);
+        if (!inView && canScrollNow) {
+          stableFrames = 0;
+          lastScrollFrame = frames;
+          if (collapseTargetIndex > 0) followCtl.disengage();
+          virtuosoRef.current?.scrollToIndex({
+            index: collapseTargetIndex,
+            align: "center",
+            behavior: "auto",
+          });
+          trigger.scrollIntoView?.({ block: "nearest", behavior: "auto" });
+        }
+        if (document.activeElement !== trigger) {
+          trigger.focus({ preventScroll: true });
+        }
+        const scrollTop = scrollerElRef.current?.scrollTop ?? 0;
+        const triggerTop = trigger.getBoundingClientRect().top;
+        const layoutStable =
+          Math.abs(scrollTop - lastScrollTop) < 0.5 &&
+          (lastTriggerTop === null || Math.abs(triggerTop - lastTriggerTop) < 0.5);
+        lastScrollTop = scrollTop;
+        lastTriggerTop = triggerTop;
+
+        if (document.activeElement === trigger && inView && !hasExitingDetails(trigger) && layoutStable) {
+          stableFrames += 1;
+          if (stableFrames >= requiredStableFrames) {
+            cleanup();
+            setCollapseFocusRequest(null);
+            return;
+          }
+        } else {
+          stableFrames = 0;
+        }
+      }
+
+      if (++frames < 90) {
+        frameId = requestAnimationFrame(step);
+      } else {
+        cleanup();
+        setCollapseFocusRequest(null);
+      }
+    };
+
+    window.addEventListener("keydown", handleUserIntent, true);
+    attachUserListeners();
+    frameId = requestAnimationFrame(step);
+    return cleanup;
+  }, [collapseFocusRequest, filesOpen, collapseTargetIndex, followCtl]);
 
   const handleJumpToSlowest = useCallback(() => {
     if (!slowestMatch) return;
@@ -1059,6 +1260,7 @@ export function AgentTranscriptDialog({
       });
     }
     savedWaterfallStateRef.current = null;
+    setCollapseFocusRequest(null);
     const comingFromFiles = filesOpen;
     setFilesOpen(false);
     setSelectedSeq(targetSeq);
@@ -1079,6 +1281,7 @@ export function AgentTranscriptDialog({
   ]);
 
   const handleToggleSelect = useCallback((seq: number) => {
+    setCollapseFocusRequest(null);
     setSelectedSeq((prev) => (prev === seq ? null : seq));
   }, []);
 
@@ -1105,20 +1308,20 @@ export function AgentTranscriptDialog({
     }
     captureWaterfallScroll();
     setJumpRequest(null);
+    setCollapseFocusRequest(null);
     setFilesOpen(true);
   }, [filesOpen, handleCloseFiles, captureWaterfallScroll]);
 
   const handleCloseInlineDetails = useCallback((seq: number) => {
+    savedWaterfallStateRef.current = null;
     setSelectedSeq(null);
     const trigger = rowTriggerRefs.current.get(seq);
     if (trigger) {
-      trigger.focus();
-      return;
+      trigger.focus({ preventScroll: true });
     }
-    setJumpRequest((prev) => ({
+    setCollapseFocusRequest((prev) => ({
       seq,
       nonce: (prev?.nonce ?? 0) + 1,
-      behavior: "auto",
     }));
   }, []);
 
