@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { toast, Toaster } from "sonner";
 import { api } from "@multica/core/api";
 import { configStore } from "@multica/core/config";
 import { BILLING_WORKSPACE_SUBSCRIPTIONS_FLAG } from "@multica/core/feature-flags";
+import { metadataToken } from "@multica/core/metadata";
 import { EMPTY_AUTOPILOT_FILTERS, useAutopilotsViewStore } from "@multica/core/autopilots/stores";
 import type {
   Autopilot,
@@ -217,7 +218,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   role.current = "admin";
   workspace.current = { id: "ws", settings: { automation_quiet_hours: nights } };
-  useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS });
+  useAutopilotsViewStore.setState({ scope: "all", filters: EMPTY_AUTOPILOT_FILTERS, groupBy: "" });
   issues = [];
   paused = [];
   configStore.getState().setFeatureFlags({});
@@ -309,6 +310,39 @@ describe("Routines", () => {
       expect(text).toContain("Every day at 02:00");
       expect(text).not.toMatch(/23:00|Quiet hours|Always on/);
     }
+  });
+
+  it("groups routines by a metadata key and filters by its values", async () => {
+    vi.mocked(api.listAutopilots).mockResolvedValue({
+      autopilots: [
+        routine("Payouts", { metadata: { team: "payments" } }),
+        routine("Cleanup", { metadata: { team: "platform" } }),
+        routine("Refunds", { metadata: { team: "payments" }, status: "paused" }),
+        routine("Untagged", { metadata: {} }),
+      ],
+      total: 4,
+    });
+    useAutopilotsViewStore.setState({ groupBy: "team" });
+    mount();
+
+    await row("Payouts");
+    const titles = (name: string) =>
+      within(section(name)).getAllByRole("link").map((link) => link.textContent);
+    expect(titles("payments 2").sort()).toEqual(["Payouts", "Refunds"]);
+    expect(titles("platform 1")).toEqual(["Cleanup"]);
+    expect(titles("No value 1")).toEqual(["Untagged"]);
+
+    act(() => useAutopilotsViewStore.getState().toggleFilter("metadata", metadataToken("team", "platform")));
+    expect(screen.queryByText("Payouts")).toBeNull();
+    expect(titles("platform 1")).toEqual(["Cleanup"]);
+  });
+
+  it("falls back to the default sections when nothing uses the grouped key", async () => {
+    vi.mocked(api.listAutopilots).mockResolvedValue({ autopilots: [routine("Digest")], total: 1 });
+    useAutopilotsViewStore.setState({ groupBy: "team" });
+    mount();
+    await row("Digest");
+    expect(section("Active 1")).toBeInTheDocument();
   });
 
   it("lists project check-ins with autopilots and sets paused ones apart", async () => {

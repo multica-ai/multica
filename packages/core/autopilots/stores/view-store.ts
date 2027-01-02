@@ -43,6 +43,8 @@ export interface AutopilotListFilters {
   modes: string[];
   triggerKinds: string[];
   creators: string[];
+  /** `metadataToken` values. */
+  metadata: string[];
 }
 
 export const EMPTY_AUTOPILOT_FILTERS: AutopilotListFilters = {
@@ -50,6 +52,7 @@ export const EMPTY_AUTOPILOT_FILTERS: AutopilotListFilters = {
   modes: [],
   triggerKinds: [],
   creators: [],
+  metadata: [],
 };
 
 // User-hideable columns. Name and the structural columns (checkbox, kebab)
@@ -78,20 +81,26 @@ export interface AutopilotsViewState
   > {
   scope: AutopilotScope;
   setScope: (scope: AutopilotScope) => void;
+  /** Metadata key the list is grouped by; empty when ungrouped. */
+  groupBy: string;
+  setGroupBy: (key: string) => void;
 }
 
 export const useAutopilotsViewStore = createCollectionViewStore<
   AutopilotSortField,
   AutopilotColumnKey,
   AutopilotListFilters,
-  { scope: AutopilotScope },
-  { setScope: (scope: AutopilotScope) => void }
+  { scope: AutopilotScope; groupBy: string },
+  { setScope: (scope: AutopilotScope) => void; setGroupBy: (key: string) => void }
 >({
   name: "multica_autopilots_view",
   defaultSortField: "lastRun",
   sortDefaultDirection: AUTOPILOT_SORT_DEFAULT_DIRECTION,
   defaultHiddenColumns: AUTOPILOT_DEFAULT_HIDDEN_COLUMNS,
   emptyFilters: EMPTY_AUTOPILOT_FILTERS,
-  extraState: { scope: "all" },
-  extraActions: (set) => ({ setScope: (scope) => set({ scope }) }),
+  extraState: { scope: "all", groupBy: "" },
+  extraActions: (set) => ({
+    setScope: (scope) => set({ scope }),
+    setGroupBy: (groupBy) => set({ groupBy }),
+  }),
 });

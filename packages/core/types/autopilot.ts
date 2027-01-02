@@ -1,3 +1,4 @@
+import type { IssueMetadata } from "./issue";
 import type { CheckinQuietHours } from "./project";
 
 export type AutopilotStatus = "active" | "paused" | "archived";
@@ -45,6 +46,8 @@ export interface Autopilot {
   pause_reason?: string | null;
   execution_mode: AutopilotExecutionMode;
   quiet_hours?: CheckinQuietHours | null;
+  // Custom key-value pairs for filtering and grouping. Absent on older servers.
+  metadata?: IssueMetadata;
   issue_title_template: string | null;
   created_by_type: string;
   created_by_id: string;

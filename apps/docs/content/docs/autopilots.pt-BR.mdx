@@ -185,6 +185,12 @@ O Multica verifica periodicamente se execuções recentes continuam falhando: qu
 
 Pausar manualmente interrompe programações, webhooks e **Executar agora**. A exclusão, na prática, arquiva a automação: gatilhos futuros param e o histórico de execuções e entregas é preservado.
 
+## Agrupar e filtrar com metadados [#metadata]
+
+Adicione pares chave-valor, como `team` = `payments`, na seção **Metadados** da página de uma automação. Qualquer pessoa que possa editar a automação pode alterá-los. Depois, escolha valores no menu de filtro da lista e agrupe-a por uma chave no menu de exibição.
+
+Vários valores da mesma chave correspondem a qualquer um deles; chaves diferentes precisam corresponder todas. Os metadados apenas descrevem a automação: não mudam a execução nem são copiados para as tarefas criadas. Quem pode ver a automação pode lê-los, portanto não armazene segredos neles.
+
 ## Permissões
 
 - Membros com a função `owner`, `admin` ou `member` podem criar automações.
