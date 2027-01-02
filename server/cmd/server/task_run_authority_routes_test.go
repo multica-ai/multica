@@ -292,6 +292,7 @@ func TestEveryAccountRouteRefusesRunsTheOwnerDidNotStart(t *testing.T) {
 
 	selfRoutes := map[string]bool{
 		"PUT /api/workspaces/{id}/pin":           true,
+		"PUT /api/workspaces/order":              true,
 		"PUT /api/issue-view-preferences":        true,
 		"GET /api/issue-view-preferences":        true,
 		"POST /api/issue-views/":                 true,
@@ -340,6 +341,11 @@ func TestEveryAccountRouteRefusesRunsTheOwnerDidNotStart(t *testing.T) {
 	if n := db.Count(t, `SELECT count(*) FROM pinned_item WHERE workspace_id = $1 AND user_id = $2`, db.WorkspaceID, db.UserID); n != 0 {
 		t.Error("a run another person triggered pinned an item for its runtime owner")
 	}
+
+	// The workspace order covers the whole account, and a run sees only its own
+	// workspace, so not even the owner's own run may replace it.
+	f.want(t, "owner-triggered run saving the workspace order",
+		f.call(t, f.byOwner, http.MethodPut, "/api/workspaces/order", map[string]any{"workspace_ids": []string{db.WorkspaceID}}), http.StatusForbidden)
 
 	// Control: the owner's own run passes the same gate.
 	f.want(t, "owner-triggered run reading notification preferences",

@@ -63,6 +63,7 @@ import { useLanguageSwitch } from "../../common/use-language-switch";
 import { SegmentedToggle } from "../../common/segmented-toggle";
 import { useT } from "../../i18n";
 import { isDesktopShell } from "../../platform/local-directory";
+import { WorkspaceOrderSection } from "./workspace-order-section";
 import { QuickChatAgentRow } from "./quick-chat-agent-row";
 import {
   SETTINGS_ANCHOR_ATTR,
@@ -105,6 +106,8 @@ export function PreferencesTab() {
           <TimezoneRow />
         </SettingsCard>
       </SettingsSection>
+
+      <WorkspaceOrderSection />
 
       {!isDesktopShell() && (
         <SettingsSection title={t(($) => $.preferences.desktop_app_title)} anchor="desktop-links">

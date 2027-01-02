@@ -11,7 +11,7 @@ import { NavigationProvider } from "../navigation";
 import { renderWithI18n } from "../test/i18n";
 import { RailWorkspaces } from "./rail-workspaces";
 
-type Ws = { id: string; name: string; slug: string; avatar_url: string | null; pinned_at?: string | null };
+type Ws = { id: string; name: string; slug: string; avatar_url: string | null; created_at: string; pinned_at?: string | null; workspace_position?: number | null };
 
 const state = vi.hoisted(() => ({
   workspaces: [] as Ws[],
@@ -49,7 +49,7 @@ vi.mock("@multica/ui/components/common/tooltip-hint", () => ({
   TooltipHint: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
 
-const ws = (n: number): Ws => ({ id: `ws-${n}`, name: n === 1 ? "Active WS" : `WS ${n}`, slug: n === 1 ? "active" : `ws${n}`, avatar_url: null });
+const ws = (n: number): Ws => ({ id: `ws-${n}`, name: n === 1 ? "Active WS" : `WS ${n}`, slug: n === 1 ? "active" : `ws${n}`, avatar_url: null, created_at: "2026-01-01T00:00:00Z" });
 const trigger = () => screen.getByRole("button", { name: "Switch workspace" });
 const triggerHasDot = () => !!trigger().querySelector(".bg-brand");
 const openMenu = async () => {
@@ -109,6 +109,33 @@ describe("RailWorkspaces", () => {
     expect(items.map((el) => el.textContent?.slice(1))).toEqual(["WS 2", "WS 3", "WS 4", "WS 5", "WS 6", "Active WS"]);
     expect(within(menu).getByRole("menuitem", { name: /Active WS$/ })).toHaveAttribute("aria-current", "page");
     expect(within(menu).getByRole("menuitem", { name: /WS 3$/ })).toHaveAttribute("href", "/ws3/issues");
+  });
+
+  it.each(["tile", "row"] as const)("keeps unread counts on the same workspaces after reordering the %s menu", async (variant) => {
+    state.workspaces = [ws(1), ws(2), ws(3)];
+    state.summary = [
+      { workspace_id: "ws-3", count: 12 },
+      { workspace_id: "ws-1", count: 5 },
+      { workspace_id: "ws-2", count: 123 },
+    ];
+    const { client } = renderSwitcher(variant);
+    const menu = await openMenu();
+    const rows = () => within(menu).getAllByRole("menuitem").filter((item) => item.getAttribute("href")?.endsWith("/issues"));
+    const paths = () => rows().map((item) => item.getAttribute("href"));
+    expect(paths()).toEqual(["/active/issues", "/ws2/issues", "/ws3/issues"]);
+
+    act(() => client.setQueryData(workspaceKeys.list(), [
+      { ...ws(1), workspace_position: 2 },
+      { ...ws(2), workspace_position: 0 },
+      { ...ws(3), workspace_position: 1 },
+    ]));
+    await waitFor(() => expect(paths()).toEqual(["/ws2/issues", "/ws3/issues", "/active/issues"]));
+    expect(within(rows()[0]!).getByLabelText("Inbox · Unread count 123")).toHaveProperty("data.valueAsString", "99+");
+    expect(within(rows()[1]!).getByLabelText("Inbox · Unread count 12")).toBeInTheDocument();
+    const current = rows()[2]!;
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(within(current).getByLabelText("Inbox · Unread count 5")).toBeInTheDocument();
+    expect(state.getInboxUnreadSummary).not.toHaveBeenCalled();
   });
 
   it("marks pinned workspaces and offers a pin control without navigating", async () => {
