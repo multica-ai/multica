@@ -63,10 +63,10 @@ export const mockAuthUser = { id: "user-1", email: "test@test.com", name: "Test 
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: Object.assign(
     (selector?: any) => {
-      const state = { user: mockAuthUser, isAuthenticated: true };
+      const state = { user: mockAuthUser, isAuthenticated: true, status: "authenticated" };
       return selector ? selector(state) : state;
     },
-    { getState: () => ({ user: mockAuthUser, isAuthenticated: true }) },
+    { getState: () => ({ user: mockAuthUser, isAuthenticated: true, status: "authenticated" }) },
   ),
   registerAuthStore: vi.fn(),
   createAuthStore: vi.fn(),
@@ -340,6 +340,7 @@ vi.mock("../projects/components/project-picker", () => ({
 export interface IssueDetailMockApi {
   getBaseUrl: () => string;
   getIssue: Mock;
+  getIssueHistoryAccess: Mock;
   listTimeline: Mock;
   listComments: Mock;
   createComment: Mock;
@@ -385,6 +386,7 @@ export interface IssueDetailMockApi {
 const mockApiObj: IssueDetailMockApi = vi.hoisted(() => ({
   getBaseUrl: () => "",
   getIssue: vi.fn(),
+  getIssueHistoryAccess: vi.fn(),
   listTimeline: vi.fn().mockResolvedValue([]),
   listComments: vi.fn().mockResolvedValue([]),
   createComment: vi.fn(),

@@ -2678,6 +2678,21 @@ export class ApiClient {
     return issue;
   }
 
+  // A desktop history preview needs a current visibility decision even
+  // when the full detail (including the collaborative description) is slow.
+  async getIssueHistoryAccess(id: string, workspaceId: string, signal: AbortSignal) {
+    const raw = await this.fetch<unknown>(
+      `/api/issues/${encodeURIComponent(id)}?fields=id,workspace_id,project_id,revision,description_revision`,
+      { signal, headers: workspaceHeader({ workspaceId }), cache: "no-store" },
+    );
+    const schema = IssueSchema.pick({
+      id: true, workspace_id: true, project_id: true, revision: true, description_revision: true,
+    }).strip();
+    return parseWithFallback<z.infer<typeof schema> | null>(raw, schema, null, {
+      endpoint: "GET /api/issues/:id?fields",
+    });
+  }
+
   async createIssue(
     data: CreateIssueRequest,
     workspaceSlug?: string,

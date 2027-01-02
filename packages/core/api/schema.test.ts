@@ -404,6 +404,20 @@ describe("ApiClient schema fallback", () => {
       updated_at: "2025-01-01T00:00:00Z",
     };
 
+    it("requires an explicit project and workspace before previewing desktop history", async () => {
+      const client = new ApiClient("https://api.example.test");
+      const check = () => client.getIssueHistoryAccess("issue-1", "ws-1", new AbortController().signal);
+      stubFetchJson({ id: "issue-1", workspace_id: "ws-1" });
+      await expect(check()).resolves.toBeNull();
+      stubFetchJson({ ...validIssue, revision: 2, description_revision: 1 });
+      await expect(check()).resolves.toEqual({
+        id: "issue-1", workspace_id: "ws-1", project_id: null, revision: 2, description_revision: 1,
+      });
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining("/issue-1?fields="), expect.objectContaining({
+        cache: "no-store", headers: expect.objectContaining({ "X-Workspace-ID": "ws-1" }),
+      }));
+    });
+
     it("resolves a well-formed issue, defaulting the fields older servers omit", async () => {
       stubFetchJson({ ...validIssue, unknown_field: "kept" });
       const client = new ApiClient("https://api.example.test");

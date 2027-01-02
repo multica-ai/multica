@@ -250,6 +250,7 @@ import {
   useIssuePeekReturnPreview,
 } from "../surface/peek-context";
 import { IssuePeekMentionPublisher } from "./issue-peek-mention-publisher";
+import { refusedHistory, useDesktopIssueHistory, useRememberIssue } from "../hooks/use-desktop-issue-history";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
 import { useIssueReactions } from "../hooks/use-issue-reactions";
 import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
@@ -1963,9 +1964,14 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // in the detail cache it would pass for the whole issue and never be
   // refetched. The list API omits the description; a row without one would
   // show an empty editor.
+  const authenticated = useAuthStore((s) => s.status === "authenticated");
+  const canPreview = desktopPage && authenticated &&
+    (currentUserRole === "owner" || currentUserRole === "admin" || currentUserRole === "member");
+  const history = useDesktopIssueHistory(wsId, id, canPreview ? user?.id : undefined);
   const issueQuery = useQuery({
     ...issueDetailOptions(wsId, id),
     placeholderData: () => {
+      if (history.preview?.issue) return history.preview.issue;
       const row = allIssues.find((i) => i.id === id);
       return row?.description != null ? row : undefined;
     },
@@ -2122,6 +2128,9 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     }
   }, [issue, issueLoading, issueQuery.isPlaceholderData, onDelete]);
 
+  const previewTimeline = !issueQuery.isError && !issueQuery.failureReason &&
+    (!issue || issue.project_id === history.preview?.projectId) ? history.preview?.timeline : undefined;
+
   // Custom hooks — encapsulate timeline, reactions, subscribers
   const {
     timeline, loading: timelineLoading, dataUpdatedAt: timelineUpdatedAt,
@@ -2129,7 +2138,13 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     submitComment, submitReply,
     retryPendingComment, editPendingComment, discardPendingComment,
     editComment, deleteComment, toggleResolveComment, togglePinComment, toggleReaction: handleToggleReaction,
-  } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId);
+    confirmedTimeline, showingPreview, failureReason: timelineFailure,
+  } = useIssueTimeline(id, user?.id, activeDeliverableJump?.commentId, previewTimeline);
+  const historyRefused = refusedHistory(issueQuery.failureReason) || refusedHistory(timelineFailure);
+  useRememberIssue(
+    history.scope, issueQuery.isSuccess && !issueQuery.isPlaceholderData ? issueQuery.data : undefined,
+    confirmedTimeline, historyRefused, timelineUpdatedAt,
+  );
   const handleSubmitComment = useCallback<typeof submitComment>(
     (...args) => {
       preserveVisibleContextBeforeSend("comment");
@@ -2754,6 +2769,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     container: scrollContainerEl,
     ready: timelineReady,
     skipRestore: isPeek || pendingHighlight,
+    preview: showingPreview,
   });
   // On a plain tab open release after the first paint. Saved anchors
   // instead wait for the virtual row, just like a fresh notification.
@@ -4103,6 +4119,10 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     trailingActions
   );
 
+  if (history.preview && historyRefused) {
+    return <IssueNotFound showBackLink={!onDelete} leading={leadingAction} trailing={peekFallbackTrailing} />;
+  }
+
   if (issueReadState.loadFailed) {
     return (
       <IssueLoadError
@@ -4428,7 +4448,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
           highlightedId={highlightedId}
           commentProps={reply ? {
             issueId: id, replyScrollParent: scrollContainerEl, entry: reply, replies: runReplies,
-            currentUserId: user?.id, canModerate: canModerateComments, onReply: handleSubmitReply,
+            currentUserId: showingPreview ? undefined : user?.id, canModerate: !showingPreview && canModerateComments, onReply: handleSubmitReply,
             onReplyAccepted: scrollToTimelineBottom, onEdit: editComment, onDelete: deleteComment,
             onToggleReaction: handleToggleReaction, onCreateSubIssue: guest ? undefined : openCommentSubIssue,
             onResolveToggle: handleResolveToggle,
@@ -4496,8 +4516,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             enteringRunIds={enteringRunIdsByThread.get(item.id)}
             entry={item.entry}
             replies={cardReplies}
-            currentUserId={user?.id}
-            canModerate={canModerateComments}
+            currentUserId={showingPreview ? undefined : user?.id}
+            canModerate={!showingPreview && canModerateComments}
             onReply={handleSubmitReply}
             onReplyAccepted={scrollToTimelineBottom}
             onRetryPendingComment={retryPendingComment}
@@ -5605,7 +5625,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
                 until that section has a height. A targeted landing still needs
                 the virtual list to mount so it can measure its destination. */}
             {(timelineLoading && timelineView.groups.length === 0) ||
-            (resolvingSubIssues && !pendingHighlight && !readingAnchor && !timelineMeasured) ? (
+            (resolvingSubIssues && !showingPreview && !pendingHighlight && !readingAnchor && !timelineMeasured) ? (
               <TimelineSkeleton />
             ) : (
               !scrollContainerEl ? (
