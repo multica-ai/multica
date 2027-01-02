@@ -137,6 +137,10 @@ func SupportsTaskSupplement(provider, version string) bool {
 	case "pi":
 		// Pi 1.4 RPC reports authoritative prompt/steer dispositions.
 		minimum = "1.4.0"
+	case "omp":
+		// Verified with OMP's own RPC: session-local interrupt mode,
+		// bare steer responses, prompt_result and session_settled.
+		minimum = "19.8.14"
 	case "codex":
 		// v0.100.0 exposes turn/steer with the expectedTurnId precondition.
 		minimum = "0.100.0"

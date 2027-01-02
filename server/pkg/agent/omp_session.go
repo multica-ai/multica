@@ -25,6 +25,10 @@ var ompSessionArgs = map[string]blockedArgMode{
 func buildOmpArgs(sessionPath, sessionDir string, opts ExecOptions, logger *slog.Logger) []string {
 	opts.CustomArgs = filterCustomArgs(opts.CustomArgs, ompSessionArgs, logger)
 	args := buildPiArgsFor("omp", sessionPath, opts, logger)
+	if opts.EnableTaskSupplement {
+		// RPC has extension dialogs by default. Keep the headless print contract.
+		args = append(args, "--no-ui")
+	}
 	if sessionDir != "" {
 		args = append(args, "--session-dir", sessionDir)
 	}
