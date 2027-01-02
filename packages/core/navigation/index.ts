@@ -65,5 +65,8 @@ export {
   NAV_PREVIEW_PARAM,
   useNavPreviewStore,
   useNavPreviewStyle,
+  navRailStyle,
+  NAV_PREVIEW_STYLES,
   type NavPreviewStyle,
+  type NavRailStyle,
 } from "./nav-preview";

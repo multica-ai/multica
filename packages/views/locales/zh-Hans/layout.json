@@ -165,6 +165,8 @@
   },
   "nav_preview": {
     "label": "导航预览",
+    "classic": "经典",
+    "fused": "融合",
     "g": "G · 浅灰图标",
     "b": "B · 深色文字",
     "my_views": "我的视图",

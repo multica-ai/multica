@@ -167,6 +167,8 @@
   },
   "nav_preview": {
     "label": "Prévia da navegação",
+    "classic": "Clássico",
+    "fused": "Unificado",
     "g": "G · Ícones claros",
     "b": "B · Rótulos escuros",
     "my_views": "Minhas visualizações",

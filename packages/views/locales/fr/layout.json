@@ -167,6 +167,8 @@
   },
   "nav_preview": {
     "label": "Aperçu de la navigation",
+    "classic": "Classique",
+    "fused": "Fusionné",
     "g": "G · Icônes claires",
     "b": "B · Libellés sombres",
     "my_views": "Mes vues",

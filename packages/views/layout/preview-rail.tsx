@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Settings, Users, type IconComponent } from "@multica/ui/icons";
-import type { NavPreviewStyle } from "@multica/core/navigation";
+import type { NavRailStyle } from "@multica/core/navigation";
 import {
   PREVIEW_RAIL_SPACES,
   useCurrentWorkspace,
@@ -106,7 +106,7 @@ export function PreviewRail({
   showLabels = false,
   className,
 }: {
-  navStyle: NavPreviewStyle;
+  navStyle: NavRailStyle;
   topSlot?: ReactNode;
   footerSlot?: ReactNode;
   /** Label the icon-only style too, where touch has no hover tooltips. */

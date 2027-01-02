@@ -165,6 +165,8 @@
   },
   "nav_preview": {
     "label": "導覽預覽",
+    "classic": "經典",
+    "fused": "融合",
     "g": "G · 淺灰圖示",
     "b": "B · 深色文字",
     "my_views": "我的檢視",

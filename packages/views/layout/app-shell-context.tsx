@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { NavPreviewStyle } from "@multica/core/navigation";
+import type { NavRailStyle } from "@multica/core/navigation";
 import {
   spaceForPath,
   useCurrentWorkspace,
@@ -37,8 +37,14 @@ interface AppShellContextValue {
   space: AppSpaceId | null;
   /** True when the active workspace runs the Multica 1.0 single-sidebar shell. */
   v1Enabled: boolean;
-  /** The navigation style under preview (MUL-12800), or null in every other build. */
-  navStyle: NavPreviewStyle | null;
+  /** The previewed style that replaces the rail (MUL-12800), or null in every other build. */
+  navStyle: NavRailStyle | null;
+  /**
+   * In the fused preview (MUL-12800) the left column shares the rail's surface
+   * and the white card holds only the page. Names who draws that card: the
+   * `shell`, or the `page` while its own list column is open. Null elsewhere.
+   */
+  fusedCard: "shell" | "page" | null;
   /** True when the active workspace has `multica_v1` enabled (even if the user opted into classic layout). */
   workspaceV1: boolean;
   /** The current space has a shell panel (collapsible with the sidebar toggle). */
@@ -100,6 +106,7 @@ export function AppShellProvider({
   v1Enabled = false,
   workspaceV1 = v1Enabled,
   navStyle = null,
+  fused = false,
   children,
 }: {
   /**
@@ -111,7 +118,8 @@ export function AppShellProvider({
   renderedPathname?: string | null;
   v1Enabled?: boolean;
   workspaceV1?: boolean;
-  navStyle?: NavPreviewStyle | null;
+  navStyle?: NavRailStyle | null;
+  fused?: boolean;
   children: React.ReactNode;
 }) {
   const { pathname, searchParams } = useNavigation();
@@ -204,11 +212,14 @@ export function AppShellProvider({
   }, [v1Enabled, isCompact, listCollapsed, setSidebarOpen, sidebarOpen, toggleSidebar, usesListColumn]);
   const navCollapsed = !isCompact && (v1Enabled ? !sidebarOpen : usesListColumn ? listCollapsed : !sidebarOpen);
 
+  const fusedCard = !fused ? null : usesListColumn && !listCollapsed && !isCompact ? "page" : "shell";
+
   const value = useMemo<AppShellContextValue>(
     () => ({
       space,
       v1Enabled,
       navStyle,
+      fusedCard,
       workspaceV1,
       hasPanel,
       listCollapsed,
@@ -226,6 +237,7 @@ export function AppShellProvider({
       space,
       v1Enabled,
       navStyle,
+      fusedCard,
       workspaceV1,
       hasPanel,
       listCollapsed,

@@ -26,7 +26,7 @@ describe("navigation preview style", () => {
     const on = renderHook(() => useNavPreviewStyle("1"));
     const off = renderHook(() => useNavPreviewStyle(undefined));
     const startsOnB = renderHook(() => useNavPreviewStyle("b"));
-    expect([on.result.current, startsOnB.result.current]).toEqual(["g", "b"]);
+    expect([on.result.current, startsOnB.result.current]).toEqual(["fused", "b"]);
     act(() => useNavPreviewStore.getState().setStyle("g"));
     expect(startsOnB.result.current).toBe("g");
     act(() => useNavPreviewStore.getState().setStyle("b"));

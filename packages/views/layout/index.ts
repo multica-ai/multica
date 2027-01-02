@@ -6,6 +6,7 @@ export { CompactNavSheet } from "./compact-nav-sheet";
 export { ShellRouteDataPrefetch } from "./route-data-prefetch";
 export { NavPreviewSwitcher } from "./nav-preview-switcher";
 export { PreviewRail } from "./preview-rail";
+export { FUSED_CARD_CLASS } from "./rail-styles";
 export { SpacePanel } from "./space-panel";
 export { KeptRowsRelease } from "./panels/work-panel";
 export { V1DocsTreeColumn, useV1DocsTreeVisible } from "./v1-docs-tree-column";

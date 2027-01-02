@@ -48,6 +48,7 @@ import { wakeupsHref } from "../../autopilots/components/wakeups-tab";
 import { CollapsedNavTrigger, PageHeader } from "../../layout/page-header";
 import { PanelHeader } from "../../layout/panel-nav";
 import { useAppShell, useListColumnCollapsed } from "../../layout/app-shell-context";
+import { FUSED_CARD_CLASS } from "../../layout/rail-styles";
 import { ListColumn } from "../../layout/list-column";
 import { WorkspaceAvatar } from "../../workspace/workspace-avatar";
 import { useT } from "../../i18n";
@@ -260,7 +261,9 @@ export function SettingsPage({
           className={cn(
             "flex min-h-7 items-center gap-2 rounded-nav-item px-2.5 py-1 text-label transition-[background-color,color,box-shadow] duration-150 ease-ui-out outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring motion-reduce:transition-none",
             isActive
-              ? "bg-surface font-medium text-foreground shadow-surface ring-1 ring-surface-border"
+              ? shell?.fusedCard
+                ? "bg-nav-item-active font-medium text-nav-item-active-foreground"
+                : "bg-surface font-medium text-foreground shadow-surface ring-1 ring-surface-border"
               : "text-nav-item hover:bg-nav-item-hover hover:text-nav-item-hover-foreground",
           )}
         >
@@ -333,7 +336,13 @@ export function SettingsPage({
   const showTopChromeTitle = detailOpen || scrolled;
 
   return (
-    <div data-mc="settings-page" className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row">
+    <div
+      data-mc="settings-page"
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-hidden bg-background md:flex-row",
+        shell?.fusedCard === "page" && "md:bg-transparent",
+      )}
+    >
       {!hideInnerListColumn && (
         <ListColumn
           collapsed={listCollapsed}
@@ -491,7 +500,10 @@ export function SettingsPage({
         </ListColumn>
       )}
       <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col bg-page-canvas"
+        className={cn(
+          "flex min-h-0 min-w-0 flex-1 flex-col bg-page-canvas",
+          shell?.fusedCard === "page" && FUSED_CARD_CLASS,
+        )}
         style={{ "--settings-column": active.wide ? "60rem" : "47.5rem" } as React.CSSProperties}
       >
         {/* Slim top chrome: keeps Desktop frameless drag region, collapsed-nav

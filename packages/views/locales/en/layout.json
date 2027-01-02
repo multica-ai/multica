@@ -167,6 +167,8 @@
   },
   "nav_preview": {
     "label": "Navigation preview",
+    "classic": "Classic",
+    "fused": "Fused",
     "g": "G · Light icons",
     "b": "B · Dark labels",
     "my_views": "My views",

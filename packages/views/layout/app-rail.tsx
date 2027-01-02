@@ -500,7 +500,7 @@ export function AppRail({
     >
       {topSlot}
       <RailWorkspaces />
-      {!isLoading && <div className={cn("flex flex-col items-center gap-1", showLabels ? "my-2" : "my-3")}>
+      {!isLoading && <div className={cn("flex flex-col items-center gap-1", showLabels || shell?.fusedCard ? "my-2" : "my-3")}>
         {!guest && (
           <NewIssueButton
             className={RAIL_ICON_BUTTON_CLASS}

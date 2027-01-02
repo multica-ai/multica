@@ -98,6 +98,36 @@ describe("AppShellProvider", () => {
     expect(shell).toMatchObject({ space: "work", hasPanel: true });
   });
 
+  it("leaves the card to the page only while a fused page's own list is open", () => {
+    const at = (pathname: string, fused = true) => {
+      navigation.pathname = pathname;
+      return render(
+        <SidebarProvider>
+          <AppShellProvider fused={fused}>
+            <NavReader />
+          </AppShellProvider>
+        </SidebarProvider>,
+      );
+    };
+    const cases: [string, string, "shell" | "page"][] = [
+      ["/acme/issues", "work", "shell"],
+      ["/acme/inbox", "work", "shell"],
+      ["/acme/chat", "chat", "page"],
+      ["/acme/settings", "settings", "page"],
+    ];
+    for (const [pathname, space, fusedCard] of cases) {
+      const { unmount } = at(pathname);
+      expect(shell).toMatchObject({ space, fusedCard, navStyle: null });
+      act(() => shell!.toggleNav());
+      expect(shell).toMatchObject({ navCollapsed: true, fusedCard: "shell" });
+      act(() => shell!.toggleNav());
+      expect(shell).toMatchObject({ navCollapsed: false, fusedCard });
+      unmount();
+    }
+    at("/acme/chat", false);
+    expect(shell?.fusedCard).toBeNull();
+  });
+
   it("opens a peek after the pointer settles and switches instantly once open", () => {
     renderShell();
     act(() => shell!.requestPeek("team"));

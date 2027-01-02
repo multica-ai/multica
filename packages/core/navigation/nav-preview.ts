@@ -1,21 +1,27 @@
 import { create } from "zustand";
 
 /**
- * Two candidate navigation styles under comparison (MUL-12800): `g` is the
- * light icon rail, `b` the dark labelled rail. They exist only in builds that
- * opt in (`NEXT_PUBLIC_NAV_PREVIEW` / `VITE_NAV_PREVIEW`), and the choice lasts
- * for the browser session: it is not a user preference.
+ * Navigation styles under comparison (MUL-12800). `classic` is the shipped
+ * classic shell and `fused` the same shell with its rail and sidebar on one
+ * surface; `g` (light icons) and `b` (dark labels) are earlier candidates with
+ * a rail of their own. They exist only in builds that opt in
+ * (`NEXT_PUBLIC_NAV_PREVIEW` / `VITE_NAV_PREVIEW`), and the choice lasts for the
+ * browser session: it is not a user preference.
  */
-export type NavPreviewStyle = "g" | "b";
+export type NavPreviewStyle = "classic" | "fused" | NavRailStyle;
+/** The candidates that replace the rail and give the Inbox its own space. */
+export type NavRailStyle = "g" | "b";
+
+export const NAV_PREVIEW_STYLES: readonly NavPreviewStyle[] = ["classic", "fused", "g", "b"];
 
 export const NAV_PREVIEW_PARAM = "nav";
 const STORAGE_KEY = "multica_nav_preview_style";
 
 function parseStyle(value: string | null | undefined): NavPreviewStyle | null {
-  return value === "g" || value === "b" ? value : null;
+  return NAV_PREVIEW_STYLES.find((style) => style === value) ?? null;
 }
 
-/** `?nav=g` / `?nav=b` opens a style directly; otherwise the session's last one, if any. */
+/** `?nav=fused` opens a style directly; otherwise the session's last one, if any. */
 export function readNavPreviewStyle(): NavPreviewStyle | null {
   if (typeof window === "undefined") return null;
   try {
@@ -46,10 +52,14 @@ export const useNavPreviewStore = create<NavPreviewState>()((set) => ({
 
 /**
  * The style to render, or null where the build does not opt in. `setting` is the
- * build's variable: `1` offers the preview, `g` / `b` also name the style it opens on.
+ * build's variable: `1` offers the preview, a style name also picks the one it opens on.
  */
 export function useNavPreviewStyle(setting: string | undefined): NavPreviewStyle | null {
   const chosen = useNavPreviewStore((s) => s.style);
-  const initial = setting === "1" ? "g" : parseStyle(setting);
+  const initial = setting === "1" ? "fused" : parseStyle(setting);
   return initial && (chosen ?? initial);
+}
+
+export function navRailStyle(style: NavPreviewStyle | null): NavRailStyle | null {
+  return style === "g" || style === "b" ? style : null;
 }

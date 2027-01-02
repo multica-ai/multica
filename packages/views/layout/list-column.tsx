@@ -11,6 +11,7 @@ import { PanelResizeHandle, type PanelWidth } from "./panel-resize-handle";
 import {
   CHAT_LIST_WIDTH_CLASS,
   DOCS_TREE_WIDTH_CLASS,
+  FUSED_COLUMN_CLASS,
   LIST_COLUMN_WIDTH_CLASS,
   NAV_PEEK_CLASS,
   PANEL_SURFACE_CLASS,
@@ -107,6 +108,7 @@ export function ListColumn({
         className={cn(
           "relative flex h-full shrink-0",
           !floating && PANEL_SURFACE_CLASS,
+          !floating && shell?.fusedCard && FUSED_COLUMN_CLASS,
           collapsed ? "w-0" : cn(WIDTH_CLASS[width], "overflow-hidden"),
           collapsed && !floating && "z-10",
           className,
@@ -124,7 +126,7 @@ export function ListColumn({
           }}
           className={cn(
             "flex h-full shrink-0 flex-col overflow-hidden",
-            floating ? NAV_PEEK_CLASS : cn("border-r bg-inherit", innerClassName),
+            floating ? NAV_PEEK_CLASS : cn("bg-inherit", !shell?.fusedCard && "border-r", innerClassName),
             peekExiting && "pointer-events-none",
             WIDTH_CLASS[width],
           )}

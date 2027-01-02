@@ -6,7 +6,7 @@ import { agentTaskSnapshotOptions } from "@multica/core/agents";
 import { useChatStore } from "@multica/core/chat";
 import { useSearchStore } from "@multica/core/command-bar";
 import { useModalStore } from "@multica/core/modals";
-import { useNavPreviewStyle, useV1LayoutOverride } from "@multica/core/navigation";
+import { navRailStyle, useNavPreviewStyle, useV1LayoutOverride } from "@multica/core/navigation";
 import { useIsGuest } from "@multica/core/permissions";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { getShortcut, type ShortcutChord } from "@multica/core/shortcuts";
@@ -29,6 +29,7 @@ import {
   AppShellCanvasSkeleton,
   AppShellProvider,
   CompactNavSheet,
+  FUSED_CARD_CLASS,
   GlobalShortcuts,
   KeptRowsRelease,
   NavPreviewSwitcher,
@@ -210,12 +211,18 @@ function MainCanvas({
   leadingSlot?: React.ReactNode;
 }) {
   const { isCompact } = useSidebar();
+  const fusedCard = useAppShell()?.fusedCard ?? null;
   const { t } = useT("layout");
   const reduceMotion = useReducedMotion();
   const loadingLabel = t(($) => $.workspace_loader.loading_workspace);
 
   const content = (
-    <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div
+      className={cn(
+        "relative flex min-w-0 flex-1 flex-col overflow-hidden",
+        fusedCard === "shell" && FUSED_CARD_CLASS,
+      )}
+    >
       {children}
     </div>
   );
@@ -225,7 +232,10 @@ function MainCanvas({
       data-slot="main-canvas"
       data-mc="page"
       className={cn(
-        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
+        "relative mr-2 flex min-h-0 flex-1 flex-row overflow-hidden",
+        fusedCard
+          ? "max-md:rounded-page max-md:bg-page-canvas"
+          : "rounded-page bg-page-canvas shadow-page ring-hairline ring-page-border",
         isCompact ? "ml-2" : "ml-0",
         bottomInset ? "mb-2" : "mb-2 md:mb-0",
       )}
@@ -667,9 +677,10 @@ export function DesktopShell() {
     : null;
   const slug = activeWorkspace ? activeWorkspace.slug : null;
   const { workspaceV1, v1LayoutEnabled } = useV1LayoutOverride(activeWorkspace);
-  const navStyle = useNavPreviewStyle(NAV_PREVIEW);
-  // Both previewed styles are built on the classic shell's rail and panel.
-  const v1Enabled = v1LayoutEnabled && !navStyle;
+  const previewStyle = useNavPreviewStyle(NAV_PREVIEW);
+  const navStyle = navRailStyle(previewStyle);
+  // Every previewed style is built on the classic shell.
+  const v1Enabled = v1LayoutEnabled && !previewStyle;
   const isV1Shell = Boolean(slug && v1Enabled);
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
   const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
@@ -688,7 +699,7 @@ export function DesktopShell() {
       <WorkspaceSlugProvider slug={slug}>
         <ProjectActivityProvider>
         <DesktopInboxBridge />
-        <div className={cn("flex h-screen", navStyle && "flex-col")}>
+        <div className={cn("flex h-screen", previewStyle && "flex-col")}>
           {/* The wrapper alone paints the frame: a second fill under it would
               double the frame's glass over a theme's backdrop.
               bg-app-shell is the wrapper's non-inset fill, so it also owns the
@@ -708,7 +719,8 @@ export function DesktopShell() {
             compactBreakpoint={v1Enabled ? 901 : undefined}
             className={cn(
               "flex-1 bg-app-shell [--sidebar-wrapper-fill:var(--app-shell)]",
-              navStyle && "min-h-0 [--sidebar-panel-width:236px]",
+              previewStyle && "min-h-0",
+              navStyle && "[--sidebar-panel-width:236px]",
             )}
           >
             <UpdatePromptProvider>
@@ -717,6 +729,7 @@ export function DesktopShell() {
                 v1Enabled={v1Enabled}
                 workspaceV1={workspaceV1}
                 navStyle={navStyle}
+                fused={previewStyle === "fused"}
               >
                 <ShellRouteDataPrefetch>
                   {slug && <GlobalShortcuts />}
@@ -818,7 +831,7 @@ export function DesktopShell() {
               </AppShellProvider>
             </UpdatePromptProvider>
           </SidebarProvider>
-          {navStyle && <NavPreviewSwitcher style={navStyle} />}
+          {previewStyle && <NavPreviewSwitcher style={previewStyle} />}
         </div>
         {slug && <ModalRegistry />}
         {slug && <SearchCommand />}

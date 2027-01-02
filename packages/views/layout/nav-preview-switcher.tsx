@@ -1,12 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import { NAV_PREVIEW_PARAM, useNavPreviewStore, type NavPreviewStyle } from "@multica/core/navigation";
+import { NAV_PREVIEW_PARAM, NAV_PREVIEW_STYLES, useNavPreviewStore, type NavPreviewStyle } from "@multica/core/navigation";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import { useNavigation } from "../navigation";
-
-const STYLES: readonly NavPreviewStyle[] = ["g", "b"];
 
 /**
  * Switches between the navigation styles under comparison (MUL-12800). It is a
@@ -38,7 +36,7 @@ export function NavPreviewSwitcher({ style }: { style: NavPreviewStyle }) {
     >
       <span className="max-sm:hidden">{t(($) => $.nav_preview.label)}</span>
       <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
-        {STYLES.map((value) => (
+        {NAV_PREVIEW_STYLES.map((value) => (
           <button
             key={value}
             type="button"
