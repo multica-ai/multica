@@ -10,6 +10,7 @@
  */
 
 import { NodeViewWrapper } from "@tiptap/react";
+import { useNodeViewEditable } from "../document-reading-mode";
 import type { NodeViewProps } from "@tiptap/react";
 import { TextSelection } from "@tiptap/pm/state";
 import { Attachment } from "../attachment";
@@ -22,6 +23,7 @@ function ImageView({
   deleteNode,
   updateAttributes,
 }: NodeViewProps) {
+  const editable = useNodeViewEditable(editor);
   const src = (node.attrs.src as string) || "";
   const alt = (node.attrs.alt as string) || "";
   const title = (node.attrs.title as string | null) ?? "";
@@ -68,7 +70,7 @@ function ImageView({
           // Tiptap image node is structurally an image regardless of alt.
           forceKind: "image",
         }}
-        editable={editor.isEditable}
+        editable={editable}
         selected={selected}
         onDelete={() => deleteNode()}
         onResize={

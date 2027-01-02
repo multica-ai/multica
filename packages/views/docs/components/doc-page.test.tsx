@@ -703,6 +703,18 @@ describe("DocPage solo draft persistence (MUL-10424)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps an unflushed body and locks the title while reading", async () => {
+    mount(doc.content);
+    const body = await screen.findByLabelText("Body");
+    fireEvent.change(body, { target: { value: "Unflushed note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Read" }));
+    expect(screen.getByLabelText("Title")).toHaveAttribute("readonly");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Body")).toBe(body);
+    expect(body).toHaveValue("Unflushed note");
+    expect(screen.getByLabelText("Title")).not.toHaveAttribute("readonly");
+  });
+
   it("hands text typed inside the editor's pause to the draft when the page goes away", async () => {
     mount(doc.content);
     fireEvent.change(await screen.findByLabelText("Body"), { target: { value: "Steps and the last words" } });

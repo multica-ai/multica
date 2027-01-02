@@ -63,6 +63,8 @@
     "new_in_section": "New in {{section}}"
   },
   "editor": {
+    "read": "Read",
+    "edit": "Edit",
     "placeholder": "Write, or type / for commands...",
     "title_label": "Title",
     "saving": "Saving...",
