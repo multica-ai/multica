@@ -24,6 +24,7 @@ import {
 import { setupLocalDirectory } from "./local-directory";
 import { setupGithubStar } from "./github-star";
 import { setupThemeFolder } from "./theme-folder";
+import { setupOpenLocalFile } from "./open-local-file";
 import { setupVoiceInput } from "./voice";
 import { configureLinuxFileDialogs } from "./linux-file-dialog";
 import { openExternalSafely, downloadURLSafely } from "./external-url";
@@ -1564,6 +1565,7 @@ function startPrimaryInstance(): void {
     setupLocalDirectory(() => mainWindows.mostRecent());
     setupGithubStar();
     setupThemeFolder();
+    setupOpenLocalFile();
     setupVoiceInput();
 
     // Registered after the updater and daemon gates, so a quit they hold
