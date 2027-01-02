@@ -2801,7 +2801,11 @@ func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Querie
 	if agent.ArchivedAt.Valid {
 		return PreparedChatTaskEnqueue{}, ErrChatTaskAgentArchived
 	}
-	if _, err := s.resolveTaskRuntimeConfig(ctx, agent, initiatorUserID, allowRuntimeOffline); err != nil {
+	q := qtx
+	if q == nil {
+		q = s.Queries
+	}
+	if _, err := resolveTaskRuntimeConfigOn(ctx, q, agent, initiatorUserID, s.LiveRuntimeModels); err != nil {
 		if errors.Is(err, ErrEffectiveRuntimeMissing) {
 			return PreparedChatTaskEnqueue{}, ErrChatTaskAgentNoRuntime
 		}
@@ -2811,10 +2815,6 @@ func (s *TaskService) prepareChatTaskEnqueue(ctx context.Context, qtx *db.Querie
 	attr := attribution.DirectHumanRun(
 		initiatorUserID, attribution.EvidenceChat, pgtype.UUID{},
 	)
-	q := qtx
-	if q == nil {
-		q = s.Queries
-	}
 	attr, err := applyAttributionFallbackWithQueries(ctx, q, attr, agent)
 	if err != nil {
 		slog.Warn("chat task enqueue refused: attribution fail-closed",
