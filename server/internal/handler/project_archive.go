@@ -172,6 +172,14 @@ func (h *Handler) ArchiveProject(w http.ResponseWriter, r *http.Request) {
 		}
 		cancelledCheckins = append(cancelledCheckins, cancelled...)
 	}
+	// Chat deletion locks the session and agent before deleting the member
+	// binding. Take the member rows last here to keep the same lock order.
+	if err := qtx.DisableArchivedProjectMemberCheckins(r.Context(), db.DisableArchivedProjectMemberCheckinsParams{
+		ProjectID: project.ID, WorkspaceID: project.WorkspaceID,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to disable project member check-ins")
+		return
+	}
 	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to archive project")
 		return
@@ -208,17 +216,38 @@ func (h *Handler) RestoreProject(w http.ResponseWriter, r *http.Request) {
 	}
 	actorType, actorID := h.resolveActor(r, requestUserID(r), workspaceID)
 
-	// Autopilots paused by the archive stay paused: resuming automation is
-	// an explicit decision, not a side effect of restoring.
-	restored, err := h.Queries.RestoreProject(r.Context(), db.RestoreProjectParams{
+	tx, err := h.TxStarter.Begin(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to restore project")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	qtx := h.Queries.WithTx(tx)
+
+	// Keep the archive timestamp for the member cleanup. Restore clears it
+	// and leaves the project's paused autopilots alone.
+	restored, err := qtx.RestoreProject(r.Context(), db.RestoreProjectParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,
+		ArchivedAt:  project.ArchivedAt,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		writeError(w, http.StatusConflict, "project is not archived")
+		writeError(w, http.StatusConflict, "project archive state changed, please retry")
 		return
 	}
 	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to restore project")
+		return
+	}
+	if err := qtx.DisableArchivedProjectMemberCheckins(r.Context(), db.DisableArchivedProjectMemberCheckinsParams{
+		ProjectID:       project.ID,
+		WorkspaceID:     project.WorkspaceID,
+		ActivityThrough: project.ArchivedAt,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to disable project member check-ins")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to restore project")
 		return
 	}

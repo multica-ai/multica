@@ -582,3 +582,185 @@ func TestProjectMemberChat_ActivityFollowsEachOwner(t *testing.T) {
 		t.Error("the removal touched the remaining member")
 	}
 }
+
+func TestArchiveAndRestoreProjectKeepsMemberCheckinsOff(t *testing.T) {
+	p := newProjectPair(t)
+	p.join(t)
+	for _, user := range []string{testUserID, p.other} {
+		got := p.put(t, user, map[string]any{
+			"checkin_enabled": true, "checkin_interval_seconds": 1800, "checkin_instructions": "Review open issues",
+		}, http.StatusOK)
+		if !got.CheckinEnabled || got.CheckinNextAt == nil {
+			t.Fatal("expected a scheduled check-in before archiving")
+		}
+	}
+
+	if w := archiveProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("archive: %d %s", w.Code, w.Body.String())
+	}
+	if w := restoreProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
+	}
+	for _, user := range []string{testUserID, p.other} {
+		got := p.get(t, user)
+		if got.CheckinEnabled || got.CheckinNextAt != nil || strOr(got.CheckinPausedReason) != "project_closed" {
+			t.Errorf("restored check-in for %s: enabled=%v next=%q reason=%q", user, got.CheckinEnabled, strOr(got.CheckinNextAt), strOr(got.CheckinPausedReason))
+		}
+		if got.CheckinIntervalSeconds != 1800 {
+			t.Errorf("lost check-in preferences for %s", user)
+		}
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE project_id=$1 AND user_id=$2 AND checkin_instructions=$3", p.project.ID, p.other, "Review open issues"); n != 1 {
+		t.Error("lost the second member's check-in instructions")
+	}
+
+	resumed := p.put(t, p.other, map[string]any{"checkin_enabled": true}, http.StatusOK)
+	if !resumed.CheckinEnabled || resumed.CheckinNextAt == nil || resumed.CheckinPausedReason != nil || resumed.CheckinIntervalSeconds != 1800 {
+		t.Error("the second member could not resume their own check-in with the saved interval")
+	}
+	if original := p.get(t, testUserID); original.CheckinEnabled || original.CheckinNextAt != nil {
+		t.Error("resuming one member's check-in restarted the original chat's schedule")
+	}
+}
+
+// Pause deletion after it locks the session. The archive must wait for that
+// session without holding the member row that deletion needs next.
+func TestArchiveProjectWaitsForMemberChatDeletion(t *testing.T) {
+	p := newProjectPair(t)
+	sessionID := *p.join(t).ChatSessionID
+	p.put(t, p.other, map[string]any{"checkin_enabled": true}, http.StatusOK)
+	ctx := t.Context()
+	session, err := p.h.Queries.GetChatSession(ctx, parseUUID(sessionID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	qtx := p.h.Queries.WithTx(tx)
+	if _, err := qtx.LockChatSessionForDelete(ctx, session.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- archiveProjectForTest(t, testUserID, p.project.ID) }()
+	for !waitForWaiterBlockedBy(t, int(tx.Conn().PgConn().PID()), 50*time.Millisecond) {
+		select {
+		case w := <-done:
+			t.Fatalf("archive finished before deletion: %d %s", w.Code, w.Body.String())
+		default:
+		}
+	}
+	if _, err = service.DeleteChatSessionRows(ctx, qtx, session); err == nil {
+		err = tx.Commit(ctx)
+	} else {
+		_ = tx.Rollback(ctx)
+	}
+	w := <-done
+	if err != nil {
+		t.Fatalf("delete member chat: %v", err)
+	}
+	if w.Code != http.StatusOK {
+		t.Fatalf("archive: %d %s", w.Code, w.Body.String())
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE chat_session_id=$1", sessionID); n != 0 {
+		t.Error("deleted member chat still bound to the project")
+	}
+}
+
+func legacyMemberCheckin(t *testing.T) (projectPair, string) {
+	t.Helper()
+	p := newProjectPair(t)
+	sessionID := *p.join(t).ChatSessionID
+	// Older versions archived only the project row. Activity at the
+	// archive boundary still belongs to the old schedule.
+	dbfx.Exec(t, "UPDATE project SET archived_at=now() - interval '1 hour' WHERE id=$1", p.project.ID)
+	dbfx.Exec(t, `UPDATE project_member_chat mc
+		SET checkin_enabled=true, checkin_next_at=now() - interval '1 minute',
+		    checkin_last_activity_at=p.archived_at, updated_at=p.archived_at
+		FROM project p WHERE mc.project_id=p.id AND p.id=$1 AND mc.user_id=$2`, p.project.ID, p.other)
+	return p, sessionID
+}
+
+func TestRestoreProjectDisablesLegacyMemberCheckin(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+}
+
+func TestRestoreProjectKeepsEditedInstructionsWithoutRestartingCheckin(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	const instructions = "Review blocked issues"
+	p.put(t, p.other, map[string]any{"checkin_instructions": instructions}, http.StatusOK)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+	if n := dbfx.Count(t, "SELECT count(*) FROM project_member_chat WHERE chat_session_id=$1 AND checkin_instructions=$2", sessionID, instructions); n != 1 {
+		t.Error("restore lost the instructions saved while archived")
+	}
+}
+
+func TestRestoreProjectDisablesLegacyCheckinWithoutActivity(t *testing.T) {
+	p, sessionID := legacyMemberCheckin(t)
+	dbfx.Exec(t, "UPDATE project_member_chat SET checkin_last_activity_at=NULL WHERE chat_session_id=$1", sessionID)
+	p.put(t, p.other, map[string]any{"lead_agent_id": p.leadTwo}, http.StatusOK)
+	p.restoreWithoutMemberCheckin(t, sessionID)
+}
+
+func (p projectPair) restoreWithoutMemberCheckin(t *testing.T, sessionID string) {
+	t.Helper()
+	if w := restoreProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
+	}
+	if got := p.get(t, p.other); got.CheckinEnabled || got.CheckinNextAt != nil || strOr(got.CheckinPausedReason) != "project_closed" {
+		t.Errorf("legacy check-in after restore: enabled=%v next=%q reason=%q", got.CheckinEnabled, strOr(got.CheckinNextAt), strOr(got.CheckinPausedReason))
+	}
+	if w := createIssueForArchiveTest(t, map[string]any{"title": "Activity after restore", "project_id": p.project.ID}); w.Code != http.StatusCreated {
+		t.Fatalf("create issue: %d %s", w.Code, w.Body.String())
+	}
+	scheduler := service.ProjectCheckinService{Tasks: p.h.TaskService}
+	if err := scheduler.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE chat_session_id=$1 AND status='queued'", sessionID); n != 0 {
+		t.Errorf("queued %d runs for the restored member chat", n)
+	}
+}
+
+func TestRestoreProjectKeepsMemberCheckinEnabledWhileArchived(t *testing.T) {
+	p := newProjectPair(t)
+	p.join(t)
+	if w := archiveProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("archive: %d %s", w.Code, w.Body.String())
+	}
+	saved := p.put(t, p.other, map[string]any{"checkin_enabled": true, "checkin_interval_seconds": 1800}, http.StatusOK)
+	if !saved.CheckinEnabled || saved.CheckinNextAt == nil {
+		t.Fatal("expected a scheduled check-in while archived")
+	}
+	if w := restoreProjectForTest(t, testUserID, p.project.ID); w.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", w.Code, w.Body.String())
+	}
+	got := p.get(t, p.other)
+	if !got.CheckinEnabled || strOr(got.CheckinNextAt) != *saved.CheckinNextAt || got.CheckinIntervalSeconds != 1800 {
+		t.Error("restore changed the member's explicit schedule")
+	}
+}
+
+func TestRestoreProjectRollsBackMemberCheckinsOnCommitFailure(t *testing.T) {
+	p := newProjectPair(t)
+	p.join(t)
+	saved := p.put(t, p.other, map[string]any{"checkin_enabled": true}, http.StatusOK)
+	dbfx.Exec(t, "UPDATE project SET archived_at=now() WHERE id=$1", p.project.ID)
+
+	p.h.TxStarter = rollbackOnCommitTxStarter{pool: testPool}
+	published := false
+	p.bus.Subscribe(protocol.EventProjectUpdated, func(events.Event) { published = true })
+	req := newRequest(http.MethodPost, "/api/projects/"+p.project.ID+"/restore", nil)
+	testutil.Call(t, p.h.RestoreProject, withURLParam(req, "id", p.project.ID)).Want(http.StatusInternalServerError)
+	if published {
+		t.Error("restore published a project update after rollback")
+	}
+	got := p.get(t, p.other)
+	if got.ArchivedAt == nil || !got.CheckinEnabled || strOr(got.CheckinNextAt) != strOr(saved.CheckinNextAt) {
+		t.Error("failed restore changed the archive or member schedule")
+	}
+}

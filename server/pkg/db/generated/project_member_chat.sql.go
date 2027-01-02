@@ -70,6 +70,36 @@ func (q *Queries) DeleteProjectMemberChatBySession(ctx context.Context, arg Dele
 	return err
 }
 
+const disableArchivedProjectMemberCheckins = `-- name: DisableArchivedProjectMemberCheckins :exec
+UPDATE project_member_chat SET
+    checkin_enabled = FALSE,
+    checkin_next_at = NULL,
+    checkin_paused_reason = CASE
+        WHEN checkin_enabled THEN 'project_closed'
+        ELSE checkin_paused_reason
+    END,
+    updated_at = now()
+WHERE project_id = $1 AND workspace_id = $2
+  AND (checkin_enabled OR checkin_next_at IS NOT NULL)
+  AND ($3::timestamptz IS NULL
+       OR checkin_last_activity_at IS NULL
+       OR checkin_last_activity_at <= $3::timestamptz)
+`
+
+type DisableArchivedProjectMemberCheckinsParams struct {
+	ProjectID       pgtype.UUID        `json:"project_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	ActivityThrough pgtype.Timestamptz `json:"activity_through"`
+}
+
+// Archive disables all schedules. Restore keeps schedules configured while
+// archived. Saving instructions or a lead also changes updated_at, but does
+// not refresh checkin_last_activity_at.
+func (q *Queries) DisableArchivedProjectMemberCheckins(ctx context.Context, arg DisableArchivedProjectMemberCheckinsParams) error {
+	_, err := q.db.Exec(ctx, disableArchivedProjectMemberCheckins, arg.ProjectID, arg.WorkspaceID, arg.ActivityThrough)
+	return err
+}
+
 const getProjectMemberChat = `-- name: GetProjectMemberChat :one
 
 SELECT project_id, user_id, workspace_id, lead_agent_id, chat_session_id, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, created_at, updated_at FROM project_member_chat

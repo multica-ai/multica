@@ -1112,17 +1112,20 @@ UPDATE project SET
     archived_by_type = NULL,
     archived_by_id = NULL,
     updated_at = now()
-WHERE id = $1 AND workspace_id = $2 AND archived_at IS NOT NULL
+WHERE id = $1 AND workspace_id = $2 AND archived_at = $3
 RETURNING id, workspace_id, title, description, icon, status, lead_type, lead_id, created_at, updated_at, priority, start_date, due_date, workflow_id, creator_type, creator_id, visibility, archived_at, archived_by_type, archived_by_id, folder_id, lead_agent_id, chat_session_id, description_revision, overview_updated_at, resources_updated_at, checkin_enabled, checkin_interval_seconds, checkin_paused_reason, checkin_last_checked_at, checkin_last_outcome, checkin_last_note, checkin_last_task_id, checkin_last_silent_task_id, checkin_next_at, checkin_last_activity_at, checkin_last_overview_hash, checkin_last_resources_hash, checkin_quiet_hours, checkin_instructions, checkin_daily_time, channel_checkin_user_id
 `
 
 type RestoreProjectParams struct {
-	ID          pgtype.UUID `json:"id"`
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ID          pgtype.UUID        `json:"id"`
+	WorkspaceID pgtype.UUID        `json:"workspace_id"`
+	ArchivedAt  pgtype.Timestamptz `json:"archived_at"`
 }
 
+// Restore only the archive whose timestamp the caller uses to retire old
+// member check-ins. A concurrent restore and re-archive changes that cutoff.
 func (q *Queries) RestoreProject(ctx context.Context, arg RestoreProjectParams) (Project, error) {
-	row := q.db.QueryRow(ctx, restoreProject, arg.ID, arg.WorkspaceID)
+	row := q.db.QueryRow(ctx, restoreProject, arg.ID, arg.WorkspaceID, arg.ArchivedAt)
 	var i Project
 	err := row.Scan(
 		&i.ID,
