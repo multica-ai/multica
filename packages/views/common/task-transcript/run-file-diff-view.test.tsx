@@ -1085,6 +1085,19 @@ describe("relay states", () => {
     ).toBeNull();
   });
 
+  // The agent's tool details became restricted after the list loaded: the
+  // body read answers 403 and the card says the content is hidden.
+  it("renders a hidden card for a 403 body without a retry action", async () => {
+    vi.mocked(api.getRunFileChangeBody).mockRejectedValueOnce(
+      relayError(403, "details_hidden"),
+    );
+    renderView("task", { runtime: localRuntime });
+    fireEvent.click(await findFileTrigger("repo-one", "same.ts"));
+    expect(await screen.findByTestId("run-file-diff-body-hidden"))
+      .toHaveTextContent("File changes are hidden");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("marks the group header while the runtime is offline and hides it online", async () => {
     vi.mocked(api.listRuntimes).mockResolvedValue([offlineRuntime()]);
     const { client } = renderView("task", { runtime: localRuntime });

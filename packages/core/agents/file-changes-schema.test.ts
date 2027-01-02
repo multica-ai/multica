@@ -217,3 +217,33 @@ describe("integrity digests", () => {
     expect(parsed.files[0]!.bodySha256).toBeUndefined();
   });
 });
+
+describe("restricted tool details", () => {
+  it("parses the counts-only view and keeps its totals", () => {
+    const hidden = parseFileChanges({
+      ...collection,
+      files: [],
+      files_total: 7,
+      next_cursor: null,
+      insertions_total: 12,
+      deletions_total: 3,
+      stats_complete: true,
+      details_hidden: true,
+    });
+    expect(hidden).toMatchObject({
+      status: "ready",
+      detailsHidden: true,
+      filesTotal: 7,
+      files: [],
+      insertionsTotal: 12,
+      deletionsTotal: 3,
+    });
+    expect(fileChangesStatus(hidden)).toBe("ready");
+  });
+  it("leaves the flag off for a full view", () => {
+    expect(parseFileChanges(collection)).not.toHaveProperty("detailsHidden");
+    expect(
+      parseFileChanges({ ...collection, details_hidden: false }),
+    ).not.toHaveProperty("detailsHidden");
+  });
+});

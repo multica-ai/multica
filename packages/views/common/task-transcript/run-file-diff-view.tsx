@@ -30,6 +30,7 @@ import {
   CloudOff,
   ExternalLink,
   Folder,
+  Lock,
   RotateCw,
   ShieldOff,
   type IconComponent,
@@ -82,11 +83,14 @@ import {
 
 export function RunFileDiffView({
   taskId,
+  agentName = "",
   workdir,
   runtime,
   onBack,
 }: {
   taskId: string;
+  /** Names the agent in the restricted-details card. */
+  agentName?: string;
   workdir?: string;
   runtime?: Pick<AgentRuntime, "id" | "runtime_mode" | "daemon_id"> | null;
   onBack: () => void;
@@ -95,6 +99,7 @@ export function RunFileDiffView({
     <RunFiles
       key={taskId}
       taskId={taskId}
+      agentName={agentName}
       workdir={workdir}
       runtime={runtime}
       onBack={onBack}
@@ -104,11 +109,13 @@ export function RunFileDiffView({
 
 function RunFiles({
   taskId,
+  agentName,
   workdir,
   runtime,
   onBack,
 }: {
   taskId: string;
+  agentName: string;
   workdir?: string;
   runtime?: Pick<AgentRuntime, "id" | "runtime_mode" | "daemon_id"> | null;
   onBack: () => void;
@@ -250,8 +257,13 @@ function RunFiles({
     !query.isError &&
     snapshotUsable &&
     collection?.filesTotal === 0;
+  // The agent restricts tool details and this viewer is not allowed them:
+  // the server sent the count only, so there is nothing to list.
+  const detailsHidden = collection?.detailsHidden === true;
   const showCentered =
-    !isLoading && !hasFiles && (isEmpty || query.isError || !snapshotUsable);
+    !isLoading &&
+    !hasFiles &&
+    (detailsHidden || isEmpty || query.isError || !snapshotUsable);
   // Retry only where re-requesting can change the answer: request errors and
   // interrupted runs (the spool may still deliver). A legacy or otherwise
   // degraded snapshot is a final state — the button itself is state semantics.
@@ -327,7 +339,7 @@ function RunFiles({
               onCollapseAll={() => setExpanded(new Set())}
             />
           ) : null}
-          {autoMode !== "unified" ? (
+          {autoMode !== "unified" && !detailsHidden ? (
             <DiffLayoutSwitch mode={mode} onChange={setUserMode} />
           ) : null}
         </div>
@@ -349,7 +361,16 @@ function RunFiles({
             </p>
           </div>
         ) : showCentered ? (
-          query.isError ? (
+          detailsHidden && !query.isError ? (
+            <FileDiffStatus
+              density="list"
+              icon={Lock}
+              title={t(($) => $.transcript.files_hidden_title)}
+              description={t(($) => $.transcript.files_hidden_body, {
+                agent: agentName,
+              })}
+            />
+          ) : query.isError ? (
             <FileDiffStatus
               density="list"
               tone="danger"
@@ -852,6 +873,15 @@ function FileCard({
                   icon={ArchiveX}
                   title={t(($) => $.transcript.net_record_purged)}
                   description={t(($) => $.transcript.net_record_purged_hint)}
+                />
+              </div>
+            ) : bodyState === "hidden" && !validBody ? (
+              <div data-testid="run-file-diff-body-hidden">
+                <FileDiffStatus
+                  density="card"
+                  tone="neutral"
+                  icon={Lock}
+                  title={t(($) => $.transcript.files_hidden_title)}
                 />
               </div>
             ) : bodyState === "mismatch" && !validBody ? (
