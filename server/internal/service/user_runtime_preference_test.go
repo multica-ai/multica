@@ -236,7 +236,13 @@ func TestResolveEffectiveRuntimeConfigUserPreferencePriorityAndFallback(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := TeardownRuntime(ctx, queries.WithTx(tx), util.MustParseUUID(cursorRT), RuntimeTeardownOptions{}); err != nil {
+	qtx := queries.WithTx(tx)
+	target, err := LockRuntimeTeardown(ctx, qtx, util.MustParseUUID(cursorRT))
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("LockRuntimeTeardown failed: %v", err)
+	}
+	if _, err := TeardownRuntime(ctx, qtx, target, RuntimeTeardownOptions{}); err != nil {
 		_ = tx.Rollback(ctx)
 		t.Fatalf("TeardownRuntime failed: %v", err)
 	}

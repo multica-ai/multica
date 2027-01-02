@@ -7495,7 +7495,7 @@ SELECT id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibil
        custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist,
        permission_mode, kind, system_key, disabled_runtime_skills, service_tier,
        conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed,
-       tool_details_visibility
+       tool_details_visibility, share_runtime, recommended_cli
 FROM agent
 WHERE workspace_id = $1 AND kind = 'user'
   AND ($2::boolean OR archived_at IS NULL)
@@ -7541,6 +7541,8 @@ type ListAgentSummariesRow struct {
 	CustomArgsSealed         []byte             `json:"custom_args_sealed"`
 	McpConfigSealed          []byte             `json:"mcp_config_sealed"`
 	ToolDetailsVisibility    string             `json:"tool_details_visibility"`
+	ShareRuntime             bool               `json:"share_runtime"`
+	RecommendedCli           string             `json:"recommended_cli"`
 }
 
 // Summary projection for GET /api/agents callers whose client reads the prompt
@@ -7591,6 +7593,8 @@ func (q *Queries) ListAgentSummaries(ctx context.Context, arg ListAgentSummaries
 			&i.CustomArgsSealed,
 			&i.McpConfigSealed,
 			&i.ToolDetailsVisibility,
+			&i.ShareRuntime,
+			&i.RecommendedCli,
 		); err != nil {
 			return nil, err
 		}
