@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/processtree"
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
@@ -189,6 +191,14 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	}
 	if e, ok := probe("MULTICA_CODEX_PATH", "codex", "MULTICA_CODEX_MODEL"); ok {
 		agents["codex"] = e
+	} else if strings.TrimSpace(os.Getenv("MULTICA_CODEX_PATH")) == "" {
+		if path := codexVSCodePathFor(runtime.GOOS, runtime.GOARCH, os.Getenv("HOME")); path != "" {
+			agents["codex"] = AgentEntry{
+				Path:    path,
+				Command: "codex",
+				Model:   strings.TrimSpace(os.Getenv("MULTICA_CODEX_MODEL")),
+			}
+		}
 	}
 	if e, ok := probe("MULTICA_OPENCODE_PATH", "opencode", "MULTICA_OPENCODE_MODEL"); ok {
 		agents["opencode"] = e
@@ -383,6 +393,53 @@ var probeAgentCLIs = func() map[string]AgentEntry {
 	return agents
 }
 
+var codexVSCodeExtension = regexp.MustCompile(`^openai\.chatgpt-([0-9]+\.[0-9]+\.[0-9]+)-linux-(x64|arm64)$`)
+
+// codexVSCodePathFor finds the newest VS Code Remote-SSH extension with a
+// runnable Codex CLI. Only inspect direct children of the standard location.
+func codexVSCodePathFor(goos, goarch, home string) string {
+	if goos != "linux" || !filepath.IsAbs(home) {
+		return ""
+	}
+	var extensionArch, binaryDir string
+	switch goarch {
+	case "amd64":
+		extensionArch, binaryDir = "x64", "linux-x86_64"
+	case "arm64":
+		extensionArch, binaryDir = "arm64", "linux-aarch64"
+	default:
+		return ""
+	}
+
+	root := filepath.Join(home, ".vscode-server", "extensions")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	bestPath, bestVersion := "", "0.0.0"
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		match := codexVSCodeExtension.FindStringSubmatch(entry.Name())
+		if match == nil || match[2] != extensionArch {
+			continue
+		}
+		version := match[1]
+		// Compare even the first version so an overflowing component can
+		// never become the baseline. Zero itself is a valid first version.
+		firstZero := bestPath == "" && strings.Trim(version, "0.") == ""
+		if !firstZero && !cli.IsNewerVersion(version, bestVersion) {
+			continue
+		}
+		path := filepath.Join(root, entry.Name(), "bin", binaryDir, "codex")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && hasExecuteBit(info.Mode()) {
+			bestPath, bestVersion = path, version
+		}
+	}
+	return bestPath
+}
+
 // zcodeDesktopHasCLI reports whether a default-folder candidate can run
 // headlessly. ZCode.exe alone is the GUI: a partial install without the bundled
 // CLI must neither be started nor hide a complete one in the next folder.
@@ -418,7 +475,11 @@ func executableCandidate(path string) bool {
 		_, err := exec.LookPath(path)
 		return err == nil
 	}
-	return info.Mode().Perm()&0o111 != 0
+	return hasExecuteBit(info.Mode())
+}
+
+func hasExecuteBit(mode os.FileMode) bool {
+	return mode.Perm()&0o111 != 0
 }
 
 // dshProbeFrame is the discovery frame a Multica-capable DSH profile prints for
