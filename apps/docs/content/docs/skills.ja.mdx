@@ -41,6 +41,28 @@ multica skill import --file ./review-helper.skill
 
 URL からのインポートでは、`HTTPS://` と `https://` は同じように扱われます。リポジトリ名、ブランチ名、ファイルパスの大文字と小文字は保持されます。
 
+### URL の一覧からインポートする
+
+1～100 件の項目を UTF-8 の `skills.json`（最大 1 MiB）に保存します。各項目は `source` と `url` の 2 つだけで構成します。例の URL を信頼できる提供元のものに置き換えてください。
+
+```json
+{
+  "skills": [
+    { "source": "github", "url": "https://github.com/acme/tools/tree/main/skills/review" },
+    { "source": "skills_sh", "url": "https://skills.sh/acme/tools/notes" },
+    { "source": "clawhub", "url": "https://clawhub.ai/acme/check" }
+  ]
+}
+```
+
+認証情報、ポート、クエリ、フラグメントを含まない HTTPS を使います。パスの各区間には半角英数字と `.`、`_`、`~`、`-` が使えます。GitHub はリポジトリ、`tree` ディレクトリ、`SKILL.md` を指す `blob` に対応します。Skills.sh は 3 区間すべてが必要です。ClawHub ではホスト名の後にスラッグだけを指定することもできます。
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+CLI は一覧全体を検証してから順番にインポートします。この例では同名のスキルをスキップします。既定の `fail` は競合時に停止します。失敗時はそれまでの変更を残して停止するので、再試行の前に結果を確認してください。
+
 ## インポート済みスキルの更新
 
 GitHub・ClawHub・Skills.sh からインポートしたスキルは、そのソースへの参照を保持しています。最新バージョンを取り込むには、スキルページの**更新**ボタン（または一覧の行メニューの「ソースから更新」）か、CLI を使います：

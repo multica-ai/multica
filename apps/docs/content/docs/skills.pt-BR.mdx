@@ -41,6 +41,28 @@ Se já existir uma skill com o mesmo nome no espaço de trabalho, a importação
 
 Na importação por URL, `HTTPS://` e `https://` são equivalentes. As letras maiúsculas e minúsculas dos nomes de repositórios, branches e caminhos de arquivos são preservadas.
 
+### Importar uma lista de URLs
+
+Salve de 1 a 100 entradas em um arquivo UTF-8 chamado `skills.json` (até 1 MiB). Cada entrada deve conter apenas `source` e `url`. Substitua os exemplos por fontes confiáveis.
+
+```json
+{
+  "skills": [
+    { "source": "github", "url": "https://github.com/acme/tools/tree/main/skills/review" },
+    { "source": "skills_sh", "url": "https://skills.sh/acme/tools/notes" },
+    { "source": "clawhub", "url": "https://clawhub.ai/acme/check" }
+  ]
+}
+```
+
+Use HTTPS sem credenciais, porta, parâmetros de consulta ou fragmento. Cada segmento do caminho aceita letras ASCII, dígitos e os caracteres `.`, `_`, `~` e `-`. O GitHub aceita um repositório, uma pasta `tree` ou um link `blob` para `SKILL.md`. O Skills.sh exige os três segmentos. O ClawHub também aceita um slug logo após o domínio.
+
+```bash
+multica skill import --manifest ./skills.json --on-conflict skip --output json
+```
+
+A CLI valida a lista inteira e importa as skills em ordem. Este exemplo ignora nomes já existentes. A opção padrão `fail` interrompe o processo em caso de conflito. Se houver falha, as importações anteriores permanecem. Confira os resultados antes de tentar novamente.
+
 ## Atualizando uma skill importada [#updating-an-imported-skill]
 
 Uma skill importada do GitHub, ClawHub ou Skills.sh mantém referência à sua origem. Para baixar a versão mais recente, use **Atualizar** na página da skill (ou **Atualizar da origem** no menu da linha na lista) ou use a CLI:
