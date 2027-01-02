@@ -2407,8 +2407,8 @@ func escapeChannelMediaMarkersInJSON(data []byte) []byte {
 }
 
 func prettifyJSON(raw []byte) ([]byte, error) {
-	var v any
-	if err := util.UnmarshalJSONKeepNumbers(raw, &v); err != nil {
+	v, err := util.DecodeJSONKeepIntegers(raw)
+	if err != nil {
 		return nil, err
 	}
 	var buf bytes.Buffer

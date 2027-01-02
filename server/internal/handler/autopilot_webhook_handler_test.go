@@ -765,6 +765,61 @@ func TestWebhookHandler_ActiveDispatchesRunWithPayload(t *testing.T) {
 	}
 }
 
+// The JSON decoder reads 1e-200000 as 0, but Postgres rejects it as written.
+func TestWebhookHandler_StoresNumberTooSmallForPostgres(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookTinyNumber Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "run_only")
+	trig := createWebhookTriggerViaHandler(t, apID)
+
+	w := postWebhook(t, *trig.WebhookToken, `{"event":"demo.received","eventPayload":{"n":1e-200000}}`, nil)
+	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, w))
+	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), delivery.AutopilotRunID)
+	if err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	var envelope WebhookEnvelope
+	if err := json.Unmarshal(run.TriggerPayload, &envelope); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if got := string(envelope.EventPayload); got != `{"n": 0}` {
+		t.Fatalf("eventPayload = %s, want {\"n\": 0}", got)
+	}
+}
+
+// JSONB returns 1e300 as 301 digits. Copied as is, enough of them push the
+// fields that follow out of the issue description.
+func TestWebhookHandler_LargeExponentsStayCompact(t *testing.T) {
+	agentID := createWebhookTestAgent(t, "WebhookCompact Agent")
+	apID := createWebhookTestAutopilot(t, agentID, "active", "create_issue")
+	trig := createWebhookTriggerViaHandler(t, apID)
+
+	const orderID = "1234567890123456789"
+	amounts := "1e300" + strings.Repeat(",1e300", 219)
+	w := postWebhook(t, *trig.WebhookToken, `{"event":"order.paid","eventPayload":{"amounts":[`+amounts+`],"order_id":`+orderID+`}}`, nil)
+	delivery := processQueuedWebhookDelivery(t, requireAcceptedWebhookResponse(t, w))
+	run, err := testHandler.Queries.GetAutopilotRun(context.Background(), delivery.AutopilotRunID)
+	if err != nil {
+		t.Fatalf("load run: %v", err)
+	}
+	issue, err := testHandler.Queries.GetIssue(context.Background(), run.IssueID)
+	if err != nil {
+		t.Fatalf("load issue: %v", err)
+	}
+	dbfx.Cleanup(t, testutil.DeleteIssueByID, run.IssueID)
+	response, err := json.Marshal(runToResponse(run))
+	if err != nil {
+		t.Fatalf("encode run: %v", err)
+	}
+	for name, text := range map[string]string{"issue description": issue.Description.String, "API response": string(response)} {
+		if !strings.Contains(text, orderID) {
+			t.Errorf("%s lost the order ID", name)
+		}
+		if len(text) > 10_000 {
+			t.Errorf("%s has %d bytes, want a compact payload", name, len(text))
+		}
+	}
+}
+
 func TestWebhookHandler_ActiveSkippedRunReturnsLegacyContract(t *testing.T) {
 	var offlineRuntimeID string
 	if err := testPool.QueryRow(context.Background(), `

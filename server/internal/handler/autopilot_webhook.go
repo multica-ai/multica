@@ -151,13 +151,14 @@ func normalizeWebhookPayload(body []byte, headers http.Header) (WebhookEnvelope,
 	if obj, ok := asAny.(map[string]any); ok {
 		if eventStr, ok := obj["event"].(string); ok && eventStr != "" {
 			if _, ok := obj["eventPayload"]; ok {
-				// obj holds numbers as float64. Take the payload from a second
+				// obj holds integers as float64. Take the payload from a second
 				// decode that keeps them as the sender wrote them.
-				var exact map[string]any
-				if err := util.UnmarshalJSONKeepNumbers(body, &exact); err != nil {
+				exact, err := util.DecodeJSONKeepIntegers(body)
+				if err != nil {
 					return WebhookEnvelope{}, fmt.Errorf("invalid json: %w", err)
 				}
-				inner, err := json.Marshal(exact["eventPayload"])
+				fields, _ := exact.(map[string]any)
+				inner, err := json.Marshal(fields["eventPayload"])
 				if err == nil {
 					env.Event = eventStr
 					env.EventPayload = inner

@@ -3,15 +3,57 @@ package util
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"strings"
 )
 
-// UnmarshalJSONKeepNumbers is json.Unmarshal for a single JSON value, with
-// numbers decoded into an `any` kept as they were written (json.Number). As a
-// float64, an integer above 2^53 such as a 64-bit ID changes its last digits.
-func UnmarshalJSONKeepNumbers(data []byte, v any) error {
+// maxExactIntegerLen is the length of the longest signed 128-bit integer.
+const maxExactIntegerLen = 40
+
+// DecodeJSONKeepIntegers decodes a single JSON value and keeps its integers as
+// they were written (json.Number). As a float64, an integer above 2^53 such as
+// a 64-bit ID changes its last digits.
+//
+// Every other number becomes a float64, as with json.Unmarshal: Postgres
+// rejects 1e-200000, and JSONB returns 1e300 as an integer of 301 digits.
+func DecodeJSONKeepIntegers(data []byte) (any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	return dec.Decode(v)
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("unexpected data after the JSON value")
+	}
+	return floatNonIntegers(v)
+}
+
+// floatNonIntegers converts the numbers in v to float64, except integers of at
+// most maxExactIntegerLen characters.
+func floatNonIntegers(v any) (any, error) {
+	var err error
+	switch v := v.(type) {
+	case json.Number:
+		if len(v) <= maxExactIntegerLen && !strings.ContainsAny(string(v), ".eE") {
+			return v, nil
+		}
+		return v.Float64()
+	case map[string]any:
+		for key, item := range v {
+			if v[key], err = floatNonIntegers(item); err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i, item := range v {
+			if v[i], err = floatNonIntegers(item); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return v, nil
 }
 
 // JSONObjectOrEmpty decodes a JSONB column whose API contract promises an
