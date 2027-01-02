@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"math/rand"
 	"net"
 	"net/http"
@@ -12349,13 +12350,12 @@ func withPriorTaskUsage(opts agent.ExecOptions, prior map[string]agent.TokenUsag
 }
 
 // taskUsageEntries converts a backend's per-model usage map into the rows the
-// server upserts. A model whose buckets are all zero is skipped rather than
-// written as 0: an unreported run keeps its cost NULL server-side, which is what
-// makes the board render it as unknown instead of $0.
+// server upserts. Keep explicit provider credits (including a free turn),
+// but skip empty rows so missing usage stays unknown.
 func taskUsageEntries(provider string, usage map[string]agent.TokenUsage) []TaskUsageEntry {
 	var entries []TaskUsageEntry
 	for model, u := range usage {
-		if u.InputTokens == 0 && u.OutputTokens == 0 && u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.CostUSDTicks <= 0 {
+		if u.InputTokens == 0 && u.OutputTokens == 0 && u.CacheReadTokens == 0 && u.CacheWriteTokens == 0 && u.CostUSDTicks <= 0 && u.CreditsMicros == nil {
 			continue
 		}
 		entries = append(entries, TaskUsageEntry{
@@ -12366,6 +12366,7 @@ func taskUsageEntries(provider string, usage map[string]agent.TokenUsage) []Task
 			CacheReadTokens:  u.CacheReadTokens,
 			CacheWriteTokens: u.CacheWriteTokens,
 			CostUSDTicks:     u.CostUSDTicks,
+			CreditsMicros:    u.CreditsMicros,
 		})
 	}
 	// Stable ordering lets the flush compare snapshots across map iterations.
@@ -13333,6 +13334,16 @@ func mergeUsage(a, b map[string]agent.TokenUsage) map[string]agent.TokenUsage {
 		existing.CacheReadTokens += u.CacheReadTokens
 		existing.CacheWriteTokens += u.CacheWriteTokens
 		existing.CostUSDTicks += u.CostUSDTicks
+		if u.CreditsMicros != nil {
+			switch {
+			case existing.CreditsMicros == nil:
+				existing.CreditsMicros = u.CreditsMicros
+			case *existing.CreditsMicros > math.MaxInt64-*u.CreditsMicros:
+				existing.CreditsMicros = nil
+			default:
+				existing.CreditsMicros = new(*existing.CreditsMicros + *u.CreditsMicros)
+			}
+		}
 		merged[model] = existing
 	}
 	return merged
