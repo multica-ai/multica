@@ -2,6 +2,7 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
+import type { RuntimeConfigHint } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
 import enAgents from "../../locales/en/agents.json";
@@ -294,6 +295,98 @@ describe("AgentProfileCard — Model row", () => {
     renderCard();
 
     expect(screen.getByText(enAgents.profile_card.model_unset)).toBeInTheDocument();
+    expect(screen.queryByText("template-model")).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+  });
+
+  it("handles missing or non-string runtime_name in sourceTaskRuntime hint without throwing and keeps the run model", () => {
+    mockAgents.current = [
+      makeAgent({
+        share_runtime: false,
+        runtime_mode: "local",
+        runtime_id: "",
+        model: "template-model",
+        thinking_level: "high",
+      }),
+    ];
+    mockRuntimes.current = [];
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentProfileCard
+          agentId="agent-1"
+          sourceTaskRuntime={{
+            runtime_id: "deleted-runtime-uuid",
+            effective_model: "run-model",
+            runtime_config_hint: {
+              kind: "agent",
+              should_show: false,
+              model_label: "",
+              source: "saved",
+            } as unknown as RuntimeConfigHint,
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText(enAgents.profile_card.unknown_runtime)).toBeInTheDocument();
+    expect(screen.getByText("run-model")).toBeInTheDocument();
+    expect(screen.queryByText(enAgents.profile_card.model_unset)).toBeNull();
+    expect(screen.queryByText("template-model")).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+    cleanup();
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentProfileCard
+          agentId="agent-1"
+          sourceTaskRuntime={{
+            runtime_id: "deleted-runtime-uuid",
+            effective_model: "run-model",
+            runtime_config_hint: {
+              kind: "agent",
+              should_show: false,
+              runtime_name: 123,
+              model_label: "hint-model",
+              source: "saved",
+            } as unknown as RuntimeConfigHint,
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText(enAgents.profile_card.unknown_runtime)).toBeInTheDocument();
+    expect(screen.getByText("hint-model")).toBeInTheDocument();
+    expect(screen.queryByText(enAgents.profile_card.model_unset)).toBeNull();
+    expect(screen.queryByText("high")).toBeNull();
+  });
+
+  it("shows known effective_model when runtime and hint are both absent", () => {
+    mockAgents.current = [
+      makeAgent({
+        share_runtime: false,
+        runtime_mode: "local",
+        runtime_id: "",
+        model: "template-model",
+        thinking_level: "high",
+      }),
+    ];
+    mockRuntimes.current = [];
+
+    render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <AgentProfileCard
+          agentId="agent-1"
+          sourceTaskRuntime={{
+            effective_model: "run-model",
+          }}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText(enAgents.profile_card.unknown_runtime)).toBeInTheDocument();
+    expect(screen.getByText("run-model")).toBeInTheDocument();
+    expect(screen.queryByText(enAgents.profile_card.model_unset)).toBeNull();
     expect(screen.queryByText("template-model")).toBeNull();
     expect(screen.queryByText("high")).toBeNull();
   });

@@ -32,28 +32,36 @@ interface AgentProfileCardProps {
   sourceTaskRuntime?: SourceTaskRuntime | null;
 }
 
+function trimString(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 function sourceTaskRuntimeToAgentRuntime(
   sourceTaskRuntime: SourceTaskRuntime,
 ): AgentRuntime | null {
-  const runtimeId = sourceTaskRuntime.runtime_id?.trim() ?? "";
+  const runtimeId = trimString(sourceTaskRuntime.runtime_id);
+  const runtimeName = trimString(sourceTaskRuntime.runtime_name);
   const hintName =
     sourceTaskRuntime.runtime_config_hint?.kind === "agent"
-      ? sourceTaskRuntime.runtime_config_hint.runtime_name.trim()
+      ? trimString(sourceTaskRuntime.runtime_config_hint.runtime_name)
       : "";
-  const provider = sourceTaskRuntime.runtime_provider?.trim() ?? "";
+  const provider = trimString(sourceTaskRuntime.runtime_provider);
   const providerLabel = provider ? providerDisplayName(provider) : "";
-  const name =
-    sourceTaskRuntime.runtime_name?.trim() ||
-    hintName ||
-    providerLabel ||
-    runtimeId;
-  const customName = sourceTaskRuntime.runtime_custom_name?.trim() || null;
+  const customName = trimString(sourceTaskRuntime.runtime_custom_name) || null;
   const runtimeMode =
     sourceTaskRuntime.runtime_mode === "cloud" ? "cloud" : "local";
-  const ownerId = sourceTaskRuntime.runtime_owner_id ?? null;
-  if (!name && !customName && !provider && !ownerId && runtimeMode !== "cloud") {
+  const ownerId = trimString(sourceTaskRuntime.runtime_owner_id) || null;
+  if (
+    !runtimeName &&
+    !hintName &&
+    !customName &&
+    !provider &&
+    !ownerId &&
+    runtimeMode !== "cloud"
+  ) {
     return null;
   }
+  const name = runtimeName || hintName || providerLabel || runtimeId;
   return {
     id: runtimeId,
     workspace_id: "",
@@ -81,10 +89,10 @@ function sourceTaskRuntimeModelLabel(
 ): string {
   const hint = sourceTaskRuntime.runtime_config_hint;
   if (hint?.kind === "agent") {
-    const fromHint = hint.model_label?.trim() || hint.model_name?.trim() || "";
+    const fromHint = trimString(hint.model_label) || trimString(hint.model_name);
     if (fromHint) return fromHint;
   }
-  return sourceTaskRuntime.effective_model?.trim() || "";
+  return trimString(sourceTaskRuntime.effective_model);
 }
 
 export function AgentProfileCard({
@@ -131,7 +139,7 @@ export function AgentProfileCard({
   // issue comments reflect the machine/model that actually produced the reply.
   const isSmart = agent.share_runtime === false;
   const current = agent.runtime_config_summary?.current ?? null;
-  const sourceRuntimeId = sourceTaskRuntime?.runtime_id?.trim() ?? "";
+  const sourceRuntimeId = trimString(sourceTaskRuntime?.runtime_id);
   const runtime = sourceTaskRuntime
     ? ((canOpenProfile && sourceRuntimeId
         ? runtimes.find((r) => r.id === sourceRuntimeId)
@@ -162,7 +170,7 @@ export function AgentProfileCard({
       : agent.model;
   const displayThinkingLevel = sourceTaskRuntime
     ? sourceTaskRuntime.effective_thinking_level !== undefined
-      ? sourceTaskRuntime.effective_thinking_level.trim()
+      ? trimString(sourceTaskRuntime.effective_thinking_level)
       : isSmart
         ? ""
         : agent.thinking_level
@@ -359,17 +367,18 @@ function ModelRow({
   thinkingLevel?: string;
 }) {
   const { t } = useT("agents");
-  const hasModel = model.trim().length > 0;
-  const effort = thinkingLevel?.trim();
+  const normalizedModel = trimString(model);
+  const hasModel = normalizedModel.length > 0;
+  const effort = trimString(thinkingLevel);
   return (
     <div className="flex items-center gap-1.5">
       <span className="w-12 shrink-0 text-muted-foreground">
         {t(($) => $.profile_card.model_label)}
       </span>
       {hasModel ? (
-        <TruncatedTooltip content={model}>
+        <TruncatedTooltip content={normalizedModel}>
           <span className="min-w-0 truncate font-mono text-micro">
-            {model}
+            {normalizedModel}
           </span>
         </TruncatedTooltip>
       ) : (
