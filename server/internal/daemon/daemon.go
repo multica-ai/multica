@@ -6996,7 +6996,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 	phaseRecorder.Mark(taskPhaseClaimed)
 	defer phaseRecorder.Mark(taskPhaseFinished)
 	d.beginActiveTaskSummary(task, provider)
-	terminalSummaryPhase := "completed"
+	terminalSummaryPhase := "failed"
 	defer func() {
 		d.finishActiveTaskSummary(task.ID, terminalSummaryPhase)
 	}()
@@ -7217,10 +7217,13 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		result.FailureReason = taskfailure.ReasonRuntimeRecovery.String()
 		result.Comment = "daemon shut down while task was in flight"
 	}
-	if result.Status == "failed" {
-		terminalSummaryPhase = "failed"
-	} else if result.Status == "cancelled" {
+	switch result.Status {
+	case "completed":
+		terminalSummaryPhase = "completed"
+	case "cancelled":
 		terminalSummaryPhase = "cancelled"
+	default:
+		terminalSummaryPhase = "failed"
 	}
 
 	d.reportTaskResult(ctx, task.ID, result, taskLog)

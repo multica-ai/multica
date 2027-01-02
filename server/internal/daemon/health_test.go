@@ -22,6 +22,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func TestHealthHandlerReportsEmptyCLICommitWithoutFallback(t *testing.T) {
@@ -1437,5 +1438,84 @@ func TestHealthHandlerTaskSummaries(t *testing.T) {
 	}
 	if recent[0].TaskID != fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1) {
 		t.Errorf("newest recent task = %q, want %q", recent[0].TaskID, fmt.Sprintf("task-extra-%d", maxRecentHealthTasks+1))
+	}
+}
+
+func TestHandleTask_RecentTaskSummaryPhase(t *testing.T) {
+	t.Parallel()
+	cleanupReason := taskfailure.ReasonProcessCleanupUnconfirmed.String()
+	cases := []struct {
+		name, status, reason, wantEndpoint, wantReason, wantPhase string
+		runErr                                                    error
+		shutdown                                                  bool
+	}{
+		{"completed", "completed", "", "/complete", "", "completed", nil, false},
+		{"blocked generic failure", "blocked", "", "/fail", "", "failed", nil, false},
+		{"blocked timeout during shutdown", "blocked", "timeout", "/fail", "timeout", "failed", nil, true},
+		{"blocked idle watchdog", "blocked", "idle_watchdog", "/fail", "idle_watchdog", "failed", nil, false},
+		{"blocked cleanup unconfirmed with error", "blocked", cleanupReason, "/fail", cleanupReason, "failed", errors.New("worktree finalize failed"), false},
+		{"explicit cancelled", "cancelled", "", "/fail", "cancelled", "cancelled", nil, false},
+		{"shutdown runtime recovery", "cancelled", "", "/fail", "runtime_recovery", "cancelled", nil, true},
+		{"unknown status fails closed", "stalled", "", "/fail", "", "failed", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var (
+				mu       sync.Mutex
+				endpoint string
+				payload  map[string]any
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/status") {
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]string{"status": "running"})
+					return
+				}
+				mu.Lock()
+				endpoint = r.URL.Path
+				_ = json.NewDecoder(r.Body).Decode(&payload)
+				mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+			d := &Daemon{
+				client:             NewClient(srv.URL),
+				logger:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+				runtimeIndex:       map[string]Runtime{"rt": {ID: "rt", Provider: "codex"}},
+				cancelPollInterval: time.Hour,
+			}
+			d.runner = taskRunnerFunc(func(runCtx context.Context, _ Task, _ string, _ int, _ *slog.Logger) (TaskResult, error) {
+				if tc.shutdown {
+					cancel()
+					<-runCtx.Done()
+				}
+				return TaskResult{Status: tc.status, FailureReason: tc.reason}, tc.runErr
+			})
+			d.handleTask(ctx, Task{ID: "task-1", RuntimeID: "rt"}, newTestTaskSlot(0))
+			mu.Lock()
+			gotEndpoint, gotReason := endpoint, payload["failure_reason"]
+			mu.Unlock()
+			if !strings.HasSuffix(gotEndpoint, tc.wantEndpoint) {
+				t.Fatalf("endpoint = %q, want suffix %q", gotEndpoint, tc.wantEndpoint)
+			}
+			if tc.wantReason != "" && gotReason != tc.wantReason {
+				t.Fatalf("failure_reason = %v, want %q", gotReason, tc.wantReason)
+			}
+			rec := httptest.NewRecorder()
+			d.healthHandler(time.Now()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+			var resp HealthResponse
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &resp) != nil {
+				t.Fatalf("health status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if len(resp.ActiveTasks) != 0 || len(resp.RecentTasks) != 1 || resp.RecentTasks[0].TaskID != "task-1" {
+				t.Fatalf("unexpected /health summaries: active=%+v recent=%+v", resp.ActiveTasks, resp.RecentTasks)
+			}
+			if got := resp.RecentTasks[0].Phase; got != tc.wantPhase {
+				t.Errorf("recent_tasks[0].phase = %q, want %q", got, tc.wantPhase)
+			}
+		})
 	}
 }
