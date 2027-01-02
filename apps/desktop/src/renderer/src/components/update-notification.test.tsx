@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoreApi, UseBoundStore } from "zustand";
 import { I18nProvider } from "@multica/core/i18n/react";
@@ -106,9 +106,11 @@ import {
 function UpdateFlowTree({
   locale = "en",
   extra,
+  variant,
 }: {
   locale?: "en" | "zh-Hans";
   extra?: React.ReactNode;
+  variant?: React.ComponentProps<typeof UpdateRailEntry>["variant"];
 }) {
   return (
     <I18nProvider locale={locale} resources={RESOURCES}>
@@ -121,7 +123,7 @@ function UpdateFlowTree({
             </button>
           </div>
           <div data-testid="rail-slot">
-            <UpdateRailEntry />
+            <UpdateRailEntry variant={variant} />
           </div>
           <div data-testid="canvas-slot">
             <UpdatePromptCornerCard />
@@ -137,9 +139,11 @@ function renderUpdateFlow(locale: "en" | "zh-Hans" = "en", extra?: React.ReactNo
   return render(<UpdateFlowTree locale={locale} extra={extra} />);
 }
 
-async function renderHydratedDeferred() {
+async function renderHydratedDeferred(
+  variant?: React.ComponentProps<typeof UpdateRailEntry>["variant"],
+) {
   await act(async () => {
-    renderUpdateFlow();
+    render(<UpdateFlowTree variant={variant} />);
   });
   return screen.getByRole("button", { name: "Update ready" });
 }
@@ -778,6 +782,85 @@ describe("UpdateNotification (two-stage bottom-right -> AppRail)", () => {
     expect(
       screen.getByRole("button", { name: "Update ready" }),
     ).toBeInTheDocument();
+  });
+
+  it("renders a labelled full-width row in the expanded Multica 1.0 sidebar and opens the same prompt", async () => {
+    vi.useRealTimers();
+    mocks.getPromptState.mockResolvedValue({
+      version: "0.14.2",
+      shouldAutoOpen: false,
+      dismissed: true,
+    });
+    const trigger = await renderHydratedDeferred("v1-row");
+    expect(trigger).toHaveTextContent("Update ready");
+    expect(trigger).toHaveClass("w-full", "px-2");
+    expect(trigger).not.toHaveClass("size-8");
+    expect(trigger.closest('[data-slot="update-notification-entry"]')).not.toHaveClass(
+      "justify-center",
+    );
+    const dot = trigger.querySelector('[data-slot="update-ready-dot"]');
+    expect(dot).toHaveClass("size-1.5", "bg-success");
+    expect(dot).not.toHaveClass("size-2");
+
+    fireEvent.click(trigger);
+    expect(
+      await screen.findByText("v0.14.2 will be applied on next launch."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ["shows the full label on focus and hover when it is cut off", 240, true],
+    ["shows no tooltip when the label fits", 80, false],
+  ])("row: %s, and still opens the prompt on click", async (_name, scrollWidth, shown) => {
+    mocks.getPromptState.mockResolvedValue({
+      version: "0.14.2",
+      shouldAutoOpen: false,
+      dismissed: true,
+    });
+    const trigger = await renderHydratedDeferred("v1-row");
+    const label = trigger.querySelector<HTMLElement>('[data-slot="update-ready-label"]')!;
+    // jsdom has no layout, so give the label the box a browser would.
+    label.style.overflowX = "hidden";
+    Object.defineProperties(label, {
+      scrollWidth: { configurable: true, value: scrollWidth },
+      clientWidth: { configurable: true, value: 120 },
+    });
+    const tooltip = () => document.querySelector('[data-slot="tooltip-content"]');
+    const expectTooltip = () =>
+      shown ? expect(tooltip()).toHaveTextContent("Update ready") : expect(tooltip()).toBeNull();
+
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => trigger.focus());
+    expectTooltip();
+    act(() => trigger.blur());
+
+    fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expectTooltip();
+
+    fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+    fireEvent.click(trigger);
+    expect(screen.getByText("v0.14.2 will be applied on next launch.")).toBeInTheDocument();
+  });
+
+  it("uses the Multica 1.0 dot size on the collapsed rail and keeps the classic one", async () => {
+    vi.useRealTimers();
+    mocks.getPromptState.mockResolvedValue({
+      version: "0.14.2",
+      shouldAutoOpen: false,
+      dismissed: true,
+    });
+    const v1 = await renderHydratedDeferred("v1-rail");
+    expect(v1).toHaveClass("size-8");
+    expect(v1).toHaveTextContent("");
+    expect(v1.querySelector('[data-slot="update-ready-dot"]')).toHaveClass("size-1.5");
+    cleanup();
+
+    const classic = await renderHydratedDeferred();
+    expect(classic).toHaveClass("size-8");
+    expect(classic.querySelector('[data-slot="update-ready-dot"]')).toHaveClass("size-2");
   });
 
   it("drops above-chat-launcher clearance on the dedicated chat route", async () => {

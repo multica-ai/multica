@@ -722,9 +722,10 @@ export function DesktopShell() {
                           <V1Sidebar
                             flushTop
                             showCollapseButton={false}
-                            footerSlot={<UpdateRailEntry />}
+                            footerSlot={<UpdateRailEntry variant="v1-row" />}
+                            railFooterSlot={<UpdateRailEntry variant="v1-rail" />}
                           />
-                          <V1CompactNavSheet footerSlot={<UpdateRailEntry />} />
+                          <V1CompactNavSheet footerSlot={<UpdateRailEntry variant="v1-row" />} />
                         </>
                       ) : (
                         <>
