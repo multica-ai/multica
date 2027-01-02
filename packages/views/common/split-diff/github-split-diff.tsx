@@ -1,8 +1,21 @@
 "use client";
 
-import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronDown, UnfoldVertical } from "@multica/ui/icons";
+import { ChevronDown, Plus, UnfoldVertical } from "@multica/ui/icons";
 import { cn } from "@multica/ui/lib/utils";
 import { highlightBlock, highlightToLines } from "../task-transcript/diff-highlight";
 import {
@@ -12,6 +25,15 @@ import {
   type SplitDiffCell,
   type SplitDiffRow,
 } from "./split-diff-model";
+import {
+  diffLineKey,
+  diffLineSlots,
+  navigableSlots,
+  resolveDiffRange,
+  type DiffLineRange,
+  type DiffLineSide,
+  type DiffLineSlot,
+} from "./diff-line-selection";
 import "../../editor/styles/code.css";
 
 export type GitHubSplitMode = "split" | "unified";
@@ -20,6 +42,50 @@ export type GitHubSplitMode = "split" | "unified";
 export type GitHubSplitGutter = "sign" | "tint";
 
 type SideHtml = { left?: string; right?: string };
+
+/** How a line with a saved note is drawn. */
+export interface DiffLineDecoration {
+  /** The line belongs to a saved note's range: drawn with a brand edge. */
+  annotated?: boolean;
+  /** The note's numbered marker, on the last line of its range. */
+  marker?: { number: number; label: string; onClick: () => void };
+}
+
+/**
+ * Optional per-line selection on the line numbers. Without it the renderer
+ * draws exactly what it always has. With it, each line number becomes one
+ * stop of a roving tab group: click, drag or Shift+click picks a range, ↑/↓
+ * move, Shift+↑/↓ extend, Enter commits and Esc cancels. The caller owns the
+ * range and what a committed range opens.
+ */
+export interface DiffLineSelection {
+  range: DiffLineRange | null;
+  onRangeChange: (range: DiffLineRange | null) => void;
+  onCommit: (range: DiffLineRange) => void;
+  onCancel?: () => void;
+  lineLabel: (side: DiffLineSide, line: number) => string;
+  /** Set when no new range may be picked; the affordance stays visible but inert. */
+  disabledReason?: string;
+  decorations?: ReadonlyMap<string, DiffLineDecoration>;
+  /** Rendered under a drawn item, e.g. a composer under a range's last row. */
+  renderAfterItem?: (itemIndex: number) => ReactNode;
+  /** Move focus to a line number; bump `seq` to repeat the same line. */
+  focusRequest?: { key: string; seq: number } | null;
+}
+
+interface LineSelectionContextValue {
+  selected: ReadonlySet<string>;
+  activeKey: string | null;
+  decorations?: ReadonlyMap<string, DiffLineDecoration>;
+  disabledReason?: string;
+  lineLabel: (side: DiffLineSide, line: number) => string;
+  onPointerDown: (key: string, event: ReactPointerEvent) => void;
+  onPointerEnter: (key: string) => void;
+  onKeyDown: (key: string, event: ReactKeyboardEvent) => void;
+  onFocus: (key: string) => void;
+}
+
+const LineSelectionContext = createContext<LineSelectionContextValue | null>(null);
 
 function TabArrow() {
   return (
@@ -164,32 +230,72 @@ function DiffSide({
 }) {
   const empty = cell.kind === "empty";
   const tint = gutter === "tint";
+  const selection = useContext(LineSelectionContext);
+  const key = selection && line !== null && !empty ? diffLineKey(side, line) : null;
+  const selected = key !== null && selection!.selected.has(key);
+  const decoration = key !== null ? selection!.decorations?.get(key) : undefined;
+  const gutterClass = cn(
+    "flex w-10 shrink-0 items-start justify-end self-stretch border-r py-0.5 pr-1.5 font-mono text-micro leading-5 tabular-nums select-none",
+    tint && cell.kind === "remove" && "bg-destructive/20 text-destructive",
+    tint && cell.kind === "add" && "bg-success/20 text-success",
+    tint && cell.kind === "equal" && "bg-muted/80 text-muted-foreground",
+    tint && empty && "bg-muted/30 text-muted-foreground",
+    !tint && "bg-muted/80 text-muted-foreground",
+  );
   return (
     <div
       data-change-diff-side={side}
       data-change-diff-kind={cell.kind}
       data-change-diff-gutter={gutter}
+      data-diff-line-selected={selected ? "" : undefined}
+      data-diff-line-annotated={decoration?.annotated ? "" : undefined}
       className={cn(
         "flex min-w-0 items-stretch border-b",
         withBorder && "sm:border-r",
         cell.kind === "remove" && "bg-destructive/10",
         cell.kind === "add" && "bg-success/10",
         empty && "bg-muted/30",
+        key !== null && "relative",
+        selected && "bg-brand/10",
+        decoration?.annotated && "shadow-[inset_2px_0_0_var(--brand)]",
       )}
     >
-      <span
-        data-change-diff-line={line ?? ""}
-        className={cn(
-          "flex w-10 shrink-0 items-start justify-end self-stretch border-r py-0.5 pr-1.5 font-mono text-micro leading-5 tabular-nums select-none",
-          tint && cell.kind === "remove" && "bg-destructive/20 text-destructive",
-          tint && cell.kind === "add" && "bg-success/20 text-success",
-          tint && cell.kind === "equal" && "bg-muted/80 text-muted-foreground",
-          tint && empty && "bg-muted/30 text-muted-foreground",
-          !tint && "bg-muted/80 text-muted-foreground",
-        )}
-      >
-        {line ?? ""}
-      </span>
+      {key !== null && selection ? (
+        <button
+          type="button"
+          data-change-diff-line={line ?? ""}
+          data-diff-line-key={key}
+          tabIndex={selection.activeKey === key ? 0 : -1}
+          aria-label={selection.lineLabel(side, line!)}
+          aria-pressed={selected}
+          aria-disabled={selection.disabledReason ? true : undefined}
+          title={selection.disabledReason}
+          onPointerDown={(event) => selection.onPointerDown(key, event)}
+          onPointerEnter={() => selection.onPointerEnter(key)}
+          onKeyDown={(event) => selection.onKeyDown(key, event)}
+          onFocus={() => selection.onFocus(key)}
+          className={cn(
+            gutterClass,
+            "group/line relative cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            selection.disabledReason && "cursor-not-allowed",
+          )}
+        >
+          <span className="group-hover/line:invisible group-focus-visible/line:invisible">{line}</span>
+          <span
+            aria-hidden
+            className={cn(
+              "absolute inset-0 hidden items-center justify-center text-brand group-hover/line:flex group-focus-visible/line:flex",
+              selection.disabledReason && "text-muted-foreground",
+            )}
+          >
+            <Plus className="size-3.5" />
+          </span>
+        </button>
+      ) : (
+        <span data-change-diff-line={line ?? ""} className={gutterClass}>
+          {line ?? ""}
+        </span>
+      )}
       {tint ? null : (
         <span
           data-change-diff-sign={signFor(cell.kind) || " "}
@@ -205,6 +311,16 @@ function DiffSide({
       <pre className="min-h-[1.5rem] min-w-0 flex-1 px-1 py-0.5 font-mono text-caption leading-5 text-foreground whitespace-pre-wrap break-all [overflow-wrap:anywhere]">
         {empty ? null : <DiffParts cell={cell} language={language} lineHtml={html} />}
       </pre>
+      {decoration?.marker ? (
+        <button
+          type="button"
+          aria-label={decoration.marker.label}
+          onClick={decoration.marker.onClick}
+          className="absolute top-0.5 right-1 flex size-5 cursor-pointer items-center justify-center rounded-md bg-brand text-micro font-medium text-brand-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {decoration.marker.number}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -464,6 +580,7 @@ export function GitHubSplitDiff({
   expandUnchangedLabel,
   onExpandCollapse,
   className,
+  lineSelection,
 }: {
   items: DiffViewItem[];
   mode?: GitHubSplitMode;
@@ -473,8 +590,11 @@ export function GitHubSplitDiff({
   expandUnchangedLabel: (count: number) => string;
   onExpandCollapse: (id: string) => void;
   className?: string;
+  /** Off by default: without it no line is selectable and nothing changes. */
+  lineSelection?: DiffLineSelection;
 }) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const staticRef = useRef<HTMLDivElement>(null);
   const enableVirtual = virtualize === true || (virtualize !== false && items.length >= VIRTUALIZE_MIN_ITEMS);
   const highlights = useMemo(() => buildItemHighlights(items, language), [items, language]);
   const virtualizer = useVirtualizer({
@@ -485,33 +605,48 @@ export function GitHubSplitDiff({
     enabled: enableVirtual,
   });
 
+  const selectionContext = useLineSelection({
+    items,
+    mode,
+    lineSelection,
+    containerRef: enableVirtual ? parentRef : staticRef,
+    scrollToIndex: enableVirtual ? (index) => virtualizer.scrollToIndex(index, { align: "auto" }) : undefined,
+  });
+
   const renderItem = (item: DiffViewItem, index: number) => (
-    <DiffItemView
-      item={item}
-      mode={mode}
-      highlight={highlights[index]}
-      language={language}
-      gutter={gutter}
-      onExpandCollapse={onExpandCollapse}
-      expandUnchangedLabel={expandUnchangedLabel}
-    />
+    <>
+      <DiffItemView
+        item={item}
+        mode={mode}
+        highlight={highlights[index]}
+        language={language}
+        gutter={gutter}
+        onExpandCollapse={onExpandCollapse}
+        expandUnchangedLabel={expandUnchangedLabel}
+      />
+      {lineSelection?.renderAfterItem?.(index)}
+    </>
   );
 
   if (!enableVirtual) {
     return (
-      <div
-        data-github-split-diff=""
-        data-github-split-mode={mode}
-        className={cn("transcript-code overflow-x-auto", className)}
-      >
-        {items.map((item, index) => (
-          <div key={itemKey(item, index)}>{renderItem(item, index)}</div>
-        ))}
-      </div>
+      <LineSelectionContext.Provider value={selectionContext}>
+        <div
+          ref={staticRef}
+          data-github-split-diff=""
+          data-github-split-mode={mode}
+          className={cn("transcript-code overflow-x-auto", className)}
+        >
+          {items.map((item, index) => (
+            <div key={itemKey(item, index)}>{renderItem(item, index)}</div>
+          ))}
+        </div>
+      </LineSelectionContext.Provider>
     );
   }
 
   return (
+    <LineSelectionContext.Provider value={selectionContext}>
     <div
       ref={parentRef}
       data-github-split-diff=""
@@ -536,7 +671,149 @@ export function GitHubSplitDiff({
         })}
       </div>
     </div>
+    </LineSelectionContext.Provider>
   );
+}
+
+/** Pointer, keyboard and focus handling for {@link DiffLineSelection}. */
+function useLineSelection({
+  items,
+  mode,
+  lineSelection,
+  containerRef,
+  scrollToIndex,
+}: {
+  items: DiffViewItem[];
+  mode: GitHubSplitMode;
+  lineSelection?: DiffLineSelection;
+  containerRef: RefObject<HTMLDivElement | null>;
+  scrollToIndex?: (index: number) => void;
+}): LineSelectionContextValue | null {
+  const enabled = !!lineSelection;
+  const slots = useMemo(() => (enabled ? diffLineSlots(items, mode) : []), [enabled, items, mode]);
+  const range = lineSelection?.range ?? null;
+  const selected = useMemo(
+    () => new Set(resolveDiffRange(slots, mode, range).map((slot) => slot.key)),
+    [slots, mode, range],
+  );
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const [pendingFocus, setPendingFocus] = useState<{ key: string; seq: number } | null>(null);
+  const latest = useRef({ lineSelection, range, slots });
+  latest.current = { lineSelection, range, slots };
+  const dragging = useRef(false);
+
+  // The one tab stop: the last line used, else the first line drawn.
+  const tabKey = activeKey && slots.some((slot) => slot.key === activeKey) ? activeKey : (slots[0]?.key ?? null);
+
+  const focusRequest = lineSelection?.focusRequest;
+  useEffect(() => {
+    if (focusRequest) setPendingFocus(focusRequest);
+  }, [focusRequest]);
+
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const find = () =>
+      containerRef.current?.querySelector<HTMLElement>(`[data-diff-line-key="${pendingFocus.key}"]`) ?? null;
+    const target = find();
+    if (target) {
+      target.focus({ preventScroll: false });
+      setActiveKey(pendingFocus.key);
+      setPendingFocus(null);
+      return;
+    }
+    // A virtualized line may not be mounted yet: bring it into view, then retry.
+    const slot = latest.current.slots.find((candidate) => candidate.key === pendingFocus.key);
+    if (!slot || !scrollToIndex) {
+      setPendingFocus(null);
+      return;
+    }
+    scrollToIndex(slot.itemIndex);
+    const frame = requestAnimationFrame(() => {
+      find()?.focus();
+      setActiveKey(pendingFocus.key);
+      setPendingFocus(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [pendingFocus, containerRef, scrollToIndex]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const end = () => {
+      if (!dragging.current) return;
+      dragging.current = false;
+      const { lineSelection: current, range: currentRange } = latest.current;
+      if (current && currentRange) current.onCommit(currentRange);
+    };
+    document.addEventListener("pointerup", end);
+    document.addEventListener("pointercancel", end);
+    return () => {
+      document.removeEventListener("pointerup", end);
+      document.removeEventListener("pointercancel", end);
+    };
+  }, [enabled]);
+
+  if (!lineSelection) return null;
+
+  const move = (from: DiffLineSlot, step: number): DiffLineSlot | undefined => {
+    const order = navigableSlots(slots, mode, from);
+    return order[order.indexOf(from) + step];
+  };
+
+  return {
+    selected,
+    activeKey: tabKey,
+    decorations: lineSelection.decorations,
+    disabledReason: lineSelection.disabledReason,
+    lineLabel: lineSelection.lineLabel,
+    onFocus: setActiveKey,
+    onPointerDown: (key, event) => {
+      if (event.button !== 0 || lineSelection.disabledReason) return;
+      // Keep the press from starting a text selection across the code.
+      event.preventDefault();
+      (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+      setActiveKey(key);
+      dragging.current = true;
+      lineSelection.onRangeChange(
+        event.shiftKey && range ? { anchor: range.anchor, focus: key } : { anchor: key, focus: key },
+      );
+    },
+    onPointerEnter: (key) => {
+      const current = latest.current.range;
+      if (!dragging.current || !current || current.focus === key) return;
+      lineSelection.onRangeChange({ anchor: current.anchor, focus: key });
+    },
+    onKeyDown: (key, event) => {
+      const slot = slots.find((candidate) => candidate.key === key);
+      if (!slot) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const next = move(slot, event.key === "ArrowDown" ? 1 : -1);
+        if (!next) return;
+        if (event.shiftKey && !lineSelection.disabledReason) {
+          const anchor = range && selected.has(key) ? range.anchor : key;
+          const anchorSlot = slots.find((candidate) => candidate.key === anchor);
+          // A range never leaves its hunk.
+          if (anchorSlot && next.hunk !== anchorSlot.hunk) return;
+          lineSelection.onRangeChange({ anchor, focus: next.key });
+        }
+        setPendingFocus({ key: next.key, seq: Date.now() });
+        return;
+      }
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        if (lineSelection.disabledReason) return;
+        const committed = range && selected.has(key) ? range : { anchor: key, focus: key };
+        if (committed !== range) lineSelection.onRangeChange(committed);
+        lineSelection.onCommit(committed);
+        return;
+      }
+      if (event.key === "Escape" && (range || lineSelection.onCancel)) {
+        event.preventDefault();
+        lineSelection.onRangeChange(null);
+        lineSelection.onCancel?.();
+      }
+    },
+  };
 }
 
 function itemKey(item: DiffViewItem, index: number): string {
