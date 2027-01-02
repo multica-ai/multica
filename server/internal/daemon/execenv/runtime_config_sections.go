@@ -1666,6 +1666,7 @@ func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []b
 		writeWorkflowAutopilot(&b)
 	case kindIssue:
 		writeWorkflowIssue(&b, ctx)
+		b.WriteString("- Runtime ownership stays on the issue's default owner (creator); a manual @ runtime selection applies once (and propagates within same-issue agent handoffs only). Only when a user explicitly asks to use their runtime for all future runs on this issue, run `multica issue update <issue-id> --runtime-owner me` (or `--runtime-owner default` to restore the creator).\n\n")
 		if askQuestionsInBrief(ctx) {
 			writeAskingForDecision(&b)
 		}

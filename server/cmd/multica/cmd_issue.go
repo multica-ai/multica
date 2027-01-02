@@ -636,6 +636,7 @@ var validIssueListFields = slices.DeleteFunc(slices.Clone(validIssueFields), fun
 var validIssueDetailFields = append(append([]string{}, validIssueFields...),
 	"description_revision", "blocking", "reactions", "attachments",
 	"source_context", "autopilot_origin", "pinned_comments", "sub_issue_layout",
+	"runtime_owner_user_id",
 )
 
 // directionalIssueSortColumns are the sort keys for which --direction is
@@ -807,6 +808,7 @@ func init() {
 	issueUpdateCmd.Flags().StringArray("remove-blocked-by", nil, "Remove a manual blocker (repeatable; stage waits follow stage/parent)")
 	issueUpdateCmd.Flags().Int("stage", 0, "Stage ordinal (>=1) for this sub-issue; see issue create --stage")
 	issueUpdateCmd.Flags().Float64("position", 0, "Ordering position within the board column (lower sorts first); prefer issue reorder for relative moves")
+	issueUpdateCmd.Flags().String("runtime-owner", "", "Switch the issue's persistent default smart-runtime owner: 'me', a workspace member user ID, or 'default'/'creator'/'' to restore the issue creator")
 	issueUpdateCmd.Flags().Bool("no-start", false, "Apply the update without starting an agent run")
 	issueUpdateCmd.Flags().String("duplicate-of", "", "Mark the issue as a duplicate of this original issue (key like MUL-123, or full UUID) and cancel it; --status, if given, must be cancelled, and description/attachment changes must go in a separate update")
 	issueUpdateCmd.Flags().String("output", "json", "Output format: table or json")
@@ -2346,6 +2348,16 @@ func runIssueUpdate(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("position") {
 		v, _ := cmd.Flags().GetFloat64("position")
 		body["position"] = v
+	}
+	if cmd.Flags().Changed("runtime-owner") {
+		v, _ := cmd.Flags().GetString("runtime-owner")
+		trimmed := strings.TrimSpace(v)
+		switch strings.ToLower(trimmed) {
+		case "", "default", "creator":
+			body["runtime_owner_user_id"] = nil
+		default:
+			body["runtime_owner_user_id"] = trimmed
+		}
 	}
 
 	if len(body) == 0 && len(attachmentPaths) == 0 && prAutoCompleteDisabled == nil {
