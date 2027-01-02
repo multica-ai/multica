@@ -31,11 +31,13 @@ export function ThinkingPicker({
   levels,
   canEdit = true,
   allowClear = true,
+  inheritedLevelLabel,
   variant = "chip",
   showLabel = true,
   onChange,
 }: {
-  /** Persisted thinking_level — "" means "follow local CLI config". */
+  /** Persisted thinking_level — "" means "follow local CLI config" (or the
+   *  model's own built-in tier when `inheritedLevelLabel` is supplied). */
   value: string;
   /** Supported levels for the current (runtime, model) pair. Usually
    *  non-empty when the row is shown, but the stale-orphan clear path
@@ -46,6 +48,11 @@ export function ThinkingPicker({
   canEdit?: boolean;
   /** ZCode requires an explicit reasoning level for reasoning-capable models. */
   allowClear?: boolean;
+  /** Display label of the built-in effort tier encoded in a legacy model ID
+   *  (e.g. "High" for Antigravity `gemini-4-neon-high`). Shown when `value`
+   *  is empty and used in the clear-override button copy without writing back
+   *  the inherited level. */
+  inheritedLevelLabel?: string;
   variant?: "chip" | "field";
   showLabel?: boolean;
   onChange: (next: string) => Promise<void> | void;
@@ -54,13 +61,26 @@ export function ThinkingPicker({
   const [open, setOpen] = useState(false);
 
   const selected = value ? levels.find((l) => l.value === value) : undefined;
+  const emptyLabel = inheritedLevelLabel
+    ? t(($) => $.pickers.thinking_inherited_from_model, {
+        level: inheritedLevelLabel,
+      })
+    : t(($) => $.pickers.thinking_default);
   // Unknown-but-set value (model swap that dropped the option, CLI upgrade
   // that trimmed the catalog): show the raw token so the user can see what
   // is actually persisted and clear it, rather than silently labelling it
   // "Default" when the backend would still send the stale value.
-  const triggerLabel = selected
-    ? selected.label
-    : value || t(($) => $.pickers.thinking_default);
+  const triggerLabel = selected ? selected.label : value || emptyLabel;
+  const clearLabel = inheritedLevelLabel
+    ? t(($) => $.pickers.thinking_restore_model_level, {
+        level: inheritedLevelLabel,
+      })
+    : t(($) => $.pickers.thinking_clear);
+  const clearTitle = inheritedLevelLabel
+    ? t(($) => $.pickers.thinking_restore_model_level_title, {
+        level: inheritedLevelLabel,
+      })
+    : t(($) => $.pickers.thinking_clear_title);
   const triggerTitle = t(($) => $.pickers.thinking_tooltip, {
     value: triggerLabel,
   });
@@ -175,13 +195,13 @@ export function ThinkingPicker({
       ))}
 
       {value && allowClear && (
-        <TooltipHint label={t(($) => $.pickers.thinking_clear_title)}>
+        <TooltipHint label={clearTitle}>
           <button
             type="button"
             onClick={() => void select("")}
             className="mt-1 flex w-full items-center border-t px-3 py-2 text-left text-caption text-muted-foreground transition-colors hover:bg-accent/50"
           >
-            {t(($) => $.pickers.thinking_clear)}
+            {clearLabel}
           </button>
         </TooltipHint>
       )}

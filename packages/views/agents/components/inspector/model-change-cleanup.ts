@@ -63,7 +63,15 @@ export function buildModelChangeUpdate(input: {
   ) {
     return update;
   }
-  if (input.catalog === null || !input.model) return update;
+  if (!input.model) {
+    // Antigravity rejects a persisted thinking_level when no model is pinned,
+    // so clearing the model must also clear thinking_level in the same PATCH.
+    if (input.provider === "antigravity" && input.thinkingLevel) {
+      update.thinking_level = "";
+    }
+    return update;
+  }
+  if (input.catalog === null) return update;
 
   const entry = findModelCapabilityEntry(
     input.catalog,

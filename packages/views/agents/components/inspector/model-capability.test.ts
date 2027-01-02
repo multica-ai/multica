@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeModel } from "@multica/core/types";
 import {
+  antigravityInheritedThinkingLevel,
   findModelCapabilityEntry,
   modelIdForCapabilityLookup,
 } from "./model-capability";
@@ -63,5 +64,81 @@ describe("model capability lookup", () => {
     expect(
       findModelCapabilityEntry(TAGGED, "claude-sonnet-5", "claude")?.id,
     ).toBe("claude-sonnet-5");
+  });
+
+  it("matches Antigravity models exact-first and only maps valid advertised effort suffixes", () => {
+    const AGY_MODELS: RuntimeModel[] = [
+      {
+        id: "gemini-4-neon",
+        label: "Gemini 4 Neon",
+        provider: "antigravity",
+        thinking: {
+          supported_levels: [
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+            { value: "xhigh", label: "Extra high" },
+            { value: "ultra", label: "Ultra" },
+          ],
+        },
+      },
+      {
+        id: "gemini-3.1-pro",
+        label: "Gemini 3.1 Pro",
+        provider: "antigravity",
+        thinking: {
+          supported_levels: [
+            { value: "low", label: "Low" },
+            { value: "high", label: "High" },
+          ],
+        },
+      },
+      {
+        id: "claude-opus-4-6-thinking",
+        label: "Claude Opus 4.6 (Thinking)",
+        provider: "antigravity",
+      },
+    ];
+
+    const neonHigh = findModelCapabilityEntry(AGY_MODELS, "gemini-4-neon-high", "antigravity");
+    expect(neonHigh?.id).toBe("gemini-4-neon");
+    expect(antigravityInheritedThinkingLevel(neonHigh, "gemini-4-neon-high", "antigravity")).toEqual({
+      value: "high",
+      label: "High",
+    });
+
+    // Any catalog-advertised level suffix (not just a hardcoded list) resolves.
+    const neonUltra = findModelCapabilityEntry(AGY_MODELS, "gemini-4-neon-ultra", "antigravity");
+    expect(neonUltra?.id).toBe("gemini-4-neon");
+    expect(antigravityInheritedThinkingLevel(neonUltra, "gemini-4-neon-ultra", "antigravity")).toEqual({
+      value: "ultra",
+      label: "Ultra",
+    });
+
+    const neonBase = findModelCapabilityEntry(AGY_MODELS, "gemini-4-neon", "antigravity");
+    expect(neonBase?.id).toBe("gemini-4-neon");
+    expect(antigravityInheritedThinkingLevel(neonBase, "gemini-4-neon", "antigravity")).toBeUndefined();
+
+    // Unsupported suffix for Pro stays fail-closed (mirrors antigravityModelError).
+    expect(
+      findModelCapabilityEntry(AGY_MODELS, "gemini-3.1-pro-xhigh", "antigravity"),
+    ).toBeUndefined();
+
+    // Legacy ungrouped CLI catalog prefers exact match over suffix stripping.
+    const LEGACY_UNGROUPED: RuntimeModel[] = [
+      { id: "gemini-3.1-pro-high", label: "Gemini 3.1 Pro (High)", provider: "antigravity" },
+      { id: "gemini-3.1-pro-low", label: "Gemini 3.1 Pro (Low)", provider: "antigravity" },
+    ];
+    const proLow = findModelCapabilityEntry(LEGACY_UNGROUPED, "gemini-3.1-pro-low", "antigravity");
+    expect(proLow?.id).toBe("gemini-3.1-pro-low");
+    expect(antigravityInheritedThinkingLevel(proLow, "gemini-3.1-pro-low", "antigravity")).toBeUndefined();
+
+    // modelIdForCapabilityLookup keeps non-Claude providers exact.
+    expect(
+      modelIdForCapabilityLookup("antigravity", "gemini-4-neon-high"),
+    ).toBe("gemini-4-neon-high");
+    expect(
+      modelIdForCapabilityLookup("antigravity", "claude-opus-4-6-thinking"),
+    ).toBe("claude-opus-4-6-thinking");
+    expect(modelIdForCapabilityLookup("codex", "gpt-5-high")).toBe("gpt-5-high");
   });
 });

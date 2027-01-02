@@ -34,7 +34,7 @@ vi.mock("@multica/core/api", () => ({
   },
 }));
 
-import { ThinkingPropRow } from "./thinking-prop-row";
+import { ThinkingPropRow, ThinkingSettingField } from "./thinking-prop-row";
 
 const CLAUDE_MODEL: RuntimeModel = {
   id: "claude-sonnet-4-6",
@@ -398,5 +398,143 @@ describe("ThinkingPropRow", () => {
     const clearButton = await screen.findByRole("button", { name: "Follow CLI config" });
     fireEvent.click(clearButton);
     expect(onChange).toHaveBeenCalledWith("");
+  });
+
+  it("hides the picker for an empty antigravity model and shows it for pinned or legacy-suffixed models", async () => {
+    const AGY_MODEL: RuntimeModel = {
+      id: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      provider: "antigravity",
+      thinking: {
+        supported_levels: [
+          { value: "low", label: "Low" },
+          { value: "high", label: "High" },
+          { value: "xhigh", label: "Extra high" },
+        ],
+      },
+    };
+    mockInitiateListModels.mockResolvedValue(listResult([AGY_MODEL]));
+    mockGetListModelsResult.mockResolvedValue(listResult([AGY_MODEL]));
+
+    const { unmount } = renderRow({
+      provider: "antigravity",
+      model: "",
+      value: "",
+    });
+    await waitFor(() => {
+      expect(mockInitiateListModels).toHaveBeenCalled();
+    });
+    await expect(screen.findByText("Thinking")).rejects.toThrow();
+    unmount();
+
+    // Pinned base model renders the thinking picker.
+    const pinned = renderRow({
+      provider: "antigravity",
+      model: "gemini-4-neon",
+      value: "",
+    });
+    await screen.findByText("Thinking");
+    pinned.unmount();
+
+    // Legacy effort-suffixed model ID also resolves its base model's levels,
+    // displays the built-in tier without writing it back, and lets an explicit
+    // override revert to that model tier with empty-string semantics.
+    const onLegacyChange = vi.fn();
+    const legacyRow = renderRow({
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+      value: "",
+      onChange: onLegacyChange,
+    });
+    await screen.findByText("Thinking");
+    expect((await screen.findAllByText("High (from model)")).length).toBeGreaterThan(0);
+    expect(onLegacyChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button"));
+    expect(await screen.findByText("Extra high")).toBeInTheDocument();
+    legacyRow.unmount();
+
+    // Explicit override takes precedence and clears back to "" with model-level copy.
+    const onOverrideChange = vi.fn();
+    const overrideRow = renderRow({
+      provider: "antigravity",
+      model: "gemini-4-neon-high",
+      value: "low",
+      onChange: onOverrideChange,
+    });
+    await screen.findByText("Thinking");
+    expect((await screen.findAllByText("Low")).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button"));
+    const restoreBtn = await screen.findByRole("button", { name: "Restore model level High" });
+    fireEvent.click(restoreBtn);
+    expect(onOverrideChange).toHaveBeenCalledWith("");
+    overrideRow.unmount();
+
+    // General settings field mirrors the same inherited label in read-only and override modes.
+    const fieldClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const onFieldChange = vi.fn();
+    const fieldView = render(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={fieldClient}>
+          <ThinkingSettingField
+            label="Thinking"
+            runtimeId="rt-1"
+            runtimeOnline
+            provider="antigravity"
+            model="gemini-4-neon-high"
+            value=""
+            canEdit={false}
+            onChange={onFieldChange}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("High (from model)")).toBeInTheDocument();
+    expect(screen.queryByText("Follow CLI config")).toBeNull();
+    fieldView.rerender(
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={fieldClient}>
+          <ThinkingSettingField
+            label="Thinking"
+            runtimeId="rt-1"
+            runtimeOnline
+            provider="antigravity"
+            model="gemini-4-neon-high"
+            value="low"
+            canEdit
+            onChange={onFieldChange}
+          />
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Thinking/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore model level High" }));
+    expect(onFieldChange).toHaveBeenCalledWith("");
+    fieldView.unmount();
+
+    // Unsupported manual effort suffix stays fail-closed (never borrows Pro levels).
+    const PRO_MODEL: RuntimeModel = {
+      id: "gemini-3.1-pro",
+      label: "Gemini 3.1 Pro",
+      provider: "antigravity",
+      thinking: {
+        supported_levels: [
+          { value: "low", label: "Low" },
+          { value: "high", label: "High" },
+        ],
+      },
+    };
+    mockInitiateListModels.mockResolvedValue(listResult([PRO_MODEL]));
+    mockGetListModelsResult.mockResolvedValue(listResult([PRO_MODEL]));
+    renderRow({
+      provider: "antigravity",
+      model: "gemini-3.1-pro-xhigh",
+      value: "",
+    });
+    await waitFor(() => {
+      expect(mockInitiateListModels).toHaveBeenCalled();
+    });
+    await expect(screen.findByText("Thinking")).rejects.toThrow();
   });
 });

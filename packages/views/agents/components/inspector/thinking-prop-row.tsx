@@ -9,6 +9,7 @@ import { SettingsRow } from "../../../settings/components/settings-layout";
 import { useT } from "../../../i18n";
 import { ThinkingPicker } from "./thinking-picker";
 import {
+  antigravityInheritedThinkingLevel,
   findModelCapabilityEntry,
   thinkingLevelRequiredForProvider,
 } from "./model-capability";
@@ -58,6 +59,7 @@ export function ThinkingPropRow({
   const models = modelsQuery.data?.models ?? [];
   const entry = pickModelEntry(models, model, provider);
   const levels = entry?.thinking?.supported_levels ?? [];
+  const inheritedLevel = antigravityInheritedThinkingLevel(entry, model, provider);
   if (levels.length === 0 && !value) return null;
 
   return (
@@ -67,6 +69,7 @@ export function ThinkingPropRow({
         levels={levels}
         canEdit={canEdit}
         allowClear={levels.length === 0 || !thinkingLevelRequiredForProvider(provider)}
+        inheritedLevelLabel={inheritedLevel?.label}
         onChange={onChange}
       />
     </ObjectProperty>
@@ -99,6 +102,7 @@ export function ThinkingSettingField({
   const models = modelsQuery.data?.models ?? [];
   const entry = pickModelEntry(models, model, provider);
   const levels = entry?.thinking?.supported_levels ?? [];
+  const inheritedLevel = antigravityInheritedThinkingLevel(entry, model, provider);
 
   if (levels.length === 0 && !value) return null;
 
@@ -111,6 +115,7 @@ export function ThinkingSettingField({
         levels={levels}
         canEdit={canEdit}
         allowClear={levels.length === 0 || !thinkingLevelRequiredForProvider(provider)}
+        inheritedLevelLabel={inheritedLevel?.label}
         onChange={onChange}
       />
     </SettingsRow>
@@ -137,6 +142,12 @@ function pickModelEntry(
   // its own default role model, then clamps the level to what that model
   // supports. Previewing any entry here would offer a level the real model may
   // silently lower. (MUL-7412)
-  if (provider === "codex" || provider === "omp") return undefined;
+  // antigravity is fenced off for the same reason: `agy models` marks no
+  // default and empty-model runs follow ~/.gemini/antigravity-cli/settings.json,
+  // which can select a model with narrower effort support (e.g. gemini-3.1-pro
+  // only supports low/high).
+  if (provider === "codex" || provider === "omp" || provider === "antigravity") {
+    return undefined;
+  }
   return models.find((m) => m.default) ?? models[0];
 }
