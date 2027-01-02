@@ -1307,6 +1307,12 @@
       "start": "Activar push",
       "stop": "Desactivar push",
       "retry": "Reintentar"
+    },
+    "email": {
+      "label": "Notificaciones por correo",
+      "hint_enabled": "Recibirás un correo cuando haya actividad nueva en la bandeja.",
+      "hint_unavailable": "El correo no está configurado en este servidor. Define SMTP_HOST o RESEND_API_KEY para activarlo.",
+      "unavailable_badge": "No disponible"
     }
   },
   "tokens": {

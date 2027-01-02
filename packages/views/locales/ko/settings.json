@@ -1297,6 +1297,12 @@
       "start": "푸시 켜기",
       "stop": "푸시 끄기",
       "retry": "다시 시도"
+    },
+    "email": {
+      "label": "이메일 알림",
+      "hint_enabled": "받은편지함에 새 알림이 도착하면 이메일로도 받습니다.",
+      "hint_unavailable": "이 서버에는 이메일 전송이 구성되지 않았습니다. SMTP_HOST 또는 RESEND_API_KEY를 설정하세요.",
+      "unavailable_badge": "사용 불가"
     }
   },
   "tokens": {

@@ -1297,6 +1297,12 @@
       "start": "啟用推播",
       "stop": "關閉推播",
       "retry": "重試"
+    },
+    "email": {
+      "label": "郵件通知",
+      "hint_enabled": "收件箱有新訊息時，會同時寄一封提醒到你的信箱。",
+      "hint_unavailable": "伺服器尚未設定郵件傳送。請聯絡管理員設定 SMTP_HOST 或 RESEND_API_KEY。",
+      "unavailable_badge": "不可用"
     }
   },
   "tokens": {

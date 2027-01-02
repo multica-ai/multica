@@ -41,6 +41,7 @@ import { useT } from "../../i18n";
 import { ARCHIVED_VIEW_PARAM } from "../../inbox/components/inbox-view";
 import { AppLink } from "../../navigation";
 import { BrowserNotificationSetting } from "./browser-notification-setting";
+import { EmailNotificationSetting } from "./email-notification-setting";
 import {
   SettingsCard,
   SettingsRow,
@@ -425,6 +426,7 @@ export function NotificationsTab() {
         </SettingsCard>
 
         <BrowserNotificationSetting />
+        <EmailNotificationSetting />
       </SettingsSection>
     </SettingsTab>
   );

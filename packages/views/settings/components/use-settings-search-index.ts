@@ -419,6 +419,11 @@ export function useSettingsSearchIndex(
           ]
         : []),
       {
+        tab: "notifications",
+        anchor: "email",
+        title: tr(($) => $.notifications.email.label),
+      },
+      {
         tab: "shortcuts",
         title: tr(($) => $.page.tabs.shortcuts),
         description: tr(($) => $.shortcuts.description),
