@@ -53,6 +53,11 @@ var secretPrefixes = []string{
 	"xoxb-", // Slack bot
 	"xoxp-", // Slack user
 	"xoxa-", //
+	"xoxe-", // Slack rotated config/refresh
+	"xoxe.", // Slack rotated user/bot (xoxe.xoxp-, xoxe.xoxb-)
+	"xoxr-", // Slack refresh
+	"xoxo-", // Slack legacy
+	"xoxs-", // Slack legacy
 	"xapp-", // Slack app-level
 	"AKIA",  // AWS access key id
 	"ASIA",  // AWS session key id
@@ -270,6 +275,9 @@ func looksLikeSecret(word string) bool {
 	if len(word) < 8 {
 		return false
 	}
+	if isMulticaToken(word) {
+		return true
+	}
 	// A known prefix is strong evidence, but only on something that is
 	// actually a token. `AKIA[0-9A-Z]{16}` is a search PATTERN for AWS keys —
 	// the shape an agent types when it is hunting for leaked ones — and
@@ -282,6 +290,30 @@ func looksLikeSecret(word string) bool {
 		}
 	}
 	return isHighEntropyRun(word)
+}
+
+// isMulticaToken reports whether word is a Multica credential: a 4-byte prefix
+// (mat_, mul_, mdt_, mcn_) followed by 40 hex characters. Checked by exact
+// shape rather than secretPrefixes so ordinary identifiers such as
+// mat_multiply or mul_workspace_id stay intact, while real lowercase-hex
+// tokens (which only mix two character classes and miss isHighEntropyRun) are
+// always masked.
+func isMulticaToken(word string) bool {
+	if len(word) != 44 {
+		return false
+	}
+	switch word[:4] {
+	case "mat_", "mul_", "mdt_", "mcn_":
+	default:
+		return false
+	}
+	for i := 4; i < len(word); i++ {
+		c := word[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // isTokenRun reports whether every character is one a generated credential is
