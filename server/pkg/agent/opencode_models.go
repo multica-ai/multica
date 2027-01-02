@@ -19,24 +19,10 @@ import (
 // succeed before a provider has registered its models or reasoning variants.
 var openCodeColdCatalogVersion = semver{Major: 2, Minor: 4}
 
-var (
-	// openCodeCatalogPluginWaitTimeout bounds how long OpenCode v2 model
-	// discovery waits for /api/plugin to publish activated plugins on a cold
-	// start. Custom providers with remote discovery can take 6-12s+ before
-	// registering their models and reasoning variants (see #14476). Warm starts
-	// and failed server plugins still return on the first non-empty /api/plugin
-	// response without waiting out this budget.
-	openCodeCatalogPluginWaitTimeout = 20 * time.Second
-
-	// openCodeCatalogSnapshotHeadroom is reserved from an outer probe deadline
-	// when waiting for plugins so a plugin-wait timeout still leaves time to
-	// read the best available /api/model snapshot.
-	openCodeCatalogSnapshotHeadroom = 3 * time.Second
-
-	// openCodeCatalogPluginPollInterval controls how often /api/plugin is
-	// polled while waiting for initial plugin activation.
-	openCodeCatalogPluginPollInterval = 25 * time.Millisecond
-)
+// openCodeCatalogReadReserve keeps time at the end of the outer discovery
+// deadline so /api/model can still read the best available snapshot if plugins
+// never finish activating.
+const openCodeCatalogReadReserve = 2 * time.Second
 
 // discoverOpenCodeV2Models returns the catalog and whether its readiness or
 // metadata could not be verified.
@@ -106,30 +92,6 @@ func discoverOpenCodeV2Models(ctx context.Context, runtimeCmd Command) ([]Model,
 	return models, incomplete || models == nil
 }
 
-// openCodeCatalogPluginWaitBudget returns the plugin-wait timeout for ctx,
-// reserving headroom before ctx's deadline (when set) so /api/model can still
-// read the best available snapshot if plugin activation times out.
-func openCodeCatalogPluginWaitBudget(ctx context.Context) time.Duration {
-	budget := openCodeCatalogPluginWaitTimeout
-	if budget <= 0 {
-		return 0
-	}
-	if deadline, ok := ctx.Deadline(); ok {
-		remaining := time.Until(deadline)
-		if remaining <= 0 {
-			return 0
-		}
-		headroom := min(openCodeCatalogSnapshotHeadroom, remaining/4)
-		if headroom < 0 {
-			headroom = 0
-		}
-		if available := remaining - headroom; available < budget {
-			budget = available
-		}
-	}
-	return budget
-}
-
 // waitForOpenCodeCatalogPlugins uses the same readiness check as opencode
 // models: the plugin inventory is published, non-empty, once the first
 // activation finishes. It reports whether the catalog read after it can be
@@ -138,22 +100,18 @@ func openCodeCatalogPluginWaitBudget(ctx context.Context) time.Duration {
 // reported at once instead of waiting out the budget. Leave time in the outer
 // probe to read the best available snapshot.
 func waitForOpenCodeCatalogPlugins(ctx context.Context, get func(context.Context, string) ([]byte, error)) bool {
-	if ctx.Err() != nil {
-		return false
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline.Add(-openCodeCatalogReadReserve))
+		defer cancel()
 	}
-	budget := openCodeCatalogPluginWaitBudget(ctx)
-	if budget <= 0 {
-		return false
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	ticker := time.NewTicker(openCodeCatalogPluginPollInterval)
+	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if waitCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return false
 		}
-		raw, err := get(waitCtx, "/api/plugin")
+		raw, err := get(ctx, "/api/plugin")
 		var response struct {
 			Data []openCodePluginInfo `json:"data"`
 		}
@@ -164,7 +122,7 @@ func waitForOpenCodeCatalogPlugins(ctx context.Context, get func(context.Context
 			return !slices.ContainsFunc(response.Data, openCodePluginFailedCatalog)
 		}
 		select {
-		case <-waitCtx.Done():
+		case <-ctx.Done():
 			return false
 		case <-ticker.C:
 		}
