@@ -1,11 +1,14 @@
 package handler
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // projectRequiredCode is the error code for a create or move that would leave
@@ -33,6 +36,21 @@ func (h *Handler) requireIssueProjectAllowed(w http.ResponseWriter, r *http.Requ
 		return false
 	}
 	return true
+}
+
+// checkLockedIssueProjectRemoval validates the actual transition, not the snapshot read before the lock.
+func checkLockedIssueProjectRemoval(ctx context.Context, q *db.Queries, current db.Issue, next pgtype.UUID, fields map[string]json.RawMessage) error {
+	if _, explicit := fields["project_id"]; !explicit || next.Valid || !current.ProjectID.Valid {
+		return nil
+	}
+	required, err := service.IssueProjectRequired(ctx, q, current.WorkspaceID)
+	if err != nil {
+		return fmt.Errorf("load workspace project requirement: %w", err)
+	}
+	if required {
+		return service.ErrProjectRequired
+	}
+	return nil
 }
 
 // validateRequireIssueProjectSetting keeps the setting a boolean, so the

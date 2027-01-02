@@ -261,12 +261,8 @@ export function WorkspaceTab() {
     if (!workspace || !canManageWorkspace || savingRequireProject) return;
     setSavingRequireProject(true);
     try {
-      // Merge into the stored settings so other keys keep their values.
       const updated = await api.updateWorkspace(workspace.id, {
-        settings: {
-          ...workspace.settings,
-          [REQUIRE_ISSUE_PROJECT_SETTING]: next,
-        },
+        settings: { [REQUIRE_ISSUE_PROJECT_SETTING]: next },
       });
       qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
         old?.map((ws) => (ws.id === updated.id ? updated : ws)),

@@ -326,7 +326,7 @@ describe("WorkspaceTab — automatic updates", () => {
 
     await waitFor(() =>
       expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
-        settings: { github_enabled: false, require_issue_project: true },
+        settings: { require_issue_project: true },
       }),
     );
   });

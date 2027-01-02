@@ -362,7 +362,7 @@ func lockIssueForFieldUpdate(ctx context.Context, q *db.Queries, workspaceID pgt
 		return db.Issue{}, fmt.Errorf("lock issue for update: %w", err)
 	}
 	refreshUntouchedNullableIssueParams(params, current, rawFields, workflowAssignee)
-	return current, nil
+	return current, checkLockedIssueProjectRemoval(ctx, q, current, params.ProjectID, rawFields)
 }
 
 // updateIssueStoppingWakeups writes params and, when the write moves the issue
@@ -4454,6 +4454,9 @@ func (h *Handler) updateIssueAtomically(ctx context.Context, workspaceID pgtype.
 	}
 	refreshUntouchedNullableIssueParams(&params, current, rawFields, workflowAssignee)
 
+	if err := checkLockedIssueProjectRemoval(ctx, qtx, current, params.ProjectID, rawFields); err != nil {
+		return db.Issue{}, current, false, err
+	}
 	issue, cancelledWakeups, err := updateIssueStoppingWakeups(ctx, qtx, params)
 	if err != nil {
 		return db.Issue{}, current, false, fmt.Errorf("update locked issue: %w", err)
@@ -4880,6 +4883,10 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		if errors.Is(err, service.ErrProjectRequired) {
+			writeProjectRequired(w)
+			return
+		}
 		if writeIssueBlockerError(w, err) {
 			return
 		}
@@ -5965,6 +5972,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			batchAddedLabels, batchRemovedLabels, batchPropertyChanges = written.addedLabels, written.removedLabels, written.propertyChanges
 		}
 		if err != nil {
+			if errors.Is(err, service.ErrProjectRequired) {
+				skip(issueID, identifier, projectRequiredCode, service.ErrProjectRequired.Error())
+				continue
+			}
 			if message, ok := issueBlockerConflict(err); ok {
 				skip(issueID, identifier, "blocker_conflict", message)
 				continue

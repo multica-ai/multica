@@ -3,13 +3,16 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // requireProjectFixture is a workspace of its own, so turning the setting on
@@ -63,6 +66,60 @@ func wantProjectRequired(t *testing.T, rec *httptest.ResponseRecorder) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
 	if rec.Code != http.StatusBadRequest || body.Code != "project_required" {
 		t.Fatalf("got %d %s, want 400 project_required", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRequireIssueProjectSettingPreservesOtherSettings(t *testing.T) {
+	f := newRequireProjectFixture(t)
+	f.fx.Exec(t, `UPDATE workspace SET settings = '{"github_enabled":true}' WHERE id = $1`, f.workspaceID)
+	rec := httptest.NewRecorder()
+	path := "/api/workspaces/" + f.workspaceID
+	req := f.request(http.MethodPatch, path, testUserID, map[string]any{
+		"settings": map[string]any{"require_issue_project": true},
+	})
+	testHandler.UpdateWorkspace(rec, withURLParam(req, "id", f.workspaceID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update = %d %s", rec.Code, rec.Body.String())
+	}
+	var preservesBoth bool
+	f.fx.QueryRow(t, `SELECT settings @> '{"github_enabled":true,"require_issue_project":true}' FROM workspace WHERE id = $1`, f.workspaceID).Scan(&preservesBoth)
+	if !preservesBoth {
+		t.Fatal("saving only the project rule removed another workspace setting")
+	}
+}
+
+func TestRequireIssueProjectRechecksRemovalAfterLocking(t *testing.T) {
+	f := newRequireProjectFixture(t)
+	f.setRequired(t, true)
+	for _, route := range []string{"field", "atomic", "batch"} {
+		t.Run(route, func(t *testing.T) {
+			id := f.fx.Issue(t, f.marker+" "+route, nil)
+			ctx := t.Context()
+			params := db.UpdateIssueParams{ID: parseUUID(id)}
+			fields := map[string]json.RawMessage{"project_id": json.RawMessage(`null`)}
+			before, err := testHandler.Queries.GetIssue(ctx, params.ID)
+			if err != nil || before.ProjectID.Valid {
+				t.Fatalf("expected initial issue without a project, got %#v (%v)", before.ProjectID, err)
+			}
+			// Another write assigns the project after our unlocked read.
+			f.fx.Exec(t, `UPDATE issue SET project_id = $2 WHERE id = $1`, id, f.projectID)
+			ws := parseUUID(f.workspaceID)
+			switch route {
+			case "field":
+				_, _, err = testHandler.updateIssueWithStatusGuard(ctx, ws, "", params, fields, false)
+			case "atomic":
+				_, _, _, err = testHandler.updateIssueAtomically(ctx, ws, params, fields, nil, nil, nil, nil, nil, "", false)
+			case "batch":
+				_, err = testHandler.writeBatchIssue(ctx, ws, before, &params, fields, false, "", nil, nil)
+			}
+			if !errors.Is(err, service.ErrProjectRequired) {
+				t.Fatalf("wanted project_required using the locked row, got %v", err)
+			}
+			current, err := testHandler.Queries.GetIssue(ctx, params.ID)
+			if err != nil || current.ProjectID != parseUUID(f.projectID) {
+				t.Fatalf("the concurrently assigned project was not preserved: %#v (%v)", current.ProjectID, err)
+			}
+		})
 	}
 }
 
