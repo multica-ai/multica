@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { renderWithI18n } from "../test/i18n";
-import { fitViewport, HtmlViewportFrame, nextFitAttempt } from "./html-viewport-frame";
+import {
+  fitViewport,
+  HTML_PREVIEW_VIEWPORT_STORAGE_KEY,
+  HtmlViewportFrame,
+  nextFitAttempt,
+  readStoredHtmlViewport,
+  useHtmlViewportPreference,
+  writeStoredHtmlViewport,
+} from "./html-viewport-frame";
 import { HTML_PREVIEW_WIDTH_KEY } from "./utils/iframe-width-bridge";
 
 describe("nextFitAttempt", () => {
@@ -212,5 +220,64 @@ describe("HtmlViewportFrame", () => {
       locale: "zh-Hans",
     });
     expect(screen.getByText(/缩放/)).toHaveTextContent("1440 × 1047 · 缩放 76%");
+  });
+});
+
+describe("HTML preview viewport preference", () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY);
+  });
+
+  afterEach(() => {
+    window.localStorage.removeItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY);
+  });
+
+  it("defaults to fill and ignores invalid stored values", () => {
+    expect(readStoredHtmlViewport()).toBe("fill");
+    window.localStorage.setItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY, "bogus");
+    expect(readStoredHtmlViewport()).toBe("fill");
+
+    writeStoredHtmlViewport("desktop");
+    expect(readStoredHtmlViewport()).toBe("desktop");
+  });
+
+  it("persists changes across remounts and syncs across browser tabs via storage events", () => {
+    function Harness() {
+      const [viewport, setViewport] = useHtmlViewportPreference();
+      return (
+        <div>
+          <span data-testid="current-viewport">{viewport}</span>
+          <button type="button" onClick={() => setViewport("tablet")}>
+            Tablet
+          </button>
+        </div>
+      );
+    }
+
+    const first = render(<Harness />);
+    expect(screen.getByTestId("current-viewport")).toHaveTextContent("fill");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tablet" }));
+    expect(screen.getByTestId("current-viewport")).toHaveTextContent("tablet");
+    expect(window.localStorage.getItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY)).toBe("tablet");
+    first.unmount();
+
+    render(<Harness />);
+    expect(screen.getByTestId("current-viewport")).toHaveTextContent("tablet");
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: HTML_PREVIEW_VIEWPORT_STORAGE_KEY,
+          newValue: "desktop",
+        }),
+      );
+    });
+    expect(screen.getByTestId("current-viewport")).toHaveTextContent("desktop");
+
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+    expect(screen.getByTestId("current-viewport")).toHaveTextContent("fill");
   });
 });

@@ -219,6 +219,7 @@ import {
 } from "./attachment-preview-modal";
 import { withFragmentNavShim } from "./utils/iframe-fragment-nav";
 import { withWidthBridge } from "./utils/iframe-width-bridge";
+import { HTML_PREVIEW_VIEWPORT_STORAGE_KEY } from "./html-viewport-frame";
 import { withLocationBridge } from "./utils/iframe-location-bridge";
 import { renderHook, act as hookAct } from "@testing-library/react";
 import { Dialog, DialogContent, DialogTitle } from "@multica/ui/components/ui/dialog";
@@ -266,6 +267,7 @@ function ClosablePreview({ attachment }: { attachment: Attachment }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.removeItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY);
   getAttachmentMock.mockReset().mockRejectedValue(new ApiError("no re-sign", 404, "Not Found"));
   getAttachmentBlobMock.mockReset();
   getAttachmentForDownloadMock.mockReset();
@@ -1967,6 +1969,29 @@ describe("AttachmentPreviewModal — html viewports", () => {
     expect(screen.getByTitle("prototype.html")).toBe(iframe);
 
     fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+    expect(screen.getByTestId("html-viewport").style.width).toBe("1440px");
+  });
+
+  it("remembers the chosen viewport across reopening the viewer", async () => {
+    getAttachmentTextContentMock.mockResolvedValue({
+      text: "<h1>Prototype</h1>",
+      originalContentType: "text/html",
+    });
+    const att = makeAttachment({ filename: "prototype.html", content_type: "text/html" });
+    const first = render(
+      <AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />,
+    );
+    await screen.findByTitle("prototype.html");
+
+    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+    expect(screen.getByTestId("html-viewport").style.width).toBe("1440px");
+    first.unmount();
+
+    render(
+      <AttachmentPreviewModal source={{ kind: "full", attachment: att }} open onClose={() => {}} />,
+    );
+    await screen.findByTitle("prototype.html");
+    expect(screen.getByRole("button", { name: "Desktop" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("html-viewport").style.width).toBe("1440px");
   });
 

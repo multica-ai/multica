@@ -22,7 +22,7 @@
  * scales when the caller's document carries the width bridge.
  */
 
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { cn } from "@multica/ui/lib/utils";
 import { useT } from "../i18n";
 import {
@@ -39,6 +39,67 @@ export const HTML_VIEWPORTS: readonly HtmlViewport[] = [
   "tablet",
   "phone",
 ];
+
+export const DEFAULT_HTML_VIEWPORT: HtmlViewport = "fill";
+
+export const HTML_PREVIEW_VIEWPORT_STORAGE_KEY = "multica:html-preview-viewport";
+
+export function isHtmlViewport(value: unknown): value is HtmlViewport {
+  return typeof value === "string" && (HTML_VIEWPORTS as readonly string[]).includes(value);
+}
+
+export function readStoredHtmlViewport(): HtmlViewport {
+  if (typeof window === "undefined") return DEFAULT_HTML_VIEWPORT;
+  try {
+    const saved = window.localStorage.getItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY);
+    return isHtmlViewport(saved) ? saved : DEFAULT_HTML_VIEWPORT;
+  } catch {
+    return DEFAULT_HTML_VIEWPORT;
+  }
+}
+
+export function writeStoredHtmlViewport(viewport: HtmlViewport): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(HTML_PREVIEW_VIEWPORT_STORAGE_KEY, viewport);
+  } catch {
+    // Storage disabled or quota exceeded; keep the in-memory selection.
+  }
+}
+
+/**
+ * Shared HTML preview viewport preference across the in-app viewer and the
+ * standalone new-tab preview page, synced across browser tabs via `storage`.
+ */
+export function useHtmlViewportPreference(): [
+  HtmlViewport,
+  (viewport: HtmlViewport) => void,
+] {
+  const [viewport, setViewportState] = useState<HtmlViewport>(readStoredHtmlViewport);
+
+  const setViewport = useCallback((next: HtmlViewport) => {
+    setViewportState(next);
+    writeStoredHtmlViewport(next);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null) {
+        setViewportState(DEFAULT_HTML_VIEWPORT);
+        return;
+      }
+      if (event.key !== HTML_PREVIEW_VIEWPORT_STORAGE_KEY) return;
+      setViewportState(
+        isHtmlViewport(event.newValue) ? event.newValue : DEFAULT_HTML_VIEWPORT,
+      );
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  return [viewport, setViewport];
+}
 
 export const VIEWPORT_WIDTHS: Record<Exclude<HtmlViewport, "fill">, number> = {
   desktop: 1440,
