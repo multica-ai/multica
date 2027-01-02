@@ -6,9 +6,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { setApiInstance } from "../api";
+import { ApiError, setApiInstance } from "../api";
 import type { ApiClient } from "../api/client";
 import {
+  undoArchiveChatBatch,
+  useArchiveAllChatSessions,
+  useArchiveAllReadChatSessions,
+  useBatchUnarchiveChatSessions,
   useConsumeChatDraftRestore,
   useCreateChatSession,
   useMarkAllChatSessionsRead,
@@ -49,12 +53,19 @@ function createWrapper(qc: QueryClient) {
 
 describe("useMarkAllChatSessionsRead", () => {
   let qc: QueryClient;
+  let markAllChatSessionsRead: ReturnType<
+    typeof vi.fn<() => Promise<{ count: number; ids: string[] }>>
+  >;
   let markChatSessionRead: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
 
   beforeEach(() => {
     qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    markAllChatSessionsRead = vi.fn();
     markChatSessionRead = vi.fn();
-    setApiInstance({ markChatSessionRead } as unknown as ApiClient);
+    setApiInstance({
+      markAllChatSessionsRead,
+      markChatSessionRead,
+    } as unknown as ApiClient);
   });
 
   afterEach(() => {
@@ -62,8 +73,8 @@ describe("useMarkAllChatSessionsRead", () => {
     vi.restoreAllMocks();
   });
 
-  it("reads each session and zeroes their unread", async () => {
-    markChatSessionRead.mockResolvedValue(undefined);
+  it("calls the atomic batch endpoint and zeroes unread optimistically", async () => {
+    markAllChatSessionsRead.mockResolvedValue({ count: 2, ids: ["s1", "s2"] });
     qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
       makeSession({ id: "s1", unread_count: 3 }),
       makeSession({ id: "s2", unread_count: 4 }),
@@ -77,15 +88,17 @@ describe("useMarkAllChatSessionsRead", () => {
       await result.current.mutateAsync(["s1", "s2"]);
     });
 
-    expect(markChatSessionRead.mock.calls.map(([id]) => id)).toEqual(["s1", "s2"]);
+    expect(markAllChatSessionsRead).toHaveBeenCalledTimes(1);
+    expect(markChatSessionRead).not.toHaveBeenCalled();
     const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
     expect(rows.map((s) => s.unread_count)).toEqual([0, 0, 0]);
     expect(rows.every((s) => !s.has_unread)).toBe(true);
   });
 
-  // One failed read must not stop the others; the failed row gets its unread
-  // back and the one that went through stays read.
-  it("restores only the sessions whose read failed", async () => {
+  it("falls back to per-session reads on 404/405 and restores only failed rows", async () => {
+    markAllChatSessionsRead.mockRejectedValue(
+      new ApiError("Not Found", 404, "Not Found"),
+    );
     markChatSessionRead.mockImplementation(async (id) => {
       if (id === "s1") throw new Error("boom");
     });
@@ -101,6 +114,7 @@ describe("useMarkAllChatSessionsRead", () => {
       await expect(result.current.mutateAsync(["s1", "s2"])).rejects.toThrow();
     });
 
+    expect(markAllChatSessionsRead).toHaveBeenCalledTimes(1);
     expect(markChatSessionRead).toHaveBeenCalledTimes(2);
     const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
     expect(rows.map((s) => [s.id, s.unread_count, s.has_unread])).toEqual([
@@ -109,12 +123,14 @@ describe("useMarkAllChatSessionsRead", () => {
     ]);
   });
 
-  // Offline: the read and the follow-up refetch both fail, so the rollback is
-  // all that keeps the badge (and the menu item) from hiding real unread.
-  it("keeps unread when the read and the refetch both fail", async () => {
+  it("keeps unread when both batch read and refetch fail", async () => {
     const listChatSessions = vi.fn().mockRejectedValue(new Error("offline"));
-    markChatSessionRead.mockRejectedValue(new Error("offline"));
-    setApiInstance({ listChatSessions, markChatSessionRead } as unknown as ApiClient);
+    markAllChatSessionsRead.mockRejectedValue(new Error("offline"));
+    setApiInstance({
+      listChatSessions,
+      markAllChatSessionsRead,
+      markChatSessionRead,
+    } as unknown as ApiClient);
     qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
       makeSession({ id: "s1", unread_count: 2 }),
     ]);
@@ -179,6 +195,7 @@ describe("useSetChatSessionArchived", () => {
     expect(row.status).toBe("archived");
     expect(row.unread_count).toBe(0);
     expect(row.has_unread).toBe(false);
+    expect(row.archived_unread_count).toBe(2);
   });
 
   // Unarchive must NOT fabricate an unread count — the true state comes back
@@ -441,5 +458,113 @@ describe("useCreateChatSession", () => {
     );
     expect(invalidate).toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-1") });
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: chatKeys.sessions("ws-2") });
+  });
+});
+
+describe("bulk archive and batch unarchive mutations", () => {
+  let qc: QueryClient;
+
+  beforeEach(() => {
+    qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+
+  afterEach(() => {
+    qc.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("archiveAll optimistically skips protected sessions and reconciles server IDs", async () => {
+    const archiveAllChatSessions = vi.fn().mockResolvedValue({
+      count: 1,
+      ids: ["eligible-1"],
+    });
+    setApiInstance({ archiveAllChatSessions } as unknown as ApiClient);
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "eligible-1", unread_count: 2, has_unread: true }),
+      makeSession({ id: "eligible-2", unread_count: 0, has_unread: false }),
+      makeSession({ id: "pinned-1", pinned: true, unread_count: 0, has_unread: false }),
+      makeSession({ id: "running-1", unread_count: 0, has_unread: false }),
+      makeSession({
+        id: "bound-1",
+        is_current_channel_route: true,
+        unread_count: 0,
+        has_unread: false,
+      }),
+    ]);
+
+    const { result } = renderHook(() => useArchiveAllChatSessions(), {
+      wrapper: createWrapper(qc),
+    });
+    let response: { count: number; ids: string[] } | undefined;
+    await act(async () => {
+      response = await result.current.mutateAsync({
+        runningSessionIds: new Set(["running-1"]),
+      });
+    });
+
+    expect(response).toEqual({ count: 1, ids: ["eligible-1"] });
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    const byId = new Map(rows.map((s) => [s.id, s]));
+    expect(byId.get("eligible-1")?.status).toBe("archived");
+    expect(byId.get("eligible-1")?.unread_count).toBe(0);
+    expect(byId.get("eligible-1")?.archived_unread_count).toBe(2);
+    // Server did not include eligible-2 (simulated race -> reverted to active).
+    expect(byId.get("eligible-2")?.status).toBe("active");
+    expect(byId.get("pinned-1")?.status).toBe("active");
+    expect(byId.get("running-1")?.status).toBe("active");
+    expect(byId.get("bound-1")?.status).toBe("active");
+  });
+
+  it("archiveAllRead archives only read non-protected sessions and rolls back on failure", async () => {
+    const archiveAllReadChatSessions = vi.fn().mockRejectedValue(new Error("server down"));
+    setApiInstance({ archiveAllReadChatSessions } as unknown as ApiClient);
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "read-1", unread_count: 0, has_unread: false }),
+      makeSession({ id: "unread-1", unread_count: 3, has_unread: true }),
+    ]);
+
+    const { result } = renderHook(() => useArchiveAllReadChatSessions(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await expect(result.current.mutateAsync(undefined)).rejects.toThrow("server down");
+    });
+
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(rows.map((s) => [s.id, s.status, s.unread_count])).toEqual([
+      ["read-1", "active", 0],
+      ["unread-1", "active", 3],
+    ]);
+  });
+
+  it("undoArchiveChatBatch and useBatchUnarchiveChatSessions restore active status", async () => {
+    const batchUnarchiveChatSessions = vi.fn().mockResolvedValue({
+      count: 2,
+      ids: ["s1", "s2"],
+    });
+    setApiInstance({ batchUnarchiveChatSessions } as unknown as ApiClient);
+    qc.setQueryData<ChatSession[]>(chatKeys.sessions(WS_ID), [
+      makeSession({ id: "s1", status: "archived", unread_count: 0, has_unread: false }),
+      makeSession({ id: "s2", status: "archived", unread_count: 0, has_unread: false }),
+      makeSession({ id: "s3", status: "archived", unread_count: 0, has_unread: false }),
+    ]);
+
+    const res = await undoArchiveChatBatch(qc, WS_ID, ["s1", "s2"]);
+    expect(res).toEqual({ count: 2, ids: ["s1", "s2"] });
+    expect(batchUnarchiveChatSessions).toHaveBeenCalledWith(["s1", "s2"]);
+    const rows = qc.getQueryData<ChatSession[]>(chatKeys.sessions(WS_ID))!;
+    expect(rows.map((s) => [s.id, s.status])).toEqual([
+      ["s1", "active"],
+      ["s2", "active"],
+      ["s3", "archived"],
+    ]);
+
+    const { result } = renderHook(() => useBatchUnarchiveChatSessions(), {
+      wrapper: createWrapper(qc),
+    });
+    await act(async () => {
+      await result.current.mutateAsync(["s3"]);
+    });
+    expect(batchUnarchiveChatSessions).toHaveBeenCalledWith(["s3"]);
   });
 });

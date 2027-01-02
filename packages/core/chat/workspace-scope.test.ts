@@ -9,6 +9,7 @@ import {
   chatPinnedAgentsOptions,
   chatSessionsOptions,
   hasPendingChatTasksOptions,
+  myChatWakeupsOptions,
   pendingChatTasksOptions,
 } from "./queries";
 
@@ -43,6 +44,8 @@ function responseBody(path: string, workspaceId: string): unknown {
         chat_session_id: `session-${workspaceId}`,
         status: "running",
       }] };
+    case "/api/chat/my-wakeups":
+      return [];
     case "/api/chat/pending-tasks/has-any":
       return { has_pending: workspaceId === workspaceA };
     default:
@@ -132,6 +135,7 @@ describe("chat collection workspace ownership", () => {
     { name: "sessions", path: "/api/chat/sessions", fetch: () => queryClient.fetchQuery(chatSessionsOptions(workspaceA)) },
     { name: "pinned agents", path: "/api/chat/pinned-agents", fetch: () => queryClient.fetchQuery(chatPinnedAgentsOptions(workspaceA)) },
     { name: "pending tasks", path: "/api/chat/pending-tasks", fetch: () => queryClient.fetchQuery(pendingChatTasksOptions(workspaceA)) },
+    { name: "my wakeups", path: "/api/chat/my-wakeups", fetch: () => queryClient.fetchQuery(myChatWakeupsOptions(workspaceA)) },
     { name: "pending indicator", path: "/api/chat/pending-tasks/has-any", fetch: () => queryClient.fetchQuery(hasPendingChatTasksOptions(workspaceA)) },
   ];
 
