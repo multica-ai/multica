@@ -18,8 +18,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/multica-ai/multica/server/internal/auth"
+	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/qoderruntime"
+	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -521,6 +523,7 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 					return h.issueQoderRepositoryToken(tokenCtx, ws, owner, repo)
 				},
 				ClientPlatform: "server",
+				Heartbeat:      h.qoderHeartbeat,
 				TaskSignals:    h.qoderTaskSignals(),
 			}, nil)
 			if err != nil {
@@ -539,6 +542,24 @@ func (h *Handler) runQoderSupervisor(ctx context.Context, conn *pgxpool.Conn, se
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// qoderHeartbeat marks a managed bridge's runtime alive without a request to
+// this server's own API. It does not check the connection: the supervisor stops
+// the bridge within seconds of it being disabled or its owner losing access.
+func (h *Handler) qoderHeartbeat(ctx context.Context, runtimeID string) error {
+	id, err := util.ParseUUID(runtimeID)
+	if err != nil {
+		return err
+	}
+	rt, err := h.getAgentRuntime(ctx, obsmetrics.RuntimeLookupSourceHeartbeatQoder, id)
+	if err == nil {
+		err = h.recordHeartbeat(ctx, rt, nil)
+	}
+	if isNotFound(err) {
+		return qoderruntime.ErrRuntimeGone
+	}
+	return err
 }
 
 // qoderTaskSignals feeds a managed bridge the task_available hints that wake a

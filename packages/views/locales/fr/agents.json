@@ -319,6 +319,7 @@
       "start_failed": "Impossible de démarrer l'Agent Builder.",
       "send_failed": "Impossible d'envoyer votre message.",
       "stop_failed": "Impossible d'arrêter la génération en cours.",
+      "runtime_changed": "Le runtime a changé, rien n'a été envoyé. Renvoyez le message pour utiliser le nouveau.",
       "switch_runtime_failed": "Impossible de changer de runtime. La conversation se poursuit sur le précédent.",
       "switch_runtime_pending": "Arrêtez la réponse en cours pour changer de runtime.",
       "switch_runtime_success": "Runtime changé. Votre brouillon est conservé et la conversation se poursuit sur le nouveau runtime avec une session de modèle neuve.",

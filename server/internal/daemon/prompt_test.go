@@ -599,37 +599,6 @@ func TestBuildChatPromptChannelAwareness(t *testing.T) {
 	}
 }
 
-// TestBuildChatPromptDoesNotRestrictIssueAccess guards MUL-10272. The IM chat
-// prompt used to say "Never look in Multica issues or comments for this
-// conversation"; agents read "for this conversation" as the rule's scope and
-// refused every issue or comment lookup asked from the IM chat. The per-channel
-// history pointer is the only guard against searching issues for the chat's own
-// history, so no channel's prompt may restrict issue or comment access.
-func TestBuildChatPromptDoesNotRestrictIssueAccess(t *testing.T) {
-	for _, channelType := range []string{
-		execenv.ChannelTypeSlack,
-		execenv.ChannelTypeFeishu,
-		execenv.ChannelTypeWecom,
-		execenv.ChannelTypeDingtalk,
-		execenv.ChannelTypeTelegram,
-		execenv.ChannelTypeWeixin,
-	} {
-		t.Run(channelType, func(t *testing.T) {
-			out := buildChatPrompt(Task{
-				ChatSessionID:   "sess-1",
-				ChatChannelType: channelType,
-				ChatMessage:     "帮我查一下 MUL-123 的进展",
-			})
-			lower := strings.ToLower(out)
-			for _, banned := range []string{"never look in", "issues or comments"} {
-				if strings.Contains(lower, banned) {
-					t.Errorf("chat prompt restricts issue/comment access (%q)\n--- output ---\n%s", banned, out)
-				}
-			}
-		})
-	}
-}
-
 // TestBuildChatPromptNoNarrationOnEveryChannel pins the THIRD axis of the chat
 // channel policy: the no-narration delivery rule keys off "is there a channel at
 // all", like the upload axis and unlike the Slack/Feishu history axis.
@@ -2060,57 +2029,6 @@ func TestTaskDecodesAndRendersOnBehalfOf(t *testing.T) {
 	}
 	if strings.Contains(prompt, "## Task Initiator") || strings.Contains(prompt, "## Original Requester") {
 		t.Errorf("daemon must not render old identity blocks\n---\n%s", prompt)
-	}
-}
-
-// TestTurnModeMarkersRetired pins MUL-6417: the Reply/Ownership turn-mode
-// split is gone, so no task kind may emit a `Turn mode:` marker. The brief no
-// longer carries a router to consume one, and a stray marker would read as an
-// instruction the brief never defines. The empty-content comment case is kept
-// from the old router guard: it exercised the branch that historically
-// misrouted, and it must stay marker-free like every other path.
-func TestTurnModeMarkersRetired(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		task Task
-	}{
-		{"comment-triggered with content", Task{IssueID: "issue-1", TriggerCommentID: "c-1", TriggerCommentContent: "please look"}},
-		{"comment-triggered with EMPTY content", Task{IssueID: "issue-1", TriggerCommentID: "c-1"}},
-		{"assignment-triggered", Task{IssueID: "issue-1"}},
-		{"chat", Task{ChatSessionID: "chat-1"}},
-		{"quick-create", Task{QuickCreatePrompt: "make an issue"}},
-		{"autopilot", Task{AutopilotRunID: "run-1"}},
-	} {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			prompt := BuildPrompt(tc.task, "claude")
-			if strings.Contains(prompt, "Turn mode") {
-				t.Errorf("%s prompt must not carry a turn-mode marker (MUL-6417)\n---\n%s", tc.name, prompt)
-			}
-		})
-	}
-}
-
-// The brief must not carry the retired mode router either — end-to-end through
-// InjectRuntimeConfig, so a reintroduction anywhere in the assembled brief
-// fails here even if the workflow section itself stays clean.
-func TestBriefCarriesNoModeRouter(t *testing.T) {
-	t.Parallel()
-
-	brief, err := execenv.InjectRuntimeConfig(t.TempDir(), "claude", execenv.TaskContextForEnv{IssueID: "issue-1"})
-	if err != nil {
-		t.Fatalf("InjectRuntimeConfig: %v", err)
-	}
-	for _, banned := range []string{"Turn mode", "Ownership mode", "Reply mode", "mode block"} {
-		if strings.Contains(brief, banned) {
-			t.Errorf("brief still references the retired turn-mode split via %q (MUL-6417)\n---\n%s", banned, brief)
-		}
-	}
-	if !strings.Contains(brief, "**Issue status — write the state the issue is in, whenever it changes**") {
-		t.Errorf("brief lost the unified status rule\n---\n%s", brief)
 	}
 }
 

@@ -110,6 +110,8 @@ To interrupt, click the stop button next to the input (shown while the input is 
 
 If the agent hadn't produced anything yet, the message you just sent is taken back out of the conversation and returned to the input, attachments included, so you can edit and resend it. Stopping sometimes takes a moment to finish; refreshing the page or closing the window in the meantime doesn't lose the message, and it comes back to the input the next time you open that conversation. If the input already holds another draft, the message waits until you clear it.
 
+On web and desktop, **Retry** on a failed reply and **Resend** on a message send the same message again, along with its images and files. The new message gets its own copies, which count toward the workspace's attachment storage.
+
 ## Send messages while a reply is in progress
 
 You can keep typing while the agent is replying. When the active run supports steering, you can choose between **Steer** (adds the message — attachments included — to the current reply at the next safe boundary without stopping it) and **Queue** (holds the message for a fresh turn after the current reply finishes). Steering requires a compatible daemon and a [supported AI coding tool](/providers).
@@ -128,7 +130,7 @@ Steering applies to direct Chat sessions on updated web, desktop, and mobile cli
 
 ## Follow up later [#follow-up-later]
 
-Ask the agent to report back when something happens, for example, "Tell me when this issue is ready for review" or "Remind me in two hours." It can create a wakeup that starts another run in this conversation when an issue reaches a status, sub-issues finish, a GitHub PR merges or closes, its checks finish, a run ends, or a member comments on an issue. It can also return at a set time or check periodically.
+Ask the agent to report back when something happens, for example, "Tell me when this issue is ready for review" or "Remind me in two hours." It can create a wakeup that starts another run in this conversation when one or more issues reach a status, sub-issues finish, a GitHub PR merges or closes, its checks finish, a run ends, or a member comments on an issue. It can also return at a set time or check periodically.
 
 On web and desktop, the strip above the input shows active wakeups — what the agent is waiting for and its deadline — without repeating them on the latest reply. Once the conversation moves on or a wakeup ends, a compact inline receipt stays on the reply that created it. Open the strip or the clock button in the conversation header to see **Wakeups**, including those that ended in the past 7 days. Use **Cancel wakeup** to stop waiting; if a report run fails or is cancelled, use **Retry** to request it again. To change when an active wakeup runs without asking the agent, use **Change timing**: move a reminder, change how often a check runs, or set a new deadline. If a faster check would run more than 100 times, the deadline moves earlier.
 

@@ -394,7 +394,6 @@ export interface TaskMessagePayload {
   call_id?: string;
   task_id: string;
   issue_id: string;
-  chat_session_id?: string;
   seq: number;
   /** `notice` is the runtime or daemon talking to the reader, not the agent. */
   type: "text" | "thinking" | "tool_use" | "tool_result" | "error" | "notice";

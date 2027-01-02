@@ -141,8 +141,16 @@ export function BuilderWorkspace({
     builderModelCatalog,
   };
 
+  // Model ids are per-runtime; clear it — with the per-model thinking /
+  // speed overrides — so the new runtime resolves its own defaults instead
+  // of keeping values it may not serve.
+  const showRuntime = (runtimeId: string) =>
+    setDraft((current) => applyDraftRuntimeChange(current, runtimeId));
+
   const builder = useBuilderSession({
     sessionId,
+    runtimeId: draft.runtimeId,
+    onRuntimeChanged: showRuntime,
     encodeInput: (text) => {
       const context = encodeContext.current;
       return encodeBuilderInput(
@@ -284,10 +292,7 @@ export function BuilderWorkspace({
     const bound = await builder.switchRuntime(runtimeId);
     if (!bound) return;
     acknowledgeInvalidDraft();
-    // Model ids are per-runtime; clear it — with the per-model thinking /
-    // speed overrides — so the new runtime resolves its own defaults instead
-    // of keeping values it may not serve.
-    setDraft((current) => applyDraftRuntimeChange(current, bound));
+    showRuntime(bound);
   };
 
   const canCreate =
@@ -378,7 +383,7 @@ export function BuilderWorkspace({
                     // Also locked while the carrier's runtime is unknown, so the
                     // picker cannot offer a switch it would refuse to perform.
                     runtimeSwitchInFlight={
-                      builder.switchingRuntime || !runtimeResolved
+                      builder.switchingRuntime || builder.resending || !runtimeResolved
                     }
                   />
                 )}

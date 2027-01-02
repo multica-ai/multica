@@ -65,6 +65,11 @@
     "retrying": "重试中",
     "needs_verification": "请在网页或桌面端完成两步验证"
   },
+  "jump": {
+    "to_latest": "跳到最新",
+    "new_reply": "新回复",
+    "replying": "正在回复"
+  },
   "alerts": {
     "no_permission_title": "无权运行该智能体",
     "no_permission_message": "你已无权运行该智能体，消息未发送。请联系该智能体的所有者申请权限。",

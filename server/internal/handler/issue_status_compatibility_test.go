@@ -17,7 +17,6 @@ import (
 // deliberately independent of the server's current category constants.
 var installedStatusBuckets = []string{"backlog", "todo", "in_progress", "in_review", "done", "blocked", "cancelled"}
 
-// Historical storage matrices are exercised by TestStatusCategoryContractUpgradePaths.
 // API assertions here run against the fully migrated production schema.
 func TestStatusCompatibilityContractedStorageGroupsAndPagination(t *testing.T) {
 	for _, storage := range []string{"contracted"} {

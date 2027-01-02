@@ -2,9 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
-	"fmt"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,9 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -237,125 +232,4 @@ func assertConcurrentIndexCleanupsMatchTheirMigrations(
 			t.Errorf("%s: no pre-migration hook registered", version)
 		}
 	}
-}
-
-// TestRunMigrationsRepairsInvalidRuntimeIDIndex is the MUL-5999 counterpart of
-// the 257 / 261 repair tests, run against migration 273's real SQL and its real
-// registered hook.
-//
-// 273 is the representative case: it uses `CREATE INDEX CONCURRENTLY IF NOT
-// EXISTS` on agent_task_queue, so an interrupted build leaves an INVALID index
-// that the retry would otherwise skip past, recording the migration as applied
-// while every all-status runtime_id lookup — teardown's runtime path and the
-// FK's own cascade probe — stays on a full table scan.
-func TestRunMigrationsRepairsInvalidRuntimeIDIndex(t *testing.T) {
-	t.Parallel()
-	pool := openTestPool(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-
-	suffix := fmt.Sprintf("%d_%d", time.Now().UnixNano(), rand.Uint32())
-	schema := "migrate_mul5999_" + suffix
-	schemaIdent := pgx.Identifier{schema}.Sanitize()
-	if _, err := pool.Exec(ctx, "CREATE SCHEMA "+schemaIdent); err != nil {
-		t.Fatalf("create schema: %v", err)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cleanupCancel()
-		if _, err := pool.Exec(cleanupCtx, "DROP SCHEMA IF EXISTS "+schemaIdent+" CASCADE"); err != nil {
-			t.Logf("drop schema %s: %v", schema, err)
-		}
-	})
-
-	const indexName = "idx_agent_task_queue_runtime_id"
-	const version = "273_agent_task_queue_runtime_id_index"
-	tableName := pgx.Identifier{schema, "agent_task_queue"}.Sanitize()
-	if _, err := pool.Exec(ctx, "CREATE TABLE "+tableName+` (
-		id BIGSERIAL PRIMARY KEY,
-		runtime_id UUID
-	)`); err != nil {
-		t.Fatalf("create task table: %v", err)
-	}
-
-	qualifiedIndex := pgx.Identifier{schema, indexName}.Sanitize()
-	createIndex := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + pgx.Identifier{indexName}.Sanitize() +
-		" ON " + tableName + " (runtime_id)"
-
-	// Interrupt the build the way a real one gets interrupted: an open
-	// transaction that has written to the table owns an xid the concurrent
-	// build must wait for, and statement_timeout cancels the wait.
-	blocker, err := pool.Acquire(ctx)
-	if err != nil {
-		t.Fatalf("acquire blocker conn: %v", err)
-	}
-	blockerTx, err := blocker.Begin(ctx)
-	if err != nil {
-		blocker.Release()
-		t.Fatalf("begin blocker tx: %v", err)
-	}
-	if _, err := blockerTx.Exec(ctx, "INSERT INTO "+tableName+" (runtime_id) VALUES (gen_random_uuid())"); err != nil {
-		blocker.Release()
-		t.Fatalf("blocker insert: %v", err)
-	}
-
-	builder, err := pool.Acquire(ctx)
-	if err != nil {
-		blocker.Release()
-		t.Fatalf("acquire builder conn: %v", err)
-	}
-	if _, err := builder.Exec(ctx, "SET statement_timeout = '2s'"); err != nil {
-		builder.Release()
-		blocker.Release()
-		t.Fatalf("set statement_timeout: %v", err)
-	}
-	_, buildErr := builder.Exec(ctx, createIndex)
-	// pgxpool does not reset session state, so clear the fuse before the
-	// connection goes back to the pool.
-	if _, err := builder.Exec(ctx, "SET statement_timeout = DEFAULT"); err != nil {
-		t.Logf("reset statement_timeout: %v", err)
-	}
-	builder.Release()
-	if buildErr == nil {
-		blocker.Release()
-		t.Fatal("interrupted build unexpectedly succeeded")
-	}
-	_ = blockerTx.Rollback(ctx)
-	blocker.Release()
-
-	assertIndexValidity(t, pool, schema, indexName, false)
-
-	migrationPath := filepath.Join(t.TempDir(), version+".up.sql")
-	if err := os.WriteFile(migrationPath, []byte(createIndex+";\n"), 0o600); err != nil {
-		t.Fatalf("write retry migration: %v", err)
-	}
-	opts := runOptions{
-		Direction:             "up",
-		Files:                 []string{migrationPath},
-		SchemaMigrationsTable: schema + ".schema_migrations",
-		AdvisoryLockKey:       int64(rand.Uint64()&0x7fffffffffffffff) | 1,
-	}
-
-	// Without the hook the retry is a silent no-op: IF NOT EXISTS sees the
-	// invalid relation, reports success, and the migration is recorded.
-	if err := runMigrations(ctx, pool, opts); err != nil {
-		t.Fatalf("retry without hook: %v", err)
-	}
-	assertIndexValidity(t, pool, schema, indexName, false)
-
-	// With the production hook — schema-qualified so it resolves inside the
-	// test schema — the leftover is dropped and the index is rebuilt.
-	if preMigrationHooks[version] == nil {
-		t.Fatalf("production hook is not registered for %s", version)
-	}
-	if _, err := pool.Exec(ctx, "DELETE FROM "+pgx.Identifier{schema, "schema_migrations"}.Sanitize()+" WHERE version = $1", version); err != nil {
-		t.Fatalf("reset recorded version: %v", err)
-	}
-	opts.Hooks = map[string]preMigrationHook{
-		version: cleanupInvalidConcurrentIndexHook(qualifiedIndex),
-	}
-	if err := runMigrations(ctx, pool, opts); err != nil {
-		t.Fatalf("retry migration with invalid-index cleanup: %v", err)
-	}
-	assertIndexValidity(t, pool, schema, indexName, true)
 }

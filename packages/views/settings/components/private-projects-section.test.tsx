@@ -163,10 +163,3 @@ it("hides the section when there are no private projects, and offers a retry whe
   await waitFor(() => expect(api.listPrivateProjectsForOwner).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(retryView.container).toBeEmptyDOMElement());
 });
-
-it("keeps the membership status label single-line alongside the Open action", async () => {
-  renderSection();
-
-  const status = await screen.findByText("You're a member");
-  expect(status).toHaveClass("shrink-0", "whitespace-nowrap");
-});

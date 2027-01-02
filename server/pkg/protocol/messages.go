@@ -45,7 +45,7 @@ const (
 	// interval (MUL-12420).
 	DaemonCapabilityLocalPRHintV1 = "local-pr-hint-v1"
 	// DaemonCapabilityClaimPollHintsV1 advertises that the daemon understands
-	// the batch-claim response's safety-poll metadata. The server only performs
+	// the claim responses' safety-poll metadata. The server only performs
 	// the extra deferred-task lookup for clients that opt in, and an older
 	// server's missing fields make a newer daemon retain its short fallback.
 	DaemonCapabilityClaimPollHintsV1 = "claim-poll-hints-v1"

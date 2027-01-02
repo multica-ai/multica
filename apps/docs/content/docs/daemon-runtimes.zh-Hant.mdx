@@ -169,9 +169,13 @@ AI 代理有 MCP 配置後（哪怕是空配置），Multica 會為每次執行�
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH`，或 `$OPENCLAW_STATE_DIR/openclaw.json`（預設 `~/.openclaw/openclaw.json`）的 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 或 `codearts_cli.jsonc` 的 `mcp` |
 
-Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：如果 `~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器與你在 Multica 中配置的伺服器同名，這次執行會使用 Antigravity 自己的條目，包括其中的命令和憑證，並在執行紀錄裡寫明是哪個伺服器、在哪些檔案裡。要改用 Multica 的伺服器，在 Multica 中改名，或從列出的每個檔案中刪除該條目。如果同名的是 Multica 自己為執行新增的伺服器，執行會在 Antigravity 啟動前失敗。表外的其他工具只收到 AI 代理的配置。
+Antigravity、CodeBuddy、Kimi CLI、OpenCode 和 Pi 啟動時會自己載入使用者級配置，並與 Multica 下發的配置合併，守護程序不再預先合併，否則同一個伺服器會啟動兩次。CodeBuddy 遇到同名伺服器時以 Multica 下發的為準。Antigravity 則以自己的配置為準：如果 `~/.gemini/config/mcp_config.json` 或執行工作目錄根目錄下 `.agents/mcp_config.json` 中的伺服器與你在 Multica 中配置的伺服器同名，這次執行會使用 Antigravity 自己的條目，包括其中的命令和憑證，並在執行紀錄裡寫明是哪個伺服器、在哪些檔案裡。要改用 Multica 的伺服器，在 Multica 中改名，或從列出的每個檔案中刪除該條目。如果同名的是 Multica 自己為執行新增的伺服器，執行會在 Antigravity 啟動前失敗。
+
+Oh-My-Pi 也會自己載入使用者級配置。Multica 把 AI 代理的伺服器寫入執行工作目錄下的專案級 `.omp/mcp.json`，Oh-My-Pi [對同名伺服器只保留一個條目](https://github.com/can1357/oh-my-pi/blob/main/docs/mcp-config.md#discovery-and-precedence)，預設優先使用專案級條目。如果在 Oh-My-Pi 中關閉專案配置（`mcp.enableProjectConfig: false`），它不會載入 Multica 下發的伺服器，同名的使用者級條目可能會生效。表外的其他工具只收到 AI 代理的配置。
 
 合併在執行時所在的電腦上完成，本機伺服器的命令、URL、請求頭和環境變數不會上傳。AI 代理 **MCP** 標籤頁的"從執行時繼承"一欄只顯示伺服器名稱、傳輸方式、來源和是否啟用；被 AI 代理同名伺服器覆蓋的會標為"已由 Multica 覆蓋"（Antigravity 為"名稱衝突"）。本機配置檔案無法解析時，守護程序記一條警告日誌，這次執行只使用 AI 代理的配置。
+
+如果沒有用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 等變數指定位置，守護程序會在自己的 `HOME` 下尋找這些檔案。以系統服務方式啟動時，守護程序的 `HOME` 可能與作業系統帳號的主目錄不同，這時不會讀取帳號主目錄裡的配置。如果守護程序讀到的配置裡沒有 MCP 伺服器，而帳號主目錄裡有配置檔案，日誌會記錄一條以 `no MCP servers in the user config under $HOME` 開頭的警告，寫明兩個主目錄和未讀取的檔案路徑。請用正確的 `HOME` 啟動守護程序，或把伺服器移到它讀取的配置裡。
 
 Claude Code 啟動時如果回報某個伺服器需要驗證或啟動失敗，執行會繼續，但沒有該伺服器的工具，執行紀錄裡會顯示一則提示，寫明是哪個伺服器。AI 代理本身不會收到這則提示。
 
@@ -399,6 +403,8 @@ Multica 將常駐程式使用者的 `hooks.json`（上限 32 MiB）複製到工�
 綁定舊配置前，請先檢查其他電腦上是否有未完成的 Agent Builder 對話，並請建立者將這些對話切換到要保留的執行時。儲存綁定時，其他例項上的未完成對話會隨例項一起刪除。
 
 這裡填寫的是可執行檔案和引數，不是 shell 指令碼。可以使用普通引數、引號和反斜槓轉義，但不能使用管道、重定向、`&&`、`;`、反引號或環境變數展開。需要這些行為時，把它們放進 wrapper script，再把該指令碼作為命令填寫。
+
+版本檢查和 Pi 模型探測會在空的臨時目錄中執行，以相容禁止從主目錄啟動的沙箱包裝器。主目錄環境和使用者級配置仍然可用。固定引數中的指令碼或配置檔案請使用絕對路徑；探測不會讀取相對於守護程序啟動目錄的配置。任務執行仍使用任務的工作目錄。
 
 ### 引數的排列順序
 
