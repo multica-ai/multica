@@ -341,30 +341,18 @@ func ClassifyDirect(f DirectFacts) Result {
 	}
 	switch f.OriginType {
 	case "quick_create", "agent_create":
-		r := Result{
-			DelegatedFromTaskID: f.OriginTaskID,
-			EvidenceKind:        EvidenceIssueAssignment,
-			EvidenceRefID:       f.IssueID,
-		}
-		if f.OriginOriginator.Valid {
-			r.UserID = f.OriginOriginator
-			r.Source = SourceDelegation
-		} else if f.OriginAccountable.Valid {
-			// Autopilot-rooted origin task: no authorizing human, but accountable
-			// to the trigger principal / rule publisher. Copy accountable down so the
-			// chain root stays stable; originator stays NULL (MUL-4302 §3.2).
-			r.AccountableUserID = f.OriginAccountable
-			r.Source = SourceDelegation
-		} else {
-			r.Source = SourceUnattributed
-		}
-		return finalizeAttribution(r)
+		return ClassifyActingRun(ActingRunFacts{
+			IssueID:     f.IssueID,
+			TaskID:      f.OriginTaskID,
+			Originator:  f.OriginOriginator,
+			Accountable: f.OriginAccountable,
+		})
 	default:
 		return finalizeAttribution(Result{Source: SourceUnattributed, EvidenceKind: EvidenceIssueAssignment, EvidenceRefID: f.IssueID})
 	}
 }
 
-// ActingRunFacts are the facts about the live run an agent wrote an issue from.
+// ActingRunFacts describe the run an agent created or acted on an issue from.
 type ActingRunFacts struct {
 	IssueID pgtype.UUID
 	TaskID  pgtype.UUID
@@ -376,9 +364,8 @@ type ActingRunFacts struct {
 	Accountable pgtype.UUID
 }
 
-// ClassifyActingRun resolves attribution for a run an agent's issue write
-// starts: a delegation from the run that wrote it. It never names anyone the
-// acting run does not already carry.
+// ClassifyActingRun attributes an issue run to the run that delegated it.
+// It never names anyone the delegating run does not already carry.
 func ClassifyActingRun(f ActingRunFacts) Result {
 	r := Result{
 		Source:              SourceUnattributed,
