@@ -1759,6 +1759,19 @@
     "actions_aria": "Actions for {{url}}"
   },
   "desktop": {
+    "general": {
+      "title": "General",
+      "launch_at_login_title": "Launch at login",
+      "launch_at_login_description": "Open the desktop app automatically when you sign in to your computer. The built-in daemon follows its own setting under Daemon.",
+      "launch_silently_title": "Start hidden at login",
+      "launch_silently_description": "Start in the background inside the system tray or menu bar when launched at login.",
+      "launch_silently_minimize_description": "This desktop environment may not provide a system tray. The window starts minimized to the taskbar instead.",
+      "status_requires_approval": "Allow this app under Login Items in System Settings to finish enabling launch at login.",
+      "status_disabled_by_system": "Launch at login is currently turned off in system settings. Toggle it on here or re-enable it in system settings.",
+      "status_unmanaged_conflict": "A manually created startup entry with the same name already exists and will not be overwritten. Remove it first if you want the app to manage startup.",
+      "status_unavailable": "Launch at login is unavailable in this environment. Install the packaged desktop app to use it.",
+      "save_failed": "Failed to save startup settings"
+    },
     "tabs": {
       "updates": "Updates"
     },

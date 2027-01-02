@@ -267,4 +267,28 @@ describe("deployment config, role, and channel anchors in settings search", () =
     });
     expect(entries.some((e) => e.anchor === "private-projects")).toBe(false);
   });
+
+  it("indexes desktop general autostart settings only when the general tab is visible", () => {
+    const webEntries = renderIndex(workspacePages, { role: "member" });
+    expect(webEntries.some((e) => e.tab === "general")).toBe(false);
+
+    const desktopPages: SettingsSearchPage[] = [
+      { value: "general", label: zhSettings.desktop.general.title },
+    ];
+    const zhEntries = renderIndex(desktopPages, {
+      role: "member",
+      locale: "zh-Hans",
+    });
+    expect(searchSettings(zhEntries, "开机")[0]).toMatchObject({
+      tab: "general",
+      anchor: "launch-at-login",
+    });
+    expect(searchSettings(zhEntries, "silent launch")[0]).toMatchObject({
+      tab: "general",
+      anchor: "launch-silently",
+    });
+    expect(searchSettings(zhEntries, "autostart").some((e) => e.tab === "general")).toBe(
+      true,
+    );
+  });
 });

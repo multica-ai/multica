@@ -70,6 +70,12 @@ const PAGE_ENGLISH_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   channels: [enSettings.page.tabs.channels],
   mcp: [enSettings.page.tabs.mcp],
   plugins: [enSettings.page.tabs.plugins],
+  general: [
+    enSettings.desktop.general.title,
+    "desktop general",
+    "startup",
+    "autostart",
+  ],
   daemon: [enSettings.desktop.daemon.title],
   "voice-input": [enSettings.page.tabs.voice_input],
   storage: [enSettings.desktop.storage.title],
@@ -568,6 +574,20 @@ export function useSettingsSearchIndex(
         description: tr(($) => $.mcp.description),
       },
       // Device (desktop only; dropped on web when not in `pages`)
+      {
+        tab: "general",
+        anchor: "launch-at-login",
+        title: tr(($) => $.desktop.general.launch_at_login_title),
+        description: tr(($) => $.desktop.general.launch_at_login_description),
+        keywords: ["autostart", "startup", "launch at login"],
+      },
+      {
+        tab: "general",
+        anchor: "launch-silently",
+        title: tr(($) => $.desktop.general.launch_silently_title),
+        description: tr(($) => $.desktop.general.launch_silently_description),
+        keywords: ["silent launch", "start hidden", "minimize to tray"],
+      },
       {
         tab: "voice-input",
         title: tr(($) => $.page.tabs.voice_input),

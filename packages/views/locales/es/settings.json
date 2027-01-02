@@ -1759,6 +1759,19 @@
     "url_label": "URL del repositorio"
   },
   "desktop": {
+    "general": {
+      "title": "General",
+      "launch_at_login_title": "Iniciar al iniciar sesión",
+      "launch_at_login_description": "Abre la aplicación de escritorio automáticamente al iniciar sesión en tu equipo. El daemon integrado sigue su propio ajuste en Daemon.",
+      "launch_silently_title": "Iniciar oculto",
+      "launch_silently_description": "Inicia la aplicación en segundo plano en la bandeja del sistema o la barra de menús al iniciar sesión.",
+      "launch_silently_minimize_description": "Es posible que este entorno de escritorio no incluya bandeja del sistema; la ventana se iniciará minimizada en la barra de tareas.",
+      "status_requires_approval": "Permite esta aplicación en Ítems de inicio dentro de Ajustes del sistema para completar la activación.",
+      "status_disabled_by_system": "El inicio automático está desactivado en los ajustes del sistema. Actívalo aquí o restablécelo en el sistema.",
+      "status_unmanaged_conflict": "Ya existe una entrada de inicio manual con el mismo nombre y no se sobrescribirá. Elimínala primero si quieres que la aplicación la gestione.",
+      "status_unavailable": "El inicio automático no está disponible en este entorno. Usa la aplicación de escritorio instalada.",
+      "save_failed": "No se pudieron guardar los ajustes de inicio"
+    },
     "tabs": {
       "updates": "Actualizaciones"
     },

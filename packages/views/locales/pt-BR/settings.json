@@ -1759,6 +1759,19 @@
     "actions_aria": "Ações para {{url}}"
   },
   "desktop": {
+    "general": {
+      "title": "Geral",
+      "launch_at_login_title": "Iniciar ao fazer login",
+      "launch_at_login_description": "Abre o app para desktop automaticamente ao entrar no computador. O daemon integrado segue a configuração própria em Daemon.",
+      "launch_silently_title": "Iniciar oculto",
+      "launch_silently_description": "Inicia em segundo plano na bandeja do sistema ou na barra de menus ao entrar no sistema.",
+      "launch_silently_minimize_description": "Este ambiente de desktop pode não oferecer bandeja do sistema; a janela será iniciada minimizada na barra de tarefas.",
+      "status_requires_approval": "Permita este app em Itens de Início nas Configurações do Sistema para concluir a ativação.",
+      "status_disabled_by_system": "A inicialização automática está desativada nas configurações do sistema. Ative aqui ou reative no sistema.",
+      "status_unmanaged_conflict": "Já existe uma entrada manual de inicialização com o mesmo nome e ela não será substituída. Remova-a primeiro se quiser que o app gerencie a inicialização.",
+      "status_unavailable": "A inicialização automática não está disponível neste ambiente. Use o aplicativo de desktop instalado.",
+      "save_failed": "Falha ao salvar as configurações de inicialização"
+    },
     "tabs": {
       "updates": "Atualizações"
     },

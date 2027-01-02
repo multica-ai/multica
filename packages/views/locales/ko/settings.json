@@ -1582,6 +1582,19 @@
     "actions_aria": "{{url}} 작업"
   },
   "desktop": {
+    "general": {
+      "title": "일반",
+      "launch_at_login_title": "로그인 시 자동 실행",
+      "launch_at_login_description": "컴퓨터에 로그인하면 데스크톱 앱을 자동으로 엽니다. 내장 데몬 실행 여부는 '데몬' 설정을 따릅니다.",
+      "launch_silently_title": "로그인 시 백그라운드로 시작",
+      "launch_silently_description": "로그인 시 창을 열지 않고 시스템 트레이 또는 메뉴 막대에 숨긴 상태로 실행합니다.",
+      "launch_silently_minimize_description": "이 데스크톱 환경에서는 시스템 트레이를 사용할 수 없을 수 있어 작업 표시줄로 최소화하여 시작합니다.",
+      "status_requires_approval": "자동 실행을 완료하려면 시스템 설정의 로그인 항목에서 이 앱을 허용해 주세요.",
+      "status_disabled_by_system": "시스템 설정에서 자동 실행이 꺼져 있습니다. 여기에서 다시 켜거나 시스템 설정에서 허용해 주세요.",
+      "status_unmanaged_conflict": "같은 이름의 수동 시작 항목이 이미 있어 덮어쓰지 않습니다. 앱에서 관리하려면 먼저 기존 항목을 제거하세요.",
+      "status_unavailable": "현재 환경에서는 로그인 시 자동 실행을 설정할 수 없습니다. 설치된 데스크톱 앱을 사용해 주세요.",
+      "save_failed": "시작 설정을 저장하지 못했습니다"
+    },
     "tabs": {
       "updates": "업데이트"
     },

@@ -1746,6 +1746,19 @@
     "actions_aria": "{{url}} 的操作"
   },
   "desktop": {
+    "general": {
+      "title": "常規",
+      "launch_at_login_title": "開機自動啟動",
+      "launch_at_login_description": "登入系統後自動開啟桌面應用。進入應用後，仍依「守護程式」中的設定決定是否自動啟動本機守護程式。",
+      "launch_silently_title": "開機時靜默啟動",
+      "launch_silently_description": "開機啟動時隱藏到系統匣或選單列，維持背景執行並可隨時開啟視窗。",
+      "launch_silently_minimize_description": "目前桌面環境可能未提供系統匣，開機啟動時將自動最小化到工作列。",
+      "status_requires_approval": "請在系統設定的登入項目中允許此應用於登入時開啟。",
+      "status_disabled_by_system": "開機自動啟動已在系統設定中關閉，請在此重新開啟或在系統設定中恢復。",
+      "status_unmanaged_conflict": "偵測到同名的手動啟動設定，應用不會覆蓋它。如需由應用管理，請先移除原有設定。",
+      "status_unavailable": "目前執行環境不支援設定開機自動啟動，請使用正式安裝的桌面應用。",
+      "save_failed": "儲存開機自動啟動設定失敗"
+    },
     "tabs": {
       "updates": "更新"
     },
