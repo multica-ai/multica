@@ -293,6 +293,7 @@
       "start_failed": "No se ha podido iniciar Agent Builder.",
       "send_failed": "No se ha podido enviar tu mensaje.",
       "stop_failed": "No se ha podido detener la generación actual.",
+      "runtime_changed": "Se ha cambiado de runtime y no se ha enviado nada. Vuelve a enviar el mensaje para usar el nuevo.",
       "switch_runtime_failed": "No se ha podido cambiar de runtime. La conversación sigue ejecutándose en el anterior.",
       "switch_runtime_pending": "Detén la respuesta actual para cambiar de runtime.",
       "switch_runtime_success": "Runtime cambiado. Tu borrador se conserva y la conversación continúa en el nuevo runtime con una sesión de modelo nueva.",

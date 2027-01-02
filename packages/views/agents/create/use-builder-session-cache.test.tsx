@@ -63,7 +63,9 @@ function harness() {
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: qc }, children);
   const { result } = renderHook(
-    () => useBuilderSession({ sessionId, encodeInput: (text: string) => text }),
+    () => useBuilderSession({
+      sessionId, encodeInput: (text: string) => text, runtimeId: "runtime", onRuntimeChanged: () => {},
+    }),
     { wrapper },
   );
   return { qc, result };
@@ -144,6 +146,7 @@ describe("useBuilderSession cache cleanup", () => {
         message_id: "msg-1",
         content: "hello",
         restore_to_input: true,
+        attachments: [{ id: "detached" }],
       },
     });
 
@@ -151,6 +154,10 @@ describe("useBuilderSession cache cleanup", () => {
     await waitFor(() => expect(pagedIds(qc)).toEqual(["msg-1"]));
 
     await result.current.stop();
+
+    await waitFor(() => expect(result.current.restoreDraftRequest).toEqual({
+      id: "msg-1", content: "hello", attachments: [{ id: "detached" }],
+    }));
 
     // The server deleted this prompt; neither cache may keep serving it.
     expect(pagedIds(qc) ?? []).toEqual([]);

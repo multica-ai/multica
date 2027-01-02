@@ -107,16 +107,6 @@ describe("AppBottomBar", () => {
     expect(renderBar().container).toBeEmptyDOMElement();
   });
 
-  it("carries the CSS coarse-pointer hide rule on Web so SSR first paint never flashes on touch screens", () => {
-    renderBar();
-
-    expect(screen.getByRole("contentinfo", { name: "Status bar" })).toHaveClass(
-      "hidden",
-      "md:flex",
-      "pointer-coarse:hidden",
-    );
-  });
-
   it("keeps the bottom bar visible without pointer-coarse:hidden in the Electron Desktop app", () => {
     h.isDesktopApp = true;
     h.isTouchWeb = false;

@@ -2611,6 +2611,20 @@ describe("ApiClient", () => {
       });
     });
 
+    it("sendChatMessage names the message being sent again", async () => {
+      const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+        message_id: "m2", task_id: "t1", created_at: "2026-08-01T00:00:00Z", attachment_ids: ["copy"],
+      }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const sent = await new ApiClient("https://api.example.test").sendChatMessage("session-1", "use this", undefined, {
+        resendMessageId: "m1", expectedRuntimeId: "r1",
+      });
+      expect(JSON.parse(fetchMock.mock.calls[0]![1]?.body as string)).toEqual({
+        content: "use this", steer: true, resend_message_id: "m1", expected_runtime_id: "r1",
+      });
+      expect(sent.attachment_ids).toEqual(["copy"]);
+    });
+
     it("sendChatMessage explicitly opts out of steering for Queue message", async () => {
       const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
         message_id: "m1", task_id: "t1", created_at: "2026-08-01T00:00:00Z",

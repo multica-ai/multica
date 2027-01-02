@@ -305,6 +305,7 @@
       "start_failed": "无法启动智能体构建器。",
       "send_failed": "无法发送消息。",
       "stop_failed": "无法停止当前生成任务。",
+      "runtime_changed": "运行时已切换，消息没有发送。请重新发送，将使用新的运行时。",
       "switch_runtime_failed": "切换运行时失败，对话仍在原来的运行时上执行。",
       "switch_runtime_pending": "停止当前回复后即可切换运行时。",
       "switch_runtime_success": "已切换运行时。配置草稿保留，后续对话将在新运行时上重新开始一段模型会话。",

@@ -267,14 +267,16 @@ WHERE chat_message_id = ANY(@chat_message_ids::uuid[])
 RETURNING url;
 
 -- name: ListAttachmentsByChatMessage :many
+-- id breaks ties: a resend creates all its copies in one transaction, so they
+-- share created_at, and version 7 ids keep the order of the original files.
 SELECT * FROM attachment
 WHERE chat_message_id = $1 AND workspace_id = $2
-ORDER BY created_at ASC;
+ORDER BY created_at ASC, id ASC;
 
 -- name: ListAttachmentsByChatMessageIDs :many
 SELECT * FROM attachment
 WHERE chat_message_id = ANY($1::uuid[]) AND workspace_id = $2
-ORDER BY created_at ASC;
+ORDER BY created_at ASC, id ASC;
 
 -- name: LockAttachmentsForIssueLink :many
 -- Issue updates bind attachments and then touch the owner row. Only rows that

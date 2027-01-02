@@ -39,6 +39,7 @@
     "stop_tooltip": "Stop",
     "send_failed_toast": "Failed to send message",
     "send_blocked_toast": "Message not sent — you no longer have permission to use this agent",
+    "storage_full_toast": "Message not sent — this workspace's attachment storage is full, so the files can't be copied",
     "runtime_required_toast": "Message not sent — bind a runtime to this agent first",
     "runtime_access_denied_toast": "This agent's private runtime isn't accessible. Make the runtime public, or bind the agent to an accessible runtime.",
     "attachment_bind_failed_toast": "Message sent, but files were not attached. Please try again in a moment.",

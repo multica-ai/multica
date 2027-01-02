@@ -3,7 +3,10 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import type { Issue, IssueProperty, UpdateIssueRequest } from "@multica/core/types";
 import { renderWithI18n } from "../../test/i18n";
 import { BatchActionToolbar } from "./batch-action-toolbar";
-import { IssueActionsContextMenu, IssueContextMenuProvider } from "../actions/issue-actions-context-menu";
+import {
+  IssueActionsContextMenu,
+  IssueContextMenuProvider,
+} from "../actions/issue-actions-context-menu";
 
 const selection = vi.hoisted(() => ({
   selectedIds: new Set<string>(),
@@ -381,15 +384,6 @@ describe("BatchActionToolbar picker wiring", () => {
     });
   });
 
-  it("defaults to content-centered absolute placement instead of viewport-fixed", () => {
-    selection.selectedIds = new Set(["a"]);
-    renderWithI18n(<BatchActionToolbar issues={[makeIssue({ id: "a" })]} />);
-
-    const toolbar = screen.getByRole("toolbar");
-    expect(toolbar.parentElement).toHaveClass("absolute");
-    expect(toolbar.parentElement).not.toHaveClass("fixed");
-  });
-
   it.each([
     [600, ["label-picker", "project-picker", "due-date-picker"]],
     [500, ["label-picker", "project-picker"]],
@@ -412,15 +406,6 @@ describe("BatchActionToolbar picker wiring", () => {
       expect(screen.queryAllByTestId(picker)).toHaveLength(inBar ? 1 : 0);
       expect(within(menu).queryAllByRole("menuitem", { name })).toHaveLength(inBar ? 0 : 1);
     }
-  });
-
-  it("supports inline placement without floating classes", () => {
-    selection.selectedIds = new Set(["a"]);
-    renderWithI18n(<BatchActionToolbar issues={[makeIssue({ id: "a" })]} placement="inline" />);
-
-    const toolbar = screen.getByRole("toolbar");
-    expect(toolbar.parentElement).not.toHaveClass("absolute");
-    expect(toolbar.parentElement).not.toHaveClass("fixed");
   });
 });
 

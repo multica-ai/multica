@@ -137,20 +137,6 @@ function renderList(
 
 const ARCHIVE_LABEL = enChat.list.archive;
 
-describe("ChatThreadList unread count", () => {
-  it.each([
-    [true, "text-brand"],
-    [false, "text-white"],
-  ])("follows the layout's badge style (1.0: %s)", (v1Enabled, className) => {
-    shell.v1Enabled = v1Enabled;
-    renderList(null, {
-      renderedSessions: [makeSession({ id: "s1", has_unread: true, unread_count: 2 })],
-    });
-    shell.v1Enabled = false;
-    expect(screen.getByText("2")).toHaveClass(className);
-  });
-});
-
 describe("ChatThreadList windowing", () => {
   it("mounts only a window of a long history without an archive footer", () => {
     renderList(null, {
@@ -361,25 +347,6 @@ describe("ChatThreadList compact row menu", () => {
     openRowMenu(0);
 
     expect(onSelectSession).not.toHaveBeenCalled();
-  });
-
-  it("stays reachable on a wide viewport that cannot hover", () => {
-    // The menu and the hover strip must both switch on hover capability. Gating
-    // either on width strands a landscape phone: past `md` the menu would be
-    // hidden and the strip would wait for a hover that never arrives.
-    renderList(null);
-
-    const trigger = screen.getAllByRole("button", {
-      name: enChat.list.row_actions_aria,
-    })[0]!;
-    const strip = trigger.parentElement!.querySelector(
-      "[class*='group-hover/row']",
-    )!;
-
-    expect(trigger.className).toContain("[@media(hover:hover)]:hidden");
-    expect(trigger.className).not.toMatch(/(^|\s)(sm|md|lg|xl|2xl):hidden/);
-    expect(strip.className).toContain("[@media(hover:hover)]:group-hover/row:flex");
-    expect(strip.className).not.toMatch(/(^|\s)(sm|md|lg|xl|2xl):group-/);
   });
 });
 

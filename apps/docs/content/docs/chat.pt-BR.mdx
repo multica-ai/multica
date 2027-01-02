@@ -110,6 +110,8 @@ Para interromper, clique no botão de parar ao lado do campo de entrada (exibido
 
 Se o agente ainda não tiver produzido nada, a mensagem que você acabou de enviar é retirada da conversa e devolvida ao campo de entrada, incluindo anexos, para que você possa editar e reenviar. Parar às vezes leva um instante para concluir; atualizar a página ou fechar a janela nesse meio-tempo não perde a mensagem, e ela volta ao campo de entrada na próxima vez que você abrir aquela conversa. Se o campo já contiver outro rascunho, a mensagem aguarda até que você o limpe.
 
+Na Web e no aplicativo para desktop, **Tentar novamente** em uma resposta com falha e **Reenviar** em uma mensagem enviam a mesma mensagem outra vez, com as imagens e os arquivos. A nova mensagem recebe cópias próprias, que contam no armazenamento de anexos do espaço de trabalho.
+
 ## Enviar mensagens enquanto uma resposta está em andamento [#send-messages-while-a-reply-is-in-progress]
 
 Você pode continuar digitando enquanto o agente está respondendo. Quando a execução atual suporta direcionamento, é possível escolher entre **Direcionar** (adiciona a mensagem — anexos incluídos — à resposta atual no próximo ponto seguro sem interrompê-la) e **Na fila** (guarda a mensagem para um novo turno após o término da resposta atual). O direcionamento requer um daemon e uma [ferramenta de código com IA](/providers) compatíveis.
@@ -128,7 +130,7 @@ O direcionamento se aplica a sessões diretas de Chat em clientes web, desktop e
 
 ## Acompanhar depois [#follow-up-later]
 
-Peça ao agente para retornar quando algo acontecer, por exemplo: "Avise quando esta tarefa estiver pronta para revisão" ou "Lembre-me em duas horas". Ele pode criar um despertar que inicia outra execução nesta conversa quando uma tarefa atingir um status, subtarefas terminarem, um PR do GitHub for mesclado ou fechado, os checks dele terminarem, uma execução terminar ou um membro comentar em uma tarefa. Ele também pode retornar em um horário definido ou verificar periodicamente.
+Peça ao agente para retornar quando algo acontecer, por exemplo: "Avise quando esta tarefa estiver pronta para revisão" ou "Lembre-me em duas horas". Ele pode criar um despertar que inicia outra execução nesta conversa quando uma ou mais tarefas atingirem um status, subtarefas terminarem, um PR do GitHub for mesclado ou fechado, os checks dele terminarem, uma execução terminar ou um membro comentar em uma tarefa. Ele também pode retornar em um horário definido ou verificar periodicamente.
 
 Na web e no desktop, os despertares ativos aparecem na faixa acima do campo de entrada — mostrando o que o agente está aguardando e o prazo limite — sem se repetir na última resposta. Assim que a conversa avança ou um despertar termina, um registro compacto inline permanece na resposta que o criou. Abra a faixa ou o botão de relógio no cabeçalho da conversa para ver **Despertares**, incluindo os que terminaram nos últimos 7 dias. Use **Cancelar despertar** para parar de esperar; se uma execução de relatório falhar ou for cancelada, use **Tentar novamente** para solicitá-la de novo. Para alterar quando um despertar ativo roda sem pedir ao agente, use **Alterar horário**: mova um lembrete, mude a frequência de uma verificação ou defina um novo prazo. Se uma verificação mais frequente ultrapassar 100 execuções, o prazo é antecipado.
 

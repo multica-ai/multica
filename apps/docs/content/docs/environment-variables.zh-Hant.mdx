@@ -333,6 +333,8 @@ API key 與 base URL 都為空時，這一層關閉，不會發出任何上游�
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | 任務取消後等待 Codex app-server 確認 `turn/interrupt` 併發出 `turn/completed` 的寬限期，以便在強制清理程序前保留最終 token 用量。主機異常緩慢時，可根據 daemon 日誌記錄的中斷延遲調整 |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true`；自託管 `false` | 是否自動檢查並更新 CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | 檢查更新的間隔 |
+| `MULTICA_RELEASE_API_BASE_URL` | 空 | 發布資訊的來源，需相容 GitHub Releases API，供 `multica update` 和守護行程自動更新使用。必須提供 `/repos/multica-ai/multica/releases/latest` 和 `/repos/multica-ai/multica/releases/tags/<tag>`。留空時，CLI 從 `github.com` 的發布頁讀取最新版本，不呼叫 GitHub API。如果網路能存取 `api.github.com` 但不能存取 `github.com`，請設為 `https://api.github.com`，並同時設定下載鏡像 |
+| `MULTICA_RELEASE_DOWNLOAD_BASE_URL` | 空 | CLI 安裝包和 `checksums.txt` 的下載鏡像，用於同樣的更新。必須提供 `/<tag>/<asset-name>`，並原樣保留發布的 `checksums.txt`。留空時從發布來源下載。只設定這一項時，最新版本仍從 `github.com` 讀取。透過 Homebrew 安裝的 CLI 改由 `brew` 下載 |
 | `MULTICA_DAEMON_AUTO_RELOAD` | `true` | 是否在 `multica` 二進位制被帶外替換（`brew upgrade`、重新下載、本地構建）後重啟到新二進位制。與 `MULTICA_DAEMON_AUTO_UPDATE` 相互獨立 |
 | `MULTICA_WORKSPACES_ROOT` | `~/multica_workspaces` | 執行工作目錄的根目錄 |
 | `MULTICA_ENV_PUBLIC_HOST` | `localhost` | 這台電腦上任務環境的連結使用的主機名稱或 IP 位址，不帶協定和埠。能連到它的人不用登入就能開啟，見[從其他機器開啟環境](/environments#public-host) |

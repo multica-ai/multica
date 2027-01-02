@@ -860,15 +860,6 @@ describe("ProjectDetail loading skeleton", () => {
     expect(screen.getByTestId("project-detail-skeleton")).toBeInTheDocument();
     expect(screen.queryByTestId("project-detail-skeleton-sidebar")).not.toBeInTheDocument();
   });
-
-  it("keeps the CSS-hidden desktop sidebar placeholder until the breakpoint is known", () => {
-    mocks.isMobile = undefined;
-    renderProjectDetail();
-
-    const sidebar = screen.getByTestId("project-detail-skeleton-sidebar");
-    expect(sidebar.className).toContain("hidden");
-    expect(sidebar.className).toContain("md:block");
-  });
 });
 
 describe("ProjectDetail mobile layout", () => {

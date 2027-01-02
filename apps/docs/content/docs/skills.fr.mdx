@@ -104,6 +104,8 @@ Certains outils de codage IA lisent aussi des skills au niveau du projet directe
 
 L’onglet **Skills** de l’agent peut afficher les skills installés localement sur un ordinateur connecté. Dans Multica, la désactivation par agent est disponible pour Claude Code et Codex et nécessite le droit de modifier l’agent.
 
+Pour Oh-My-Pi, la liste héritée et les copies depuis le runtime suivent le profil sélectionné par la commande du runtime et ses filtres de skills effectifs. La découverte s'exécute dans un répertoire vide et couvre la configuration de niveau utilisateur ; les réglages de projet et les skills attribués explicitement dans Multica sont traités séparément. Si OMP ne peut pas renvoyer sa liste de skills, l'actualisation signale une erreur.
+
 ### Vérifier la transmission d’un skill et les appels d’outils [#skill-execution]
 
 Dans le journal d’exécution de la tâche, ouvrez l’exécution et sélectionnez **Récapitulatif du contexte** pour voir les skills de l’espace de travail. L’état **Écrit sur le disque** indique que Multica a écrit le paquet complet du skill à l’emplacement affiché. Le récapitulatif est établi avant le démarrage et ne permet pas de savoir si l’environnement d’exécution a lu ou utilisé le skill. L’état **Non transmis** signale un échec de transmission.

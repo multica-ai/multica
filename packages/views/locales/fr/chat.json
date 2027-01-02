@@ -39,6 +39,7 @@
     "stop_tooltip": "Arrêter",
     "send_failed_toast": "Échec de l'envoi du message",
     "send_blocked_toast": "Message non envoyé — vous n'avez plus la permission d'utiliser cet agent",
+    "storage_full_toast": "Message non envoyé : le stockage des pièces jointes de l'espace de travail est plein, les fichiers ne peuvent pas être copiés",
     "runtime_required_toast": "Message non envoyé — associez d'abord un runtime à cet agent",
     "runtime_access_denied_toast": "Le runtime privé de cet agent n'est pas accessible. Rendez le runtime public ou associez l'agent à un runtime accessible.",
     "attachment_bind_failed_toast": "Message envoyé, mais les fichiers n'ont pas été joints. Veuillez réessayer dans un instant.",

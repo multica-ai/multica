@@ -56,6 +56,7 @@ import type {
   ChatSendOptions,
   ChatWakeup,
 } from "@multica/core/types";
+import { storageLimitReachedFromError } from "@multica/core/billing";
 import type { ChatAnnotationPagesSource } from "./use-chat-annotations";
 import { useT } from "../../i18n";
 import { useAppForeground } from "../../common/use-app-foreground";
@@ -1280,7 +1281,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
                   ? t(($) => $.input.runtime_access_denied_toast)
                   : reason === "quoted_message_unavailable"
                     ? t(($) => $.quote.send_failed_toast)
-                    : t(($) => $.input.send_failed_toast),
+                    : storageLimitReachedFromError(err)
+                      ? t(($) => $.input.storage_full_toast)
+                      : t(($) => $.input.send_failed_toast),
           );
           return false;
         }
@@ -1388,6 +1391,9 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
             });
             toast.error(t(($) => $.input.attachment_bind_failed_toast));
           }
+        } else if (sendOptions?.resendMessageId && !result.attachment_ids?.length) {
+          // A server that predates resend_message_id sends the text alone.
+          toast.error(t(($) => $.input.attachment_bind_failed_toast));
         }
 
         qc.invalidateQueries({ queryKey: chatKeys.messages(targetSessionId) });
