@@ -76,6 +76,7 @@ export interface ComposerAttachmentItem {
   downloadUrl?: string;
   /** Populated when status === "failed" — short human-readable error. */
   error?: string;
+  reference?: string;
 }
 
 interface Props {

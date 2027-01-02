@@ -26,6 +26,7 @@ import { api, MAX_FILE_SIZE } from "@/data/api";
 import { useMentionDraftStore } from "@/data/stores/mention-draft-store";
 import { useColorScheme } from "@/lib/use-color-scheme";
 import { composerActions, type RunningReplyMode } from "@/lib/composer-actions";
+import { attachmentReference, composerContent } from "@/lib/composer-content";
 import { stripMarkdown } from "@/lib/strip-markdown";
 import { THEME } from "@/lib/theme";
 import { continuousCorners } from "@/lib/radius";
@@ -235,7 +236,10 @@ export function MessageComposer({
     defaultReplyMode,
     hasStop: !!renderStop,
     hasQueueAction: !!queueAction,
-    hasContent: text.trim().length > 0 || mentions.length > 0,
+    hasContent:
+      text.trim().length > 0 ||
+      mentions.length > 0 ||
+      attachments.some((a) => a.status === "completed"),
     hasInFlightUpload: attachments.some((a) => a.status === "uploading"),
     submitting,
     disabled,
@@ -258,13 +262,11 @@ export function MessageComposer({
     const mentionsSnap = mentions;
     const attachmentsSnap = attachments;
 
-    const mentionMd = serializeMentions(mentionsSnap);
-    const trimmed = textSnap.trim();
-    const content = mentionMd
-      ? trimmed
-        ? `${mentionMd} ${trimmed}`
-        : mentionMd
-      : trimmed;
+    const content = composerContent(
+      textSnap,
+      serializeMentions(mentionsSnap),
+      attachmentsSnap,
+    );
 
     const activeIds = attachmentsSnap
       .filter((a) => a.status === "completed")
@@ -351,6 +353,7 @@ export function MessageComposer({
                   id: result.id,
                   url: result.url,
                   downloadUrl: result.download_url,
+                  reference: attachmentReference(result),
                 }
               : it,
           ),
