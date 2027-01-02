@@ -529,41 +529,59 @@ func TestCommentReplyThreadsGrouping(t *testing.T) {
 }
 
 // Where the reply goes: under the trigger, one per thread in thread order, or
-// wherever the server routes a platform signal nobody can see.
+// wherever the server routes a platform signal nobody can see. The thread to
+// read is a separate choice, and a resumed session needs it as well.
 func TestBuildCommentPromptReplyParents(t *testing.T) {
 	parentFlag := regexp.MustCompile(`--parent (trigger|original|c\d)\b`)
+	// Skips the `<thread-id>` and `...` placeholders.
+	threadFlag := regexp.MustCompile(`--thread ([a-z][\w-]*) `)
+	ids := func(flag *regexp.Regexp, out string) (ids []string) {
+		for _, match := range flag.FindAllStringSubmatch(out, -1) {
+			if !slices.Contains(ids, match[1]) {
+				ids = append(ids, match[1])
+			}
+		}
+		return ids
+	}
+	sessions := map[string]func(*Task){
+		"cold": func(*Task) {},
+		"new comments": func(task *Task) {
+			task.PriorSessionID, task.NewCommentCount, task.NewCommentsSince = "s1", 3, "2026-05-28T11:00:00Z"
+		},
+		"nothing new":   func(task *Task) { task.PriorSessionID, task.NewCommentsDeltaKnown = "s1", true },
+		"delta unknown": func(task *Task) { task.PriorSessionID = "s1" },
+	}
 	human := func(id, thread string) CoalescedCommentData {
 		return CoalescedCommentData{ID: id, ThreadID: thread, AuthorType: "member", AuthorName: "Sam", Content: "ask " + id}
 	}
 	for name, tc := range map[string]struct {
-		task Task
-		want []string
+		task    Task
+		parents []string
+		thread  []string
 	}{
-		"same thread":                           {Task{TriggerThreadID: "root-A", CoalescedComments: []CoalescedCommentData{human("c1", "root-A"), human("c2", "root-A")}}, []string{"trigger"}},
-		"three threads":                         {Task{TriggerThreadID: "trigger", CoalescedComments: []CoalescedCommentData{human("c1", "c1"), human("c2", "c2")}}, []string{"c1", "c2", "trigger"}},
-		"signal with a route":                   {Task{TriggerThreadID: "original-root", TriggerReplyOverride: true, TriggerReplyParentID: "original"}, []string{"original"}},
-		"top-level signal":                      {Task{TriggerReplyOverride: true}, nil},
-		"top-level signal over a human comment": {Task{TriggerReplyOverride: true, CoalescedComments: []CoalescedCommentData{human("c1", "root-1")}}, []string{"c1"}},
+		"same thread":                           {Task{TriggerThreadID: "root-A", CoalescedComments: []CoalescedCommentData{human("c1", "root-A"), human("c2", "root-A")}}, []string{"trigger"}, []string{"root-A"}},
+		"three threads":                         {Task{TriggerThreadID: "trigger", CoalescedComments: []CoalescedCommentData{human("c1", "c1"), human("c2", "c2")}}, []string{"c1", "c2", "trigger"}, []string{"trigger"}},
+		"signal with a route":                   {Task{TriggerThreadID: "original-root", TriggerReplyOverride: true, TriggerReplyParentID: "original"}, []string{"original"}, []string{"original-root"}},
+		"top-level signal":                      {Task{TriggerReplyOverride: true}, nil, nil},
+		"top-level signal over a human comment": {Task{TriggerReplyOverride: true, CoalescedComments: []CoalescedCommentData{human("c1", "root-1")}}, []string{"c1"}, nil},
 	} {
-		t.Run(name, func(t *testing.T) {
-			tc.task.IssueID, tc.task.TriggerCommentID, tc.task.TriggerCommentContent = "issue-1", "trigger", "latest ask"
-			out := BuildPrompt(tc.task, "codex")
-			var got []string
-			for _, match := range parentFlag.FindAllStringSubmatch(out, -1) {
-				if !slices.Contains(got, match[1]) {
-					got = append(got, match[1])
+		for session, resume := range sessions {
+			t.Run(name+"/"+session, func(t *testing.T) {
+				task := tc.task
+				task.IssueID, task.TriggerCommentID, task.TriggerCommentContent = "issue-1", "trigger", "latest ask"
+				resume(&task)
+				out := BuildPrompt(task, "codex")
+				if got := ids(parentFlag, out); !slices.Equal(got, tc.parents) {
+					t.Errorf("reply parents = %v, want %v:\n%s", got, tc.parents, out)
 				}
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("reply parents = %v, want %v:\n%s", got, tc.want, out)
-			}
-			if tc.task.TriggerReplyOverride && strings.Contains(out, "--thread trigger") {
-				t.Errorf("prompt expands the hidden signal as a thread:\n%s", out)
-			}
-			if len(tc.want) < 2 && !strings.Contains(out, "multica issue comment add issue-1 ") {
-				t.Errorf("prompt lacks the reply command:\n%s", out)
-			}
-		})
+				if got := ids(threadFlag, out); !slices.Equal(got, tc.thread) {
+					t.Errorf("threads to read = %v, want %v:\n%s", got, tc.thread, out)
+				}
+				if len(tc.parents) < 2 && !strings.Contains(out, "multica issue comment add issue-1 ") {
+					t.Errorf("prompt lacks the reply command:\n%s", out)
+				}
+			})
+		}
 	}
 }
 

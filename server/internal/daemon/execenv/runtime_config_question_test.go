@@ -9,32 +9,39 @@ import (
 )
 
 // TestBriefServerCapabilities: question cards and reply actions reach a brief
-// only when the server takes them and the run has an issue to post them on.
+// only when the server takes them and the run has an issue to post them on. A
+// server can take one without the other. Commands are spelled out instead of
+// reusing the brief's constants, so a mistyped flag fails here.
 func TestBriefServerCapabilities(t *testing.T) {
 	t.Parallel()
 	questions := []string{
-		askQuestionCommandLine,
+		"`multica issue question ask <issue-id> --file <questions.json>",
 		"\n### Asking for a decision\n",
 		fmt.Sprintf("Go up to %d only", agentquestion.MaxQuestions),
 		// An unanswered question is never an approval (MUL-12056).
 		"that is not approval",
 	}
 	actions := []string{
-		commentAddCommandLineWithActions,
+		"[--attachment <path>] [--action <spec>]`",
 		"\n### Built-in reply actions\n",
 		"`status=<key>`", "`duplicate=<issue-id>`", "`assign=<name|id|none>`", "`resolve`",
 	}
 	for name, ctx := range briefSurfaces() {
-		for _, on := range []bool{false, true} {
-			ctx.AgentQuestionsEnabled, ctx.ReplyActionsEnabled = on, on
+		for _, on := range []struct{ questions, actions bool }{{}, {questions: true}, {actions: true}, {true, true}} {
+			ctx.AgentQuestionsEnabled, ctx.ReplyActionsEnabled = on.questions, on.actions
 			brief := buildMetaSkillContent("claude", ctx)
-			if on && ctx.IssueID != "" {
-				assertBrief(t, brief, append(questions, actions...), nil)
+			if on.questions && ctx.IssueID != "" {
+				assertBrief(t, brief, questions, nil)
 			} else {
-				assertBrief(t, brief, nil, []string{"multica issue question ask", questions[1], "--action <spec>", actions[1]})
+				assertBrief(t, brief, nil, []string{"multica issue question ask", questions[1]})
+			}
+			if on.actions && ctx.IssueID != "" {
+				assertBrief(t, brief, actions, nil)
+			} else {
+				assertBrief(t, brief, nil, []string{"--action <spec>", actions[1]})
 			}
 			if t.Failed() {
-				t.Fatalf("surface %s, capabilities on=%v", name, on)
+				t.Fatalf("surface %s, server takes %+v", name, on)
 			}
 		}
 	}
@@ -54,7 +61,7 @@ func TestBriefOffersTheCardAsTheReply(t *testing.T) {
 			_, files, _ := strings.Cut(briefSection(t, brief, "## Output"), "**Delivering files here:**")
 			files, _, _ = strings.Cut(files, "\n")
 
-			if got := strings.Contains(step4+"\n", askQuestionStep4Line); got != on {
+			if got := strings.Contains(step4, "a question card is this reply"); got != on {
 				t.Errorf("leader=%v questions=%v: step 4 offers a card = %v", leader, on, got)
 			}
 			if got := strings.Contains(files, "`multica issue question ask`"); got != on {

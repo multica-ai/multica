@@ -23,8 +23,11 @@ func TestSquadProtocolRulesForEveryLeader(t *testing.T) {
 				"## Squad Operating Protocol",
 				"[@Name](mention://<type>/<UUID>)",
 				// Delegation must not widen what people approved or leak chats.
+				"never upgrade a suggestion into mandatory or user-approved scope",
 				"never grant unapproved actions",
-				"never copy private chat excerpts",
+				"never copy private chat excerpts, private attachments",
+				// A leader dispatches; it does not work around its members.
+				"Do NOT do the implementation work yourself",
 				// The one statement of the no_action rule (MUL-6984): silent in
 				// comments, unless the record failed, and never an empty reply,
 				// which some runtimes report as a failed turn (#12221).

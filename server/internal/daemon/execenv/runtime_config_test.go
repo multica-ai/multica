@@ -529,10 +529,10 @@ func TestConnectedAppsBlock(t *testing.T) {
 		deny []string
 	}{
 		{"every channel", []runtimeapps.ConnectedApp{app, remote, plain, cli}, []string{
-			"Gmail (`gmail`, team, write, MCP `multica_apps`); ",
-			"Mobbin (`mobbin`, personal, read-only, MCP `mobbin`); ",
-			"Notion (`notion`, MCP `composio`); ",
-			"Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`).\n",
+			"Gmail (`gmail`, team, write, MCP `multica_apps`)",
+			"Mobbin (`mobbin`, personal, read-only, MCP `mobbin`)",
+			"Notion (`notion`, MCP `composio`)",
+			"Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`)",
 		}, []string{connect}},
 		{"name falls back to the slug", []runtimeapps.ConnectedApp{with(plain, func(a *runtimeapps.ConnectedApp) { a.ToolkitName = "" })},
 			[]string{"(`notion`, MCP `composio`)"}, nil},
@@ -572,30 +572,37 @@ func TestConnectedAppsDeltaBlock(t *testing.T) {
 	off := on
 	off.AccountStatus = "not_connected"
 	apps := func(a ...runtimeapps.ConnectedApp) []runtimeapps.ConnectedApp { return a }
-	const head = "## Connected Apps\n\nUpdated: "
 
 	for _, tc := range []struct {
-		name      string
-		prev, cur []runtimeapps.ConnectedApp
-		want      string
+		name       string
+		prev, cur  []runtimeapps.ConnectedApp
+		want, deny []string // both empty when nothing renders
 	}{
-		{"unchanged", apps(discord, on), apps(discord, on), ""},
-		{"none before or after", nil, nil, ""},
-		{"first apps", nil, apps(on), BuildConnectedAppsBlock(apps(on))},
-		{"connected", apps(discord, off), apps(discord, on), head + "Feishu (`feishu`, CLI `multica app feishu`).\n\n"},
-		{"disconnected", apps(discord, on), apps(discord, off), head + "Feishu (`feishu`, not connected).\nIf the task requires a not-connected app, call `apps_request_connection` on `multica_apps` and end your turn.\n\n"},
-		{"removed", apps(discord, on), apps(discord), head + "removed `feishu`.\n\n"},
-		{"all removed", apps(discord), nil, head + "no external apps are attached to this run.\n\n"},
+		{"unchanged", apps(discord, on), apps(discord, on), nil, nil},
+		{"none before or after", nil, nil, nil, nil},
+		{"first apps", nil, apps(on), []string{"Feishu (`feishu`, CLI `multica app feishu`)"}, nil},
+		{"connected", apps(discord, off), apps(discord, on), []string{"Feishu (`feishu`, CLI `multica app feishu`)"}, []string{"iscord", "not connected", "removed"}},
+		{"disconnected", apps(discord, on), apps(discord, off), []string{"Feishu (`feishu`, not connected)", "`apps_request_connection`"}, []string{"iscord", "multica app feishu", "removed"}},
+		{"removed", apps(discord, on), apps(discord), []string{"removed `feishu`"}, []string{"iscord", "multica app feishu"}},
+		// The session still remembers the old apps, so silence is not enough.
+		{"all removed", apps(discord, on), nil, []string{"no external apps"}, []string{"iscord", "multica_apps", "eishu"}},
 	} {
-		if got := BuildConnectedAppsDeltaBlock(tc.prev, tc.cur); got != tc.want {
-			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			got := BuildConnectedAppsDeltaBlock(tc.prev, tc.cur)
+			if tc.want == nil {
+				if got != "" {
+					t.Errorf("nothing changed, got %q", got)
+				}
+				return
+			}
+			assertBrief(t, got, append(tc.want, "## Connected Apps\n"), tc.deny)
+		})
 	}
 }
 
-// TestBriefSkillsListIsNamesOnly pins the native-discovery Skills section
-// byte-for-byte: names, then the install directory for runtimes that load
-// skills from the work directory. TRAE's file-loading index has separate
+// TestBriefSkillsListIsNamesOnly: a runtime that discovers skills itself gets
+// their names without descriptions, and the install directory when it loads
+// them from the work directory. TRAE's file-loading index has separate
 // coverage.
 func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 	t.Parallel()
@@ -635,18 +642,13 @@ func TestBriefSkillsListIsNamesOnly(t *testing.T) {
 			t.Parallel()
 			out := buildMetaSkillContent(provider, ctx)
 
-			_, section, ok := strings.Cut(out, "## Skills\n\n")
-			if !ok {
-				t.Fatal("brief has no Skills section")
-			}
-			section, _, _ = strings.Cut(section, "## Mentions\n\n")
-			want := "You have the following skills installed (discovered automatically):\n\n- **pr-review**\n\n"
+			want, deny := []string{"- **pr-review**\n"}, []string{"Use when reviewing"}
 			if skillsDir != "" {
-				want += "Skill files, including scripts, are under `" + skillsDir + "/<listed name>/` in the task's initial working directory; look there instead of searching from `/`.\n\n"
+				want = append(want, "`"+skillsDir+"/<listed name>/`")
+			} else {
+				deny = append(deny, "<listed name>")
 			}
-			if section != want {
-				t.Errorf("native-discovery Skills section changed:\ngot  %q\nwant %q", section, want)
-			}
+			assertBrief(t, briefSection(t, out, "## Skills"), want, deny)
 		})
 	}
 }

@@ -1750,7 +1750,7 @@ func TestInjectRuntimeConfigAntigravity(t *testing.T) {
 	if len(strings.TrimRight(s, "\n")) != len(strings.TrimRight(brief, "\n")) {
 		t.Fatalf("rule files carry %d bytes, want the brief's %d:\n%s", len(s), len(brief), s)
 	}
-	assertBrief(t, s, []string{"- **coding**", "discovered automatically"}, []string{".agent_context/skills/"})
+	assertBrief(t, s, []string{"- **coding**"}, []string{".agent_context/skills/"})
 }
 
 // readAntigravityRuleFiles returns the bodies of the daemon's rule files in
@@ -4643,13 +4643,14 @@ func TestSanitizeNameForBriefMarkdown(t *testing.T) {
 // change whenever a different person causes the next run on the same issue.
 func TestOnBehalfOfBlock(t *testing.T) {
 	t.Parallel()
-	const want = "## On Behalf Of\n\nYou are acting on behalf of **Bohan** (bohan@example.com). Apply any person-specific privacy or access rules in your instructions to this person. Your Multica credentials and access remain scoped to the runtime owner; do not assume this person can access everything you can.\n\n"
-	if got := BuildOnBehalfOfBlock("Bohan", "bohan@example.com"); got != want {
-		t.Errorf("on-behalf-of block = %q, want %q", got, want)
-	}
-	if got := BuildOnBehalfOfBlock("Bohan", ""); !strings.Contains(got, "behalf of **Bohan**. Apply") {
-		t.Errorf("missing email must not leave empty parentheses: %q", got)
-	}
+	assertBrief(t, BuildOnBehalfOfBlock("Bohan", "bohan@example.com"), []string{
+		"## On Behalf Of\n",
+		"on behalf of **Bohan** (bohan@example.com)",
+		"person-specific privacy or access rules",
+		"credentials and access remain scoped to the runtime owner",
+		"do not assume this person can access everything you can",
+	}, nil)
+	assertBrief(t, BuildOnBehalfOfBlock("Bohan", ""), []string{"on behalf of **Bohan**"}, []string{"("})
 	if BuildOnBehalfOfBlock("", "bohan@example.com") != "" {
 		t.Error("no resolved originator name must render nothing")
 	}

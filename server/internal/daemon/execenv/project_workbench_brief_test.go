@@ -17,7 +17,12 @@ func TestChatWorkflowProjectLeadContract(t *testing.T) {
 		"multica project checkin-silent",
 		"Authorizations do not carry over across members, issues, or actions",
 		"Never upgrade a suggestion into user-approved scope",
+		"verify the latest effective authorization",
+		"pause only the disputed action",
+		"Do not copy this conversation into shared issues or the Overview",
 		"Never paste private chat excerpts, links, attachment IDs",
+		"Put an attachment from this chat on an issue only when this member asks for it",
+		"Do not create issues, edit the Overview or change the check-in settings during a check-in",
 		"**Language**:", // BuildProjectChatMemberLanguageBlock points at it
 	}
 	for _, main := range []bool{false, true} {

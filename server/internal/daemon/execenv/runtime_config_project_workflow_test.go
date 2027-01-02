@@ -12,6 +12,14 @@ import (
 func TestBriefStatusRulesPerWorkflow(t *testing.T) {
 	t.Parallel()
 	catalog := []IssueStatusForEnv{{Key: "wont_fix", Name: "Won't Fix", Category: "closed"}}
+	// Spelled out instead of reusing the brief's constants, so a mistyped flag
+	// or a dropped rule fails here.
+	const (
+		duplicateCommand = "`multica issue status <id> cancelled --duplicate-of <original>`"
+		duplicateRule    = "always `cancelled` with `--duplicate-of <original>`"
+		closedBuiltIn    = "a status in the closed category that fits (`cancelled`"
+		closedFromMap    = "a closed-category status from the map"
+	)
 	builtIn := []string{"`in_progress`", "`in_review`"}
 	workflow := []string{"[Project workflow]"}
 	// The command form names its commands; the map form lists none (MUL-9913).
@@ -24,15 +32,15 @@ func TestBriefStatusRulesPerWorkflow(t *testing.T) {
 		withCatalog        []string
 		withCatalogMissing []string
 	}{
-		{name: "built-in", want: append([]string{issueStatusClosedRule}, builtIn...), deny: append(workflow, commands...),
+		{name: "built-in", want: append([]string{closedBuiltIn, duplicateRule}, builtIn...), deny: append(workflow, commands...),
 			withCatalog: []string{"`wont_fix`", catalogBridgeBullet}},
 		// The map flag means nothing without a workflow.
-		{name: "map flag alone", mapped: true, want: append([]string{issueStatusClosedRule}, builtIn...), deny: append(workflow, commands...),
+		{name: "map flag alone", mapped: true, want: append([]string{closedBuiltIn, duplicateRule}, builtIn...), deny: append(workflow, commands...),
 			withCatalog: []string{"`wont_fix`", catalogBridgeBullet}},
-		{name: "commands", workflow: true, want: append(workflow, commands...), deny: append(builtIn, issueStatusClosedRule, issueStatusClosedRuleStatusMap),
+		{name: "commands", workflow: true, want: append(workflow, commands...), deny: append(builtIn, closedBuiltIn, closedFromMap),
 			withCatalogMissing: []string{"`wont_fix`", catalogBridgeBullet}},
-		{name: "status map", workflow: true, mapped: true, want: append(workflow, issueStatusClosedRuleStatusMap, "Routes line", "status map is in"),
-			deny:               append(append(builtIn, commands...), issueStatusClosedRule),
+		{name: "status map", workflow: true, mapped: true, want: append(workflow, closedFromMap, duplicateRule, "Routes line", "status map is in"),
+			deny:               append(append(builtIn, commands...), closedBuiltIn),
 			withCatalogMissing: []string{"`wont_fix`", catalogBridgeBullet}},
 	} {
 		for _, leader := range []bool{false, true} {
@@ -41,7 +49,7 @@ func TestBriefStatusRulesPerWorkflow(t *testing.T) {
 					IssueID: "issue-1", IsSquadLeader: leader, IssueStatuses: statuses,
 					HasProjectWorkflow: tc.workflow, ProjectWorkflowStatusMap: tc.mapped,
 				})
-				want := append([]string{issueStatusNoWriteRule, "skip any status call your Agent Identity forbids", duplicateOfCommandLine}, tc.want...)
+				want := append([]string{"acknowledgements never touch status", "skip any status call your Agent Identity forbids", duplicateCommand}, tc.want...)
 				deny := append([]string(nil), tc.deny...)
 				if statuses != nil {
 					want, deny = append(want, tc.withCatalog...), append(deny, tc.withCatalogMissing...)

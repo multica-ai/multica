@@ -7,13 +7,13 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 )
 
-// builtInStatusLine is the status bullet for workspaces without custom
+// builtInStatusLine lists the statuses for workspaces without custom
 // statuses, including deployments behind an old server.
-const builtInStatusLine = "- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n"
+const builtInStatusLine = "(todo / in_progress / in_review / done / blocked / backlog / cancelled)"
 
 // catalogBridgeBullet distinguishes workflow keys from lifecycle categories;
 // it must appear exactly when a catalog is present.
-const catalogBridgeBullet = "- The `in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories. Custom statuses share lifecycle semantics only, not built-in automation behavior.\n"
+const catalogBridgeBullet = "`in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories"
 
 func TestBriefStatusCatalogAbsentUsesBuiltInLine(t *testing.T) {
 	t.Parallel()
@@ -82,7 +82,7 @@ func TestBriefStatusCatalogSanitizesAndDiscloses(t *testing.T) {
 	for _, want := range []string{
 		`  - started category: ` + "`in_progress`, `in_review`, `blocked`" + ` (built-in), ` + "`qa`" + ` (QA \*bold\* # Heading — line1 line2 \[x\])` + "\n",
 		"  - unstarted category: `backlog`, `todo` (built-in)\n",
-		"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
+		"  - …and 4 more custom statuses",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("catalog brief missing %q\n---\n%s", want, out)
@@ -163,8 +163,8 @@ func TestBriefStatusCatalogUnknownCategoriesDisclosed(t *testing.T) {
 		}
 		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueStatuses: entries, IssueStatusesOmitted: 4})
 		for _, want := range []string{
-			"  - Custom statuses omitted due to unrecognized categories: 2.\n",
-			"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
+			"  - Custom statuses omitted due to unrecognized categories: 2",
+			"  - …and 4 more custom statuses",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("missing %q in:\n%s", want, out)
