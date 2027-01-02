@@ -57,7 +57,6 @@ export function composerActions(input: ComposerActionInput): ComposerActions {
     !input.disabled &&
     (!input.isSending || input.allowSubmitWhileSending) &&
     !input.submitting &&
-    !input.hasInFlightUpload &&
     input.hasContent;
   const showStop =
     input.isSending &&

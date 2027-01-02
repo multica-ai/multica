@@ -3,6 +3,7 @@
     "title": "Chat"
   },
   "composer": {
+    "sends_after_upload": "Sends when the upload finishes",
     "no_agent": "No agent selected",
     "revoked": "You can no longer run this agent",
     "no_agents": "No agents in this workspace",
