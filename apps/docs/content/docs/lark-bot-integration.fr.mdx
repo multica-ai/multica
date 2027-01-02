@@ -67,6 +67,8 @@ En message direct comme en groupe, le prompt de chaque exécution indique aussi 
 
 Lorsque plusieurs messages sont regroupés dans une seule exécution, `message_id` désigne le dernier message de ce lot et `sender_open_id` son expéditeur. Lors de la récupération d'une ancienne exécution dans un sujet, `thread_id` peut être présent sans `message_id`.
 
+`multica chat history --output json` renvoie aussi ces identifiants dans `task_feishu_source` lorsque l’exécution courante possède une source Feishu enregistrée. Ce champ décrit le message qui a déclenché cette exécution. Les entrées de l’historique conservent leurs identifiants de message Multica, et `--around` change uniquement les entrées renvoyées. Les anciennes exécutions sans source enregistrée omettent ce champ.
+
 ### Créer une tâche
 
 Envoyez :

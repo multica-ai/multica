@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/integrations/lark"
 	"github.com/multica-ai/multica/server/internal/integrations/slack"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -41,10 +42,13 @@ type slackTaskSourceReader interface {
 // shape no matter which channel backs the session, the agent never sees a
 // per-platform API.
 type ChatChannelHistoryResponse struct {
-	ChannelID   string `json:"channel_id,omitempty"`
-	ChannelName string `json:"channel_name,omitempty"`
-	Permalink   string `json:"permalink,omitempty"`
-	ChannelType string `json:"channel_type"`
+	// TaskFeishuSource identifies the requesting task's trigger. It does not
+	// describe the individual transcript messages or the --around anchor.
+	TaskFeishuSource *protocol.FeishuSource `json:"task_feishu_source,omitempty"`
+	ChannelID        string                 `json:"channel_id,omitempty"`
+	ChannelName      string                 `json:"channel_name,omitempty"`
+	Permalink        string                 `json:"permalink,omitempty"`
+	ChannelType      string                 `json:"channel_type"`
 	// ThreadID is set on a thread read: which thread the messages belong to.
 	ThreadID string `json:"thread_id,omitempty"`
 	// AnchorID is set on an --around window read: the centered message id.
@@ -95,11 +99,20 @@ func (h *Handler) GetChatChannelHistory(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if aroundRaw := strings.TrimSpace(r.URL.Query().Get("around")); aroundRaw != "" {
-		if strings.TrimSpace(r.URL.Query().Get("before")) != "" {
-			writeError(w, http.StatusBadRequest, "cannot combine around and before parameters")
-			return
-		}
+	aroundRaw := strings.TrimSpace(r.URL.Query().Get("around"))
+	if aroundRaw != "" && strings.TrimSpace(r.URL.Query().Get("before")) != "" {
+		writeError(w, http.StatusBadRequest, "cannot combine around and before parameters")
+		return
+	}
+	delivery, deliveryErr := h.Queries.GetChannelTaskDelivery(r.Context(), scope.taskID)
+	if deliveryErr == nil {
+		scope.feishuSource = lark.TaskSource(delivery)
+	} else if !errors.Is(deliveryErr, pgx.ErrNoRows) {
+		// Source metadata is optional. Keep an authorized transcript readable
+		// if this lookup fails, without substituting the mutable chat binding.
+		slog.Warn("chat history task source read failed", append(logger.RequestAttrs(r), "error", deliveryErr)...)
+	}
+	if aroundRaw != "" {
 		h.respondChatHistoryAround(w, r, scope, aroundRaw)
 		return
 	}
@@ -118,7 +131,7 @@ func (h *Handler) GetChatChannelHistory(w http.ResponseWriter, r *http.Request) 
 			page, err = h.chatMessageHistory(r, scope)
 		}
 	}
-	h.respondChatHistory(w, r, scope.sessionID, page, err)
+	h.respondChatHistory(w, r, scope, page, err)
 }
 
 // chatMessageHistory reads a chat session's own stored transcript (chat_message)
@@ -291,10 +304,11 @@ func (h *Handler) respondChatHistoryAround(w http.ResponseWriter, r *http.Reques
 
 	messages, truncated := buildAroundWindowMessages(anchor, beforeRows, afterRows, aroundAnchorMaxRunes, aroundNeighborMaxRunes, aroundTotalMaxRunes)
 	writeJSON(w, http.StatusOK, ChatChannelHistoryResponse{
-		ChannelType: channelType,
-		AnchorID:    uuidToString(anchor.ID),
-		Messages:    messages,
-		Truncated:   truncated,
+		TaskFeishuSource: scope.feishuSource,
+		ChannelType:      channelType,
+		AnchorID:         uuidToString(anchor.ID),
+		Messages:         messages,
+		Truncated:        truncated,
 	})
 }
 
@@ -679,7 +693,7 @@ func (h *Handler) GetChatThread(w http.ResponseWriter, r *http.Request) {
 	}
 	threadID := r.URL.Query().Get("id")
 	page, err := h.SlackHistory.Thread(r.Context(), scope.sessionID, threadID, scope.historyOptions(r))
-	h.respondChatHistory(w, r, scope.sessionID, page, err)
+	h.respondChatHistory(w, r, scope, page, err)
 }
 
 // chatHistorySession authorizes the request and returns the caller's own chat
@@ -693,7 +707,9 @@ func (h *Handler) GetChatThread(w http.ResponseWriter, r *http.Request) {
 // the credential it requires rather than inheriting that guarantee silently
 // from a middleware two layers away.
 type chatHistoryScope struct {
+	taskID          pgtype.UUID
 	sessionID       pgtype.UUID
+	feishuSource    *protocol.FeishuSource
 	contextRevision pgtype.Int8
 	historyStart    string
 	historyEnd      string
@@ -747,7 +763,7 @@ func (h *Handler) chatHistorySession(w http.ResponseWriter, r *http.Request) (ch
 		writeError(w, http.StatusForbidden, "chat session does not belong to this workspace")
 		return chatHistoryScope{}, false
 	}
-	scope := chatHistoryScope{sessionID: task.ChatSessionID, contextRevision: task.ChannelContextRevision}
+	scope := chatHistoryScope{taskID: task.ID, sessionID: task.ChatSessionID, contextRevision: task.ChannelContextRevision}
 	if task.ChannelContextRevision.Valid {
 		generation, err := h.Queries.GetChannelChatContextGeneration(r.Context(), db.GetChannelChatContextGenerationParams{
 			ChatSessionID: task.ChatSessionID, Revision: task.ChannelContextRevision.Int64,
@@ -765,7 +781,8 @@ func (h *Handler) chatHistorySession(w http.ResponseWriter, r *http.Request) (ch
 
 // respondChatHistory writes the shared response: a note (200) when the session
 // is not channel-backed, a 502 on a real read failure, the page otherwise.
-func (h *Handler) respondChatHistory(w http.ResponseWriter, r *http.Request, sessionID pgtype.UUID, page channel.HistoryPage, err error) {
+func (h *Handler) respondChatHistory(w http.ResponseWriter, r *http.Request, scope chatHistoryScope, page channel.HistoryPage, err error) {
+	sessionID := scope.sessionID
 	if err != nil {
 		if errors.Is(err, slack.ErrNoSlackSession) {
 			// One read of the binding, two derived fields. Reading it twice
@@ -780,9 +797,10 @@ func (h *Handler) respondChatHistory(w http.ResponseWriter, r *http.Request, ses
 				return
 			}
 			writeJSON(w, http.StatusOK, ChatChannelHistoryResponse{
-				ChannelType: channelType,
-				Messages:    []channel.HistoryMessage{},
-				Note:        noHistoryNote(channelType),
+				TaskFeishuSource: scope.feishuSource,
+				ChannelType:      channelType,
+				Messages:         []channel.HistoryMessage{},
+				Note:             noHistoryNote(channelType),
 			})
 			return
 		}
@@ -802,13 +820,14 @@ func (h *Handler) respondChatHistory(w http.ResponseWriter, r *http.Request, ses
 		messages = []channel.HistoryMessage{}
 	}
 	writeJSON(w, http.StatusOK, ChatChannelHistoryResponse{
-		ChannelType: page.ChannelType,
-		ChannelID:   page.ChannelID,
-		ChannelName: page.ChannelName,
-		Permalink:   page.Permalink,
-		ThreadID:    page.ThreadID,
-		Messages:    messages,
-		NextCursor:  page.NextCursor,
+		TaskFeishuSource: scope.feishuSource,
+		ChannelType:      page.ChannelType,
+		ChannelID:        page.ChannelID,
+		ChannelName:      page.ChannelName,
+		Permalink:        page.Permalink,
+		ThreadID:         page.ThreadID,
+		Messages:         messages,
+		NextCursor:       page.NextCursor,
 	})
 }
 

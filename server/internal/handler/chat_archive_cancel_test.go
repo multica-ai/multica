@@ -543,7 +543,7 @@ func TestNoHistoryNoteNamesTheActualChannel(t *testing.T) {
 	req.Header.Set("X-User-ID", testUserID)
 	req = req.WithContext(cancelledCtx)
 	w := httptest.NewRecorder()
-	testHandler.respondChatHistory(w, req, parseUUID(sessionID), channel.HistoryPage{}, slack.ErrNoSlackSession)
+	testHandler.respondChatHistory(w, req, chatHistoryScope{sessionID: parseUUID(sessionID)}, channel.HistoryPage{}, slack.ErrNoSlackSession)
 	if w.Code == http.StatusOK {
 		t.Fatalf("a failed binding read answered 200 %s — the agent is told it is in a web-only conversation because a query failed", strings.TrimSpace(w.Body.String()))
 	}
@@ -556,7 +556,7 @@ func readNoHistoryResponse(t *testing.T, sessionID string) ChatChannelHistoryRes
 	req := httptest.NewRequest(http.MethodGet, "/api/chat/sessions/"+sessionID+"/channel-history", nil)
 	req.Header.Set("X-User-ID", testUserID)
 	w := httptest.NewRecorder()
-	testHandler.respondChatHistory(w, req, parseUUID(sessionID), channel.HistoryPage{}, slack.ErrNoSlackSession)
+	testHandler.respondChatHistory(w, req, chatHistoryScope{sessionID: parseUUID(sessionID)}, channel.HistoryPage{}, slack.ErrNoSlackSession)
 
 	var body ChatChannelHistoryResponse
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {

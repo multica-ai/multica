@@ -88,6 +88,9 @@ func TestChatHistoryAroundCLISendsParamsAndRejectsBefore(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"anchor_id": "msg-anchor",
 			"messages":  []any{},
+			"task_feishu_source": map[string]string{
+				"chat_id": "oc_current", "message_id": "om_trigger",
+			},
 		})
 	}))
 	defer srv.Close()
@@ -106,6 +109,15 @@ func TestChatHistoryAroundCLISendsParamsAndRejectsBefore(t *testing.T) {
 	}
 	if !strings.Contains(out, `"anchor_id": "msg-anchor"`) {
 		t.Fatalf("unexpected around output: %s", out)
+	}
+	var got struct {
+		TaskFeishuSource map[string]string `json:"task_feishu_source"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TaskFeishuSource["chat_id"] != "oc_current" || got.TaskFeishuSource["message_id"] != "om_trigger" {
+		t.Fatalf("task source missing from CLI output: %s", out)
 	}
 
 	cmd.Flags().Set("before", "cursor-1")

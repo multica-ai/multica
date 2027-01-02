@@ -67,6 +67,8 @@ Multica 靠这次绑定确认消息来自哪位工作区成员。非成员无法
 
 多条消息合并为一次执行时，`message_id` 指向该批消息中的最后一条，`sender_open_id` 指向这条消息的发送者。恢复话题中较早的一次执行时，即使缺少 `message_id`，也可能包含 `thread_id`。
 
+`multica chat history --output json` 也会在 `task_feishu_source` 中返回这些 ID，前提是当前执行记录了飞书来源。这个字段描述当前执行的触发消息。历史条目保留 Multica 消息 ID，`--around` 只改变返回的历史范围。没有来源记录的旧执行会省略该字段。
+
 ### 创建任务
 
 发送：
