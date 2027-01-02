@@ -455,7 +455,7 @@ export function LoginPage({
           : "email";
 
   return (
-    <div className="flex min-h-svh flex-col items-center justify-center gap-6">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-6 px-4">
       <Card className="w-full max-w-sm py-0" data-slot="login-card">
         <AnimatedHeight>
           <motion.div
