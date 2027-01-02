@@ -28,11 +28,16 @@ import (
 func fakeAntigravityWarmScript(spawnLog, turnFile, cwd string) string {
 	return `#!/bin/sh
 flags="${ANTIGRAVITY_FLAGS_DIR:-/nonexistent}"
-if [ "$#" -eq 3 ] && [ "$1" = acp ] && [ "$2" = --add-dir ] && [ "$3" = "` + cwd + `" ]; then :; else
+if [ "$#" -eq 5 ] && [ "$1" = acp ] && [ "$2" = --add-dir ] && [ "$3" = "` + cwd + `" ] && [ "$4" = --log-file ] && [ -n "$5" ]; then
+  log_file="$5"
+else
   printf "invalid agy argv: $*\n" >&2
   exit 11
 fi
 printf '%s\n' "$$" >> '` + spawnLog + `'
+if [ -f "$flags/startup-log-error" ]; then
+  printf 'E1214 12:00:00.000000 1000 log.go:1] agent executor error: stale startup error\n' >> "$log_file"
+fi
 turn=0
 while IFS= read -r line; do
   if [ -n "$ANTIGRAVITY_REQUESTS_FILE" ]; then
@@ -79,6 +84,39 @@ while IFS= read -r line; do
       static_task="${MULTICA_TASK_ID:-EMPTY}"
       if [ -f "$flags/prompt-fail" ]; then
         printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"prompt failed"}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/stderr-transient" ]; then
+        printf '⚠️ API call failed (attempt 1/3): HTTP 429\nError: transient rate limit\n' >&2
+      fi
+      if [ -f "$flags/stderr-terminal" ]; then
+        printf '❌ API call failed after 3 retries: HTTP 429\nError: rate limit exceeded\n' >&2
+      fi
+      if [ -f "$flags/log-404" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","kind":"read","title":"read: issue.json","status":"pending","rawInput":{"path":"issue.json"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"ok"}}]}}}}\n'
+        printf 'E1214 12:23:34.638000 66201 log.go:92] agent executor error: generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found.\n' >> "$log_file"
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":3613,"outputTokens":521}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/benign-log" ]; then
+        printf 'I1214 12:23:35.000000 66201 acp.go:10] turn %s completed normally\n' "$turn" >> "$log_file"
+      fi
+      if [ -f "$flags/multiline-warning" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Investigation report:\\nLog entry ⚠ NOT_FOUND (code 404): Requested entity was not found. was a transient upstream blip.\\nAnalysis complete."}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":20}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/standalone-warning" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"\\n⚠ NOT_FOUND (code 404): Requested entity was not found.\\n"}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":10}}}\n' "$id"
+        continue
+      fi
+      if [ -f "$flags/tool-only-empty-text" ]; then
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-2","kind":"read","title":"read: a.txt","status":"pending","rawInput":{"path":"a.txt"}}}}\n'
+        printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","status":"completed","content":[{"type":"content","content":{"type":"text","text":"done"}}]}}}}\n'
+        printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn","usage":{"inputTokens":50,"outputTokens":5}}}\n' "$id"
         continue
       fi
       printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"ses-warm-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"turn=%s token=%s task=%s static=%s/%s"}}}}\n' "$turn" "$tok" "$tid" "$static_tok" "$static_task"
@@ -978,4 +1016,313 @@ func TestAntigravityWarmSteeringSplitChunkReceipt(t *testing.T) {
 func flagsPath(t *testing.T, dir string) string {
 	t.Helper()
 	return filepath.Join(dir, "flags")
+}
+
+func TestAntigravityWarmProviderErrorFromLogFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir, spawnLog, pool := newAntigravityWarmTestEnv(t)
+	cwd := filepath.Join(dir, "work")
+	flags := filepath.Join(dir, "flags")
+	if err := os.WriteFile(filepath.Join(flags, "log-404"), []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	antigravityFakePath = filepath.Join(dir, "agy")
+	t.Cleanup(func() { antigravityFakePath = "" })
+
+	b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+	res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "gemini-4-neon[fast=true]")
+
+	if res.Status != "failed" {
+		t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+	}
+	if !strings.Contains(res.Error, "agy provider error: ") ||
+		!strings.Contains(res.Error, "transport error (NotFound, HTTP 404): Requested entity was not found.") {
+		t.Fatalf("Error = %q, want agy provider error with 404 transport detail", res.Error)
+	}
+	if pool.Len() != 0 {
+		t.Fatalf("pool.Len() = %d, want 0 (failed turn must not park)", pool.Len())
+	}
+	if n := countFileLines(t, spawnLog); n != 1 {
+		t.Fatalf("spawns = %d, want 1", n)
+	}
+}
+
+func TestAntigravityWarmLogFileOffsetAndFingerprintIsolation(t *testing.T) {
+	t.Run("antigravityWarmArgs and fingerprint remain deterministic", func(t *testing.T) {
+		args := antigravityWarmArgs("/tmp/ws-test")
+		for _, a := range args {
+			if strings.Contains(a, "log-file") {
+				t.Fatalf("antigravityWarmArgs must not include --log-file: %v", args)
+			}
+		}
+		opts := ExecOptions{Cwd: "/tmp/ws-test", Model: "gemini-4-neon", WarmPoolBriefHash: "brief-1"}
+		env := map[string]string{"HOME": "/tmp/home"}
+		fp1 := antigravityWarmFingerprint("/usr/local/bin/agy", opts, env)
+		fp2 := antigravityWarmFingerprint("/usr/local/bin/agy", opts, env)
+		if fp1 == "" || fp1 != fp2 {
+			t.Fatalf("fingerprint unstable: %q vs %q", fp1, fp2)
+		}
+	})
+
+	t.Run("antigravityProviderErrorSince respects offset, bounds, sanitization, and truncation", func(t *testing.T) {
+		dir := t.TempDir()
+		logPath := filepath.Join(dir, "agy.log")
+
+		initial := "E1214 12:00:00.000000 1 log.go:1] agent executor error: old turn error\n"
+		if err := os.WriteFile(logPath, []byte(initial), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		off := antigravityLogFileSize(logPath)
+		if off != int64(len(initial)) {
+			t.Fatalf("initial offset = %d, want %d", off, len(initial))
+		}
+		if got := antigravityProviderErrorSince(logPath, off); got != "" {
+			t.Fatalf("delta with no new bytes = %q, want empty", got)
+		}
+
+		// Appending only benign lines leaves the earlier error ignored.
+		f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("I1214 12:01:00.000000 1 acp.go:2] ok\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		if got := antigravityProviderErrorSince(logPath, off); got != "" {
+			t.Fatalf("benign lines after old error = %q, want empty", got)
+		}
+
+		// Appending an error with ANSI, invalid UTF-8, and Authorization secret sanitizes it cleanly.
+		off2 := antigravityLogFileSize(logPath)
+		f, err = os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret := "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn"
+		line := append([]byte("E1214 12:02:00.000000 1 log.go:3] agent executor error: \x1b[31mBearer "+secret+" failed\x1b[0m "), 0xff)
+		line = append(line, '\n')
+		if _, err := f.Write(line); err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+		got := antigravityProviderErrorSince(logPath, off2)
+		if got == "" || strings.Contains(got, secret) || strings.Contains(got, "\x1b[") {
+			t.Fatalf("sanitized error unexpected: %q", got)
+		}
+		if !strings.Contains(got, "[REDACTED") || !strings.Contains(got, "failed") {
+			t.Fatalf("expected sanitized Bearer detail, got %q", got)
+		}
+
+		// Delta larger than antigravityWarmLogReadLimit reads the tail so late errors are still found.
+		bigLog := filepath.Join(dir, "big.log")
+		padding := strings.Repeat("I1214 12:00:00 1 info.go:1] benign filler line\n", (antigravityWarmLogReadLimit/40)+100)
+		tailErr := "E1214 12:03:00 1 log.go:9] agent executor error: tail overflow error\n"
+		if err := os.WriteFile(bigLog, []byte(padding+tailErr), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := antigravityProviderErrorSince(bigLog, 0); got != "tail overflow error" {
+			t.Fatalf("oversized delta error = %q, want %q", got, "tail overflow error")
+		}
+
+		// Missing, empty, and shrunken files are handled safely.
+		if got := antigravityProviderErrorSince("", 0); got != "" {
+			t.Fatalf("empty path = %q, want empty", got)
+		}
+		if got := antigravityProviderErrorSince(filepath.Join(dir, "missing.log"), 0); got != "" {
+			t.Fatalf("missing path = %q, want empty", got)
+		}
+		if err := os.WriteFile(logPath, []byte("E1214 12:04:00 1 log.go:1] agent executor error: recreated error\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := antigravityProviderErrorSince(logPath, 999999); got != "recreated error" {
+			t.Fatalf("shrunken log error = %q, want recreated error", got)
+		}
+	})
+
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("multi-turn warm reuse reads log incrementally without cross-turn leakage", func(t *testing.T) {
+		dir, spawnLog, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := filepath.Join(dir, "flags")
+		if err := os.WriteFile(filepath.Join(flags, "startup-log-error"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(flags, "benign-log"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		// Turn 1: pre-existing startup log error before prompt offset must NOT fail Turn 1; process parks.
+		b1 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		r1 := runAntigravityWarmTurn(t, b1, cwd, "task-1", "", "brief-v1", "gemini-4-neon[fast=true]")
+		if r1.Status != "completed" || pool.Len() != 1 {
+			t.Fatalf("Turn 1 = %+v, pool.Len=%d, want completed and parked", r1, pool.Len())
+		}
+
+		// Turn 2: reuse the SAME parked process and append a new agent executor error.
+		if err := os.WriteFile(filepath.Join(flags, "log-404"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b2 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-2", "mat_t2")
+		r2 := runAntigravityWarmTurn(t, b2, cwd, "task-2", r1.SessionID, "brief-v1", "gemini-4-neon[fast=true]")
+		if r2.Status != "failed" || !strings.Contains(r2.Error, "NOT_FOUND (code 404)") {
+			t.Fatalf("Turn 2 = %+v, want failed with 404 log error", r2)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() after Turn 2 failure = %d, want 0", pool.Len())
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns = %d, want 1 (Turn 2 reused Turn 1 parked process)", n)
+		}
+	})
+}
+
+func TestAntigravityWarmSyntheticWarningFallbackAndNoFalsePositive(t *testing.T) {
+	t.Run("antigravitySyntheticWarningError unit matrix", func(t *testing.T) {
+		matches := []string{
+			"⚠ NOT_FOUND (code 404): Requested entity was not found.",
+			"\n  ⚠ NOT_FOUND (code 404): Requested entity was not found. \n",
+			"⚠️ INTERNAL (code 500): upstream overloaded",
+		}
+		for _, in := range matches {
+			if got := antigravitySyntheticWarningError(in); got == "" {
+				t.Errorf("antigravitySyntheticWarningError(%q) = empty, want match", in)
+			}
+		}
+
+		noMatch := []string{
+			"",
+			"   \n  ",
+			"Investigation result:\n⚠ NOT_FOUND (code 404): Requested entity was not found.\nDone.",
+			"⚠ NOT_FOUND (code 404): Requested entity was not found.\nAdditional note",
+			"Quoted warning: ⚠ NOT_FOUND (code 404): Requested entity was not found.",
+			"`⚠ NOT_FOUND (code 404): Requested entity was not found.`",
+			"Normal answer without any warning.",
+		}
+		for _, in := range noMatch {
+			if got := antigravitySyntheticWarningError(in); got != "" {
+				t.Errorf("antigravitySyntheticWarningError(%q) = %q, want empty (no false positive)", in, got)
+			}
+		}
+	})
+
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("multiline reply mentioning warning stays completed and parks", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := filepath.Join(dir, "flags")
+		if err := os.WriteFile(filepath.Join(flags, "multiline-warning"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "completed" {
+			t.Fatalf("multiline reply Status = %q (err=%q), want completed", res.Status, res.Error)
+		}
+		if !strings.Contains(res.Output, "⚠ NOT_FOUND (code 404): Requested entity was not found.") {
+			t.Fatalf("multiline reply Output = %q, want warning text preserved", res.Output)
+		}
+		if pool.Len() != 1 {
+			t.Fatalf("pool.Len() = %d, want 1", pool.Len())
+		}
+	})
+
+	t.Run("standalone warning without log entry promotes to failed and does not park", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := filepath.Join(dir, "flags")
+		if err := os.WriteFile(filepath.Join(flags, "standalone-warning"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("standalone warning Status = %q, want failed", res.Status)
+		}
+		wantErr := "agy provider error: ⚠ NOT_FOUND (code 404): Requested entity was not found."
+		if res.Error != wantErr {
+			t.Fatalf("Error = %q, want %q", res.Error, wantErr)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
+}
+
+func TestAntigravityWarmStderrProviderErrorAndTurnReset(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	t.Run("transient turn-1 stderr warning does not poison turn-2 tool-only turn", func(t *testing.T) {
+		dir, spawnLog, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := filepath.Join(dir, "flags")
+		if err := os.WriteFile(filepath.Join(flags, "stderr-transient"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b1 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		r1 := runAntigravityWarmTurn(t, b1, cwd, "task-1", "", "brief-v1", "")
+		if r1.Status != "completed" || pool.Len() != 1 {
+			t.Fatalf("Turn 1 = %+v, pool.Len=%d, want completed and parked", r1, pool.Len())
+		}
+
+		// Turn 2: same process, no stderr, tool call with empty text output.
+		// Without p.providerErr.Reset(), Turn 1's transient warning + empty finalOutput would falsely fail Turn 2.
+		_ = os.Remove(filepath.Join(flags, "stderr-transient"))
+		if err := os.WriteFile(filepath.Join(flags, "tool-only-empty-text"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b2 := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-2", "mat_t2")
+		r2 := runAntigravityWarmTurn(t, b2, cwd, "task-2", r1.SessionID, "brief-v1", "")
+		if r2.Status != "completed" {
+			t.Fatalf("Turn 2 = %+v, want completed (Turn 1 stderr must not leak)", r2)
+		}
+		if n := countFileLines(t, spawnLog); n != 1 {
+			t.Fatalf("spawns = %d, want 1", n)
+		}
+	})
+
+	t.Run("terminal stderr provider error promotes to failed and closes process", func(t *testing.T) {
+		dir, _, pool := newAntigravityWarmTestEnv(t)
+		cwd := filepath.Join(dir, "work")
+		flags := filepath.Join(dir, "flags")
+		if err := os.WriteFile(filepath.Join(flags, "stderr-terminal"), []byte("1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		antigravityFakePath = filepath.Join(dir, "agy")
+		t.Cleanup(func() { antigravityFakePath = "" })
+
+		b := newAntigravityWarmBackend(t, pool, map[string]string{"ANTIGRAVITY_FLAGS_DIR": flags}, "task-1", "mat_t1")
+		res := runAntigravityWarmTurn(t, b, cwd, "task-1", "", "brief-v1", "")
+		if res.Status != "failed" {
+			t.Fatalf("Status = %q, want failed (result=%+v)", res.Status, res)
+		}
+		if !strings.Contains(res.Error, "antigravity provider error:") || !strings.Contains(res.Error, "rate limit exceeded") {
+			t.Fatalf("Error = %q, want antigravity provider error with rate limit detail", res.Error)
+		}
+		if pool.Len() != 0 {
+			t.Fatalf("pool.Len() = %d, want 0", pool.Len())
+		}
+	})
 }
