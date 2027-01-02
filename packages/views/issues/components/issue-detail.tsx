@@ -253,6 +253,7 @@ import { IssuePeekMentionPublisher } from "./issue-peek-mention-publisher";
 import { useIssueTimeline } from "../hooks/use-issue-timeline";
 import { useIssueReactions } from "../hooks/use-issue-reactions";
 import { useIssueSubscribers } from "../hooks/use-issue-subscribers";
+import { useStartCommentChat } from "../hooks/use-start-comment-chat";
 import { useMarkIssueReadWhileViewing } from "../hooks/use-mark-issue-read-while-viewing";
 import { useMarkIssueInboxReadWhileViewing } from "../hooks/use-mark-issue-inbox-read-while-viewing";
 import { ReactionBar } from "@multica/ui/components/common/reaction-bar";
@@ -3911,6 +3912,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // Shared issue actions (mutations, pin, copy-link, modal dispatch, etc.).
   // Called before the `if (!issue)` early return so hook order stays stable.
   const actions = useIssueActions(issue);
+  const startCommentChat = useStartCommentChat(issue);
   const handleUpdateField = actions.updateField;
   const handleUpdateFieldRef = useRef(handleUpdateField);
   handleUpdateFieldRef.current = handleUpdateField;
@@ -4434,7 +4436,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onResolveToggle: handleResolveToggle,
             onUpdateIssue: guest ? undefined : handleCommentUpdateIssue,
             onPinToggle: handlePinToggle,
-            onCopyLink: actions.copyCommentLink, onJumpToComment: jumpToComment,
+            onCopyLink: actions.copyCommentLink, onStartChat: startCommentChat, onJumpToComment: jumpToComment,
             onCollapseResolved: reply.resolved_at ? () => toggleResolvedExpand(reply.id, false) : undefined,
             expandedResolvedIds: expandedResolved, onResolvedExpandChange: toggleResolvedExpand,
             handoffsByComment, handoffTasks: commentTasks, handoffExemptIds,
@@ -4511,6 +4513,7 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
             onUpdateIssue={guest ? undefined : handleCommentUpdateIssue}
             onPinToggle={handlePinToggle}
             onCopyLink={actions.copyCommentLink}
+            onStartChat={startCommentChat}
             onJumpToComment={jumpToComment}
             onCollapseResolved={isResolved ? () => toggleResolvedExpand(item.id, false) : undefined}
             expandedResolvedIds={expandedResolved}
