@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type {
   Issue,
   SearchIssueResult,
@@ -116,5 +116,19 @@ describe("buildSearchRows", () => {
       recentIssues: [],
     });
     expect(shape(rows)).toEqual(["#Projects", "p-p1", "#Issues", "i-i1"]);
+  });
+});
+
+describe("loading the module on React Native", () => {
+  it("does not throw when window has no DOM event methods", async () => {
+    vi.resetModules();
+    vi.stubGlobal("window", {});
+    try {
+      await expect(import("./search-rows")).resolves.toHaveProperty(
+        "buildSearchRows",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
