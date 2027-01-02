@@ -514,6 +514,10 @@ function Install-CliBinary {
     }
 
     Add-ToUserPath $binDir
+    # This terminal may predate an existing user PATH entry.
+    if (($env:Path -split ";") -notcontains $binDir) {
+        $env:Path = "$binDir;$env:Path"
+    }
     Write-Ok "Multica CLI installed to $binDir\multica.exe"
 }
 
@@ -525,10 +529,6 @@ function Add-ToUserPath {
     }
     $newPath = if ($currentPath) { "$currentPath;$Dir" } else { $Dir }
     [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
-    # Also update current session
-    if ($env:Path -notlike "*$Dir*") {
-        $env:Path = "$Dir;$env:Path"
-    }
     Write-Info "Added $Dir to user PATH (restart your terminal for other sessions to pick it up)."
 }
 
