@@ -284,7 +284,7 @@ multica chat search "release checklist" --limit 5
 multica chat history --around <message-id> --window 4
 ```
 
-`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。
+`chat search` 搜索 Multica 保存的当前对话消息。从 `matches` 中复制一条结果的 `id`，传给 `--around` 就能按时间顺序查看上下文。`--window` 指定前后各取多少条消息，默认各 4 条，最多各 10 条。`--around` 和 `--before` 不能同时使用。自动发送的[项目巡检](/projects#project-check-ins)消息排在最后，传 `--exclude-checkins` 可以排除。
 
 ## 聊天唤醒 [#chat-wakeups]
 
@@ -303,7 +303,9 @@ multica chat wakeup list
 
 条件包括 `--until-issue` 搭配 `--state` 或 `--status`、`--until-children-done` 搭配可选的 `--stage`、`--until-pr`、`--until-run`，以及 `--until-reply` 搭配可选的 `--from <user-id>`。PR 条件使用当前工作区已镜像的 GitHub PR，格式为 `owner/repo#N[:merged|closed|checks]`。`checks` 等待当前 head 的检查结束，成功或失败都算结束。只有服务端能从 GitHub 读取 CI 状态时才能创建 `checks` 条件；自托管服务端需要配置 `GITHUB_APP_ID` 和 `GITHUB_APP_PRIVATE_KEY`（见 [GitHub 集成](/github-integration)）。创建时已经结束的检查结果会作为基线，不会立即唤醒智能体。
 
-用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。
+`--until-issues MUL-1,MUL-2` 最多同时关注 50 个任务，全部就绪后唤醒智能体。就绪指状态为 `in_review`，或属于已完成、已关闭类别；用 `--state` 或 `--status` 可以改为等待其他状态。任一任务进入 `blocked` 或 `awaiting_decision` 时会提前唤醒，传 `--wake-on-blocked=false` 可关闭。
+
+用 `list`、`get <id>` 查看记录，`cancel <id>` 取消唤醒。定期检查运行中，`checkin <id> --note "..."` 记录进展但不发送回复；目标达成后用 `finish <id>` 结束检查。到期的最后一次运行必须汇报，不能静默签到。在[项目](/projects)对话中，如果结果你已经自己处理，智能体可以用 `finish <id> --silent --note "..."` 结束唤醒而不发送回复。它只能在该唤醒启动的运行中使用，到期的最后一次运行除外。
 
 ## 智能体和 skill
 
@@ -536,6 +538,14 @@ multica config show
 multica config show --profile staging
 ```
 
+不要在启动守护进程的主机 shell、Compose 服务或容器 entrypoint 里设置 `MULTICA_DAEMON_PORT`。主机上的守护进程通常按 `--profile` 推算健康检查端口；端口无法绑定时，会改用可用的 loopback 端口，并自行把实际端口传给智能体运行。旧的启动环境里如果还有这个变量，请彻底删除。只有这个端口变量、没有其他运行标识时，受保护的人工登录和 `daemon status` 仍可使用，但普通 API 命令和需要解析 profile 的命令会一直拒绝执行，直到删除该变量。
+
+在守护进程管理的智能体运行中，CLI 不会读取或修改这些属于用户本人的 profile 文件。Multica API 命令使用守护进程注入的、仅限本次运行的凭据。`config show` 和 `config set` 使用本次运行私有的状态；`login`、`logout`、`setup`、`workspace switch`、修改本地运行时 profile 路径、`daemon start` / `stop` / `restart`、`daemon logs`、`daemon gc` 和 `daemon probe-runtimes` 等供用户本人或本机使用的命令不可用。在这种环境里，`auth status` 也不会输出令牌内容。
+
+`daemon status` 和 `daemon disk-usage` 仍可使用，方便智能体检查承载自己的运行时，范围也仅限该运行时：`status` 查询守护进程注入的健康检查端口，`disk-usage` 扫描守护进程注入的工作区根目录。两者都不接受 `--profile`；`disk-usage` 还会拒绝 `--all-profiles` 和 `--workspaces-root`，并且 STATUS 列为空，因为查询状态需要用户本人保存的令牌。要查看范围之外的内容，请用 `du` 和 `df`。
+
+这样可以避免 Multica CLI 隐式解析到用户的 profile，同时保留其他工具使用的 `HOME` 和 XDG 变量。它不是操作系统级的文件系统边界：以同一系统用户运行的进程，只要知道路径，仍然可以打开文件。需要更强的保证时，请使用专用用户、容器、虚拟机或同等的隔离方式。
+
 <Callout type="warning">
 CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓库、上传到日志或与他人共享。
 </Callout>
@@ -586,7 +596,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `usage <issue-id>` | 查看聚合 token 用量 | |
 | | `rerun-task <run-id>` | 沿用原智能体和触发上下文，重跑指定运行 | `--issue`, `--fresh` |
 | | `cancel-task <task-id>` | 取消进行中或排队中的运行 | `--issue` |
-| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（设置你的 Lead Agent）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--lead-agent`（设置或切换）、`--clear-lead-agent`、`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
+| `project` | `get/create/update/delete` | 管理项目 | `create`：`--title`（必填）、`--lead`、`--lead-agent`（设置你的 Lead Agent）、`--kickoff`（配合 `--lead-agent`；运行时在线时由 Lead Agent 先打招呼）、`--checkin` / `--checkin-every`（`30m`、`1h`、`4h`、`1d`；配合 `--lead-agent`，开启[巡检](/projects#project-check-ins)）、`--workflow`、`--status`、`--icon`、`--start-date`、`--due-date`、`--repo`（可重复）、`--visibility`（`workspace` 或 `private`）、`--member`（可重复，配合 `--visibility private`）；`update`：`--lead-agent`（设置或切换）、`--kickoff`（仅对项目的第一个 Lead Agent 对话有效）、`--clear-lead-agent`、`--visibility`、`--member`（项目正在改为私有或已经是私有时都会加入名单）。在 Multica Cloud 上，把项目改为私有或添加成员需要 Business 或 Scale 套餐 |
+| | `edit-description <id>` | 精确替换项目概览中的局部文本，无需整篇重写 | `--old` / `--old-file`（必填，必须只匹配一处）、`--new` / `--new-file`（不填则删除该文本）、`--expected-revision`（取自 `project get` 的 `description_revision`；概览在此之后有改动时拒绝修改） |
 | | `list` | 列出和筛选项目 | `--status`, `--priority`, `--lead`, `--search`, `--archived`, `--sort` (`name`, `priority`, `status`, `progress`, `start_date`, `due_date`, `created_at`, `last_activity_at`), `--direction` (`asc` / `desc`), `--limit` (1–200), `--offset` |
 | | `overview <id>` | 一次读取项目详情、进度、资源、运行中智能体和近期活动 | `--output`（默认 `json`，可选 `table`） |
 | | `progress <id>` | 查看项目进度、每周趋势、完成预测与分组分布 | `--history`、`--by`（`assignee` 或 `label`）、`--output`（`table` 或 `json`） |
@@ -603,7 +614,7 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | `label` | `list/get/create/update/delete` | 管理工作区标签 | `list`：`--resource-type`（`issue` 或 `skill`）、`--full-id`；`create`：`--name`、`--color`、`--resource-type`（`issue` 或 `skill`）、`--description` |
 | `property` | `list/get/create/update/archive/unarchive` | 管理工作区自定义属性 | `create`：`--name`、`--type`（`text`、`number`、`select`、`multi_select`、`date`、`checkbox`、`url`、`actor`、`multi_actor`、`multi_text`、`multi_url`）、`--option`（可重复，仅 select 类型）；`list`：`--include-archived`；类型创建后不可修改 |
 | `quick-action` | `list/get/create/update/archive/restore/delete/run` | 管理并运行[快捷操作](/quick-actions)。接受 UUID、UUID 前缀或完整名称；创建/修改/归档/删除需由成员执行（`public` 需所有者或管理员权限） | `list`：`--include-archived`、`--full-id`；`create` / `update`：`--name`、`--description`、`--prompt` / `--prompt-file` / `--prompt-stdin`、`--agent` / `--squad`（`update` 支持 `--clear-target`）、`--visibility`（`private` 或 `public`，`create` 默认 `private`）、`--status`（`update`）；`run <action> <issue>`：`--dry-run` 仅预览不发送 |
-| `view` | `list/get/issues/create/update/duplicate/delete` | 读取你能打开的视图（自己的和工作区共享的）；`issues` 按视图保存的排序列出视图里的任务，视图保存的全部筛选条件都由服务端执行。`create`、`update`、`duplicate`、`delete` 按应用保存视图的同一格式写入，视图会出现在侧边栏并可继续在应用里编辑；`update` 只改传入的参数，视图在读取后被他人改过时拒绝覆盖。只有所有者（共享视图还包括工作区所有者和管理员）能修改或删除视图。在你自己的智能体的运行中，看到的视图和其中「我的」条件都属于你，不论运行时归谁；其他运行中，「我的」条件属于运行时的所有者，且只能看到共享视图 | `<view>` 接受 ID、ID 前缀或完整名称；`list`：`--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`：`--limit`（最多 100）、`--cursor`（上一页的 `next_cursor`）、`--today`（相对日期筛选按哪一天计算，默认今天）、`--timezone`（创建时间和更新时间筛选按哪个时区划分日期，默认本机）、`--fields`（仅 JSON）、`--full-id`；`create`：`--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` 筛选：`--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--property "Name=Value"`、`--negate <filter>`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、某一天或 `FROM..TO`）等；显示：`--view-mode`、`--grouping`、`--sort`、`--direction`、`--show-sub-issues` 等；`--definition-file`、`--clear-filters`、`--dry-run` |
+| `view` | `list/get/issues/create/update/duplicate/delete` | 读取你能打开的视图（自己的和工作区共享的）；`issues` 按视图保存的排序列出视图里的任务，视图保存的全部筛选条件都由服务端执行。`create`、`update`、`duplicate`、`delete` 按应用保存视图的同一格式写入，视图会出现在侧边栏并可继续在应用里编辑；`update` 只改传入的参数，视图在读取后被他人改过时拒绝覆盖。只有所有者（共享视图还包括工作区所有者和管理员）能修改或删除视图。在你自己的智能体的运行中，看到的视图和其中「我的」条件都属于你，不论运行时归谁；其他运行中，「我的」条件属于运行时的所有者，且只能看到共享视图 | `<view>` 接受 ID、ID 前缀或完整名称；`list`：`--scope`（`workspace`、`my`、`project`）、`--project`、`--full-id`；`issues`：`--limit`（最多 100）、`--cursor`（上一页的 `next_cursor`）、`--today`（相对日期筛选按哪一天计算，默认今天）、`--timezone`（创建时间和更新时间筛选按哪个时区划分日期，默认本机）、`--fields`（仅 JSON）、`--full-id`；`create`：`--name`、`--scope`、`--project`、`--scope-variant`、`--visibility`；`create/update/duplicate` 筛选：`--status`、`--priority`、`--assignee`、`--creator`、`--label`、`--project-filter`、`--project-status`、`--relation`、`--due`、`--property "Name=Value"`、`--negate <filter>`、`--include-no-assignee`、`--include-no-project`、`--agent-running`、`--agent-idle`、`--unread`、`--created` / `--updated`（`today`、`last_3_days`、`last_7_days`、某一天或 `FROM..TO`；每个视图只能有一个日期条件）；显示：`--view-mode`、`--grouping`、`--list-grouping`、`--table-grouping`、`--swimlane-grouping`、`--gantt-zoom`、`--sort`、`--direction`、`--show-sub-issues`；`--definition-file`（JSON 格式的 `query`/`display`，例如编辑后的 `view get` 输出）、`--clear-filters`（update/duplicate）、`--dry-run` |
 | `doc` | `list/search/get` | 列出文档和文件夹，按标题和正文搜索，或读取文档及其当前 revision。见[知识库](/workspace-docs) | `list` / `search`：`--scope`（`workspace`、`private`、`all`；智能体运行默认 `workspace`）；`search`：`--limit`；`get`：`--output content`（只输出 Markdown） |
 | | `create/update/edit` | 创建文档、替换标题或整篇内容，或替换引用的文字。`edit` 不需要 revision，别人正在编辑时也能安全使用 | `create`：`--title`、`--folder`、`--visibility`（`workspace` 或 `private`）、`--content` / `--content-file` / `--content-stdin`、`--message`；`update`：`--base-revision`（必填，来自 `doc get`）；`edit`：`--old` / `--old-file`、`--new` / `--new-file`、`--replace-all` |
 | | `move <doc-id>` | 把文档移到某个文件夹、最上层，或切换可见范围 | `--folder`（文件夹 ID 或 `root`）、`--visibility`（`workspace` 或 `private`，仅成员可用） |
@@ -638,8 +649,8 @@ CLI 配置文件包含可代表你访问 Multica 的令牌。不要提交到仓�
 | | `activity <issue-id> <outcome>` | 记录队长评价 | |
 | `chat` | `history` | 读取当前对话的最近消息 | `--limit`、`--before`、`--around`、`--window` |
 | | `thread [id]` | 读取当前 Slack 频道里的讨论串 | `--limit`、`--before` |
-| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit` |
-| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note` |
+| | `search <query>` | [搜索当前对话中已保存的消息](#chat-history) | `--limit`、`--exclude-checkins` |
+| | `wakeup create/list/get/update/cancel/finish/checkin` | 管理当前聊天运行的跟进；见[聊天唤醒](#chat-wakeups) | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | [列出通知](/inbox)，不标为已读；`--archived` 或 `--snoozed` 改为列出归档或稍后提醒的内容 | `--unread`、`--issue`、`--since`（RFC 3339、`2h`、`1d`、`1w`）、`--project`、`--type`、`--output`（`table` 或 `json`）；`--archived` 读取全部分页 |
 | | `count` | 当前工作区及你所在各工作区的未读数；智能体运行时只返回所在工作区 | `--output` |
 | | `read [<id>...]` | 将通知标为已读（作用于所在任务的全部通知）；或一个任务上的全部通知，或全部 | `--issue`、`--all`（需要 `--yes`） |

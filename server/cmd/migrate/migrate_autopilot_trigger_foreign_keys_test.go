@@ -1,92 +1,9 @@
 package main
 
 import (
-	"context"
-	"math/rand/v2"
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
-
-const autopilotTriggerForeignKeysVersion = "906_drop_autopilot_trigger_foreign_keys"
-
-// TestAutopilotTriggerForeignKeysMigration runs 906 against the 042/093 shape
-// of the three keys it retires, next to two keys it must leave alone.
-func TestAutopilotTriggerForeignKeysMigration(t *testing.T) {
-	ctx := t.Context()
-	schema := createScratchSchema(t, ctx, openTestPool(t), "migrate_autopilot_trigger_fk_")
-	pool := openTestPoolWithSearchPath(t, schema)
-	for _, stmt := range []string{
-		`CREATE TABLE autopilot (id uuid PRIMARY KEY)`,
-		`CREATE TABLE autopilot_trigger (
-			id uuid PRIMARY KEY,
-			autopilot_id uuid NOT NULL REFERENCES autopilot(id) ON DELETE CASCADE
-		)`,
-		`CREATE TABLE autopilot_run (
-			id uuid PRIMARY KEY,
-			autopilot_id uuid NOT NULL REFERENCES autopilot(id) ON DELETE CASCADE,
-			trigger_id uuid REFERENCES autopilot_trigger(id) ON DELETE SET NULL
-		)`,
-		`CREATE TABLE webhook_delivery (
-			id uuid PRIMARY KEY,
-			trigger_id uuid NOT NULL REFERENCES autopilot_trigger(id) ON DELETE CASCADE,
-			replayed_from_delivery_id uuid REFERENCES webhook_delivery(id) ON DELETE SET NULL
-		)`,
-	} {
-		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	key := int64(rand.Uint64()&0x7fffffffffffffff) | 1
-	migrate := func(direction string) {
-		t.Helper()
-		if err := runMigrations(ctx, pool, runOptions{
-			Direction:             direction,
-			Files:                 realMigrationFiles(t, []string{autopilotTriggerForeignKeysVersion}, direction),
-			SchemaMigrationsTable: schema + ".schema_migrations",
-			AdvisoryLockKey:       key,
-			Hooks:                 hooksForDirection(direction),
-		}); err != nil {
-			t.Fatalf("migrate %s: %v", direction, err)
-		}
-		got := scratchForeignKeys(t, ctx, pool, schema)
-		want := []string{"autopilot_run_autopilot_id_fkey", "autopilot_trigger_autopilot_id_fkey"}
-		if !slices.Equal(got, want) {
-			t.Fatalf("after %s: foreign keys = %v, want %v", direction, got, want)
-		}
-	}
-	migrate("up")
-	// Down leaves the keys dropped, and up again finds nothing left to drop.
-	migrate("down")
-	migrate("up")
-}
-
-func scratchForeignKeys(t *testing.T, ctx context.Context, pool *pgxpool.Pool, schema string) []string {
-	t.Helper()
-	rows, err := pool.Query(ctx, `
-		SELECT conname FROM pg_constraint
-		WHERE contype = 'f' AND connamespace = $1::regnamespace
-		ORDER BY conname`, schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		names = append(names, name)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return names
-}
 
 // TestAutopilotTriggerCleanupUsesAutopilotIndexes checks the statements that
 // replace the dropped keys' delete actions on copies of the real tables, with

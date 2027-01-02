@@ -107,6 +107,31 @@ func TestUnclaimedRunsOfThePreviousOwnerAreCancelledOnReassign(t *testing.T) {
 	}
 }
 
+func TestBatchUnassignCancelsOnlyUnclaimedAssignmentRuns(t *testing.T) {
+	f := newUnclaimedRunsFixture(t, "batch unassign", testutil.Cols{"status": "in_progress"})
+	agent := dbfx.Agent(t, "batch unassign holder", f.runtimeID)
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='agent', assignee_id=$2 WHERE id=$1", f.issueID, agent)
+	queued := f.task(t, agent, nil)
+	running := f.task(t, agent, testutil.Cols{"status": "running"})
+	comment := f.commentRun(t, agent, "in_progress")
+	before := tasksOn(t, f.issueID)
+
+	testutil.Call(t, testHandler.BatchUpdateIssues, newRequest("POST", "/api/issues/batch-update", map[string]any{
+		"issue_ids": []string{f.issueID},
+		"updates":   map[string]any{"assignee_type": nil, "assignee_id": nil},
+	})).Want(http.StatusOK)
+
+	if _, kind, id := issueStatusAndAssignee(t, f.issueID); kind != "" || id != "" {
+		t.Fatalf("assignee after clearing = %q %q", kind, id)
+	}
+	wantRunStatus(t, "assignment", queued, "cancelled")
+	wantRunStatus(t, "running", running, "running")
+	wantRunStatus(t, "comment", comment, "queued")
+	if got := tasksOn(t, f.issueID); got != before {
+		t.Fatalf("run count after batch unassign = %d, want %d (unchanged)", got, before)
+	}
+}
+
 // The previous owner is a squad: its leader's waiting run is cancelled the same
 // way, and the one assignment run left belongs to the new owner. Two of the
 // new owners run as the same agent as the old squad, so its waiting run would

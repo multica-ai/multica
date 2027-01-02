@@ -2709,7 +2709,10 @@ export function AttachmentPreviewStandalone({
   );
 
   return (
-    <div className="flex h-full w-full flex-col bg-black/95">
+    <div
+      data-slot="attachment-preview-standalone"
+      className="flex h-full w-full flex-col bg-black/95 pt-[var(--pwa-top-inset,env(safe-area-inset-top))]"
+    >
       <PreviewPanel
         currentImageMetadata={currentImageMetadata}
         surface="page"

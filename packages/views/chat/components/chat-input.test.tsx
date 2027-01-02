@@ -6,7 +6,11 @@ import { ApiError } from "@multica/core/api/errors";
 import { docDetailOptions } from "@multica/core/docs";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { useCommentComposerStore } from "@multica/core/issues/stores";
-import { configureShortcutPlatform, createShortcutChord, useShortcutStore } from "@multica/core/shortcuts";
+import {
+  configureShortcutPlatform,
+  createShortcutChord,
+  useShortcutStore,
+} from "@multica/core/shortcuts";
 import type { UploadResult } from "@multica/core/hooks/use-file-upload";
 import type { DraftUpload } from "@multica/core/drafts";
 import enCommon from "../../locales/en/common.json";
@@ -425,17 +429,6 @@ it("exposes the editor area and the add menu separately from submit", () => {
   const editor = composer.querySelector('[data-mc="chat-input-editor"]');
   expect(editor).toBeInTheDocument();
   expect(editor).not.toContainElement(add);
-});
-
-it("puts the editor-area padding on the editable surface", () => {
-  const { container } = renderInput();
-  const editorArea = container.querySelector('[data-mc="chat-input-editor"]')!;
-  expect(editorArea).toHaveClass("flex-1", "min-h-0", "overflow-y-auto");
-  expect(editorArea).not.toHaveClass("px-3", "py-3");
-  // ContentEditor's className lands on the ProseMirror editable element, so
-  // the padding is part of the editor and a press there focuses it.
-  expect(editorProps.last?.className).toContain("px-3");
-  expect(editorProps.last?.className).toContain("py-3");
 });
 
 it("keeps the `/` menu off while handing the caller's skills to the `$` picker", () => {

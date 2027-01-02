@@ -12,6 +12,7 @@ import {
   ChatMessageSkeleton,
 } from "../../chat/components/chat-message-list";
 import { useT } from "../../i18n";
+import type { useBuilderSession } from "./use-builder-session";
 
 export function BuilderConversation({
   sessionId,
@@ -35,7 +36,7 @@ export function BuilderConversation({
   runtimeOnline: boolean;
   /** `commitInput` is the composer's clear; the owner runs it as soon as the
    *  server accepts the message. The prompt buttons below send without one. */
-  onSend: (content: string, commitInput?: () => void) => Promise<boolean>;
+  onSend: ReturnType<typeof useBuilderSession>["send"];
   onStop: () => void;
   restoreDraftRequest: BuilderRestore | null;
   onRestoreDraftApplied: () => void;
@@ -84,7 +85,14 @@ export function BuilderConversation({
           pendingTask={pendingTask}
           availability={runtimeOnline ? "online" : "offline"}
           quickActionsDisabled={pending || !runtimeOnline}
-          onResendMessage={(message) => onSend(message.content)}
+          onResendMessage={(message) =>
+            message.attachments?.length
+              ? onSend(message.content, {
+                  resendMessageId: message.id,
+                  attachments: message.attachments,
+                })
+              : onSend(message.content)
+          }
           freshContextMode="in_place"
           // Applies to the live stream as well as history, which is what keeps
           // the half-written JSON block off the screen mid-reply.
@@ -143,8 +151,10 @@ export function BuilderConversation({
       ) : null}
 
       <ChatInput
-        onSend={(content, _attachmentIds, commitInput) =>
-          onSend(content, commitInput)
+        uploadEnabled={runtimeOnline}
+        chatSessionId={sessionId}
+        onSend={(content, attachmentIds, commitInput, attachments) =>
+          onSend(content, { attachmentIds, attachments, commitInput })
         }
         onStop={onStop}
         isRunning={pending}

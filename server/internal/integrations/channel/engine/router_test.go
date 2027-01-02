@@ -1272,10 +1272,14 @@ func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
 		t.Fatalf("Handle: %v", err)
 	}
 	timers.fireArmed()
-	if !waitFor(time.Second, func() bool { return len(h.replier.calls()) > 0 }) {
-		t.Fatal("the sender was not told")
+	// Flushing sends the notice synchronously. The message's own ingested result
+	// is delivered from a separate goroutine, so it may or may not be here yet.
+	var replies []Result
+	for _, r := range h.replier.calls() {
+		if r.Outcome != OutcomeIngested {
+			replies = append(replies, r)
+		}
 	}
-	replies := h.replier.calls()
 	if len(replies) != 1 || replies[0].Outcome != OutcomeNeedsVerification {
 		t.Fatalf("replies = %+v, want one needs_verification", replies)
 	}

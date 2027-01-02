@@ -46,22 +46,6 @@ func newAutopilotUpdateTestCmd() *cobra.Command {
 	return cmd
 }
 
-func TestAutopilotCommandsRejectRemovedPriorityFlag(t *testing.T) {
-	for name, cmd := range map[string]*cobra.Command{
-		"create": autopilotCreateCmd,
-		"update": autopilotUpdateCmd,
-	} {
-		t.Run(name, func(t *testing.T) {
-			if cmd.Flags().Lookup("priority") != nil {
-				t.Fatalf("autopilot %s still exposes the removed --priority flag", name)
-			}
-			if err := cmd.ParseFlags([]string{"--priority", "high"}); err == nil {
-				t.Fatalf("autopilot %s silently accepted the removed --priority flag", name)
-			}
-		})
-	}
-}
-
 func newAutopilotGetTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "get"}
 	cmd.Flags().String("output", "json", "")

@@ -1229,18 +1229,34 @@ func TestRunTaskCodexInitializeTimeoutRetryRebindsMCPProxy(t *testing.T) {
 
 			var mu sync.Mutex
 			var seenAuth []string
+			var oldSlotStatus int
+			captureDir := t.TempDir()
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			proxy := newDaemonSessionMCPProxy(warmEnabled, logger)
 			appsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasPrefix(r.URL.Path, "/api/apps/mcp") {
 					mu.Lock()
 					seenAuth = append(seenAuth, r.Header.Get("Authorization"))
+					first := len(seenAuth) == 1
 					mu.Unlock()
+					if first {
+						// Attempt 2 is mid-turn. Ask the proxy for attempt 1's URL in
+						// process: without the warm pool its listener is closed, and
+						// another package's test server may already own that port.
+						rawURLs, _ := os.ReadFile(filepath.Join(captureDir, "urls.log"))
+						oldURL, _, _ := strings.Cut(string(rawURLs), "\n")
+						rec := httptest.NewRecorder()
+						proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, oldURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)))
+						mu.Lock()
+						oldSlotStatus = rec.Code
+						mu.Unlock()
+					}
 				}
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`))
 			}))
 			defer appsSrv.Close()
 
-			captureDir := t.TempDir()
 			fakeCodex := filepath.Join(t.TempDir(), "codex")
 			writeTestExecutable(t, fakeCodex, []byte(`#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -1273,9 +1289,6 @@ while IFS= read -r line; do
     *'"method":"turn/start"'*)
       code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$apps_url" || echo 000)
       echo "$code" > "`+captureDir+`/attempt2_mcp_status.txt"
-      old_url=$(head -n 1 "`+captureDir+`/urls.log")
-      old_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Content-Type: application/json" -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' "$old_url" || true)
-      echo "$old_code" > "`+captureDir+`/attempt1_url_status_during_attempt2.txt"
       printf '{"jsonrpc":"2.0","id":%s,"result":{"turn":{"id":"t-1"}}}\n' "$id"
       printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"thr-retry","turn":{"id":"t-1"}}}\n'
       printf '{"jsonrpc":"2.0","method":"item/completed","params":{"threadId":"thr-retry","item":{"id":"m-1","type":"agentMessage","text":"done"}}}\n'
@@ -1290,9 +1303,7 @@ while IFS= read -r line; do
 done
 `))
 
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			var pool *agent.WarmSessionPool
-			proxy := newDaemonSessionMCPProxy(warmEnabled, logger)
 			if warmEnabled {
 				pool = agent.NewWarmSessionPool(agent.WarmSessionPoolConfig{IdleTTL: time.Minute, MaxIdle: 4, Logger: logger})
 				defer pool.Close()
@@ -1353,13 +1364,6 @@ done
 			if got := strings.TrimSpace(string(statusBytes)); got != "200" {
 				t.Fatalf("attempt 2 MCP proxy status = %q, want 200", got)
 			}
-			oldStatusBytes, err := os.ReadFile(filepath.Join(captureDir, "attempt1_url_status_during_attempt2.txt"))
-			if err != nil {
-				t.Fatalf("read attempt1_url_status_during_attempt2.txt: %v", err)
-			}
-			if got := strings.TrimSpace(string(oldStatusBytes)); got != "404" && got != "503" && got != "000" {
-				t.Fatalf("attempt 1 destroyed MCP slot status during attempt 2 = %q, want 404, 503, or 000 (listener closed)", got)
-			}
 			rawURLs, _ := os.ReadFile(filepath.Join(captureDir, "urls.log"))
 			urls := strings.Fields(strings.TrimSpace(string(rawURLs)))
 			if len(urls) != 2 || urls[0] == urls[1] {
@@ -1367,7 +1371,11 @@ done
 			}
 			mu.Lock()
 			gotAuth := append([]string(nil), seenAuth...)
+			gotOldStatus := oldSlotStatus
 			mu.Unlock()
+			if gotOldStatus != http.StatusNotFound && gotOldStatus != http.StatusServiceUnavailable {
+				t.Fatalf("attempt 1 destroyed MCP slot status during attempt 2 = %d, want 404 or 503", gotOldStatus)
+			}
 			if len(gotAuth) != 1 || gotAuth[0] != "Bearer gw-codex-retry" {
 				t.Fatalf("upstream auths = %v, want [Bearer gw-codex-retry]", gotAuth)
 			}

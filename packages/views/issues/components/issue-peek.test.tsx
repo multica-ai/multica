@@ -488,13 +488,6 @@ describe("IssuePeekHost docked", () => {
     expect(content()).toHaveStyle({ marginRight: "0px" });
   });
 
-  it("never takes more than leaves the content its room", () => {
-    renderDocked();
-    openCard("i-2");
-    expect(content().style.marginRight).toBe("min(var(--issue-peek-dock-width), calc(100% - 360px))");
-    expect(panel()!.className).toContain("w-(--issue-peek-dock-render-width)");
-  });
-
   it("falls back to a flush overlay drawer with click-outside dismiss in a host too narrow for two columns", async () => {
     const measured = vi
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")

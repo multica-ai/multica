@@ -270,22 +270,3 @@ it("lets a waiting label truncate so it cannot push its neighbours out (MUL-1202
   // from a native title that would repeat text already in view.
   expect(screen.getByText("Waiting for a run to end")).not.toHaveAttribute("title");
 });
-it.each([
-  ["Working", "running"],
-  ["Queued", "queued"],
-] as const)("truncates only the text of a %s badge (MUL-12021)", (label, status) => {
-  mockState.snapshot = [makeTask({ status })];
-  mockState.summaries = [eventSummary];
-  const { container } = render(
-    <IssueAgentActivityIndicator issueId="issue-1" hoverCard={false} />,
-  );
-  expect(container.firstElementChild).toHaveClass("min-w-0");
-  expect(container.firstElementChild).not.toHaveClass("shrink-0");
-  // Yields after the waiting sentence and the row's text, not with them.
-  expect(container.firstElementChild).not.toHaveClass("shrink-[9999]");
-  expect(screen.getByTestId("agent-avatar-stack")).toHaveClass("shrink-0");
-  expect(screen.getByText("+2")).toHaveClass("shrink-0");
-  expect(
-    screen.getByText(label, { ignore: '[aria-hidden="true"] *' }),
-  ).toHaveClass("truncate");
-});

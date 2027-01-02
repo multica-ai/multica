@@ -21,7 +21,9 @@ type api struct {
 	base, token, workspace string
 	// platform, when set, is sent as X-Client-Platform.
 	platform string
-	client   *http.Client
+	// capabilities, when set, is sent as X-Client-Capabilities.
+	capabilities string
+	client       *http.Client
 }
 type apiError struct {
 	Status int
@@ -104,6 +106,9 @@ func (a *api) do(ctx context.Context, method, path, contentType string, body io.
 	}
 	if a.platform != "" {
 		req.Header.Set("X-Client-Platform", a.platform)
+	}
+	if a.capabilities != "" {
+		req.Header.Set("X-Client-Capabilities", a.capabilities)
 	}
 	resp, err := a.client.Do(req)
 	if err != nil {

@@ -2892,9 +2892,19 @@ func (s *TaskService) sendDirectChatMessage(
 		return nil, err
 	}
 	attrSource, _, attrEvidenceKind, attrEvidenceRef := attributionCreateParams(attr)
+	content = pointToChatCopies(content, mode.ResendCopies.Files)
 
 	var out DirectChatSendResult
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
+		// Creating attachment rows locks the workspace. Workspace deletion takes
+		// the workspace before its sessions, so this must too.
+		if len(mode.ResendCopies.Files) > 0 {
+			if _, err := qtx.LockWorkspaceForChatSessionCreate(ctx, session.WorkspaceID); errors.Is(err, pgx.ErrNoRows) {
+				return ErrChatSessionNotFound
+			} else if err != nil {
+				return fmt.Errorf("lock workspace: %w", err)
+			}
+		}
 		// Serialise this send against a concurrent runtime rebind of the same
 		// session (MUL-5163). The lock must be taken first and the agent re-read
 		// under it: the runtime_id the caller loaded can already be stale by the
@@ -2966,6 +2976,9 @@ func (s *TaskService) sendDirectChatMessage(
 		}
 		if !carrier.RuntimeID.Valid {
 			return ErrChatTaskAgentNoRuntime
+		}
+		if mode.ExpectedRuntimeID != "" && mode.ExpectedRuntimeID != util.UUIDToString(carrier.RuntimeID) {
+			return &ChatRuntimeChangedError{RuntimeID: carrier.RuntimeID}
 		}
 
 		quotedMessageID, err := resolveQuotedChatMessage(ctx, qtx, session.ID, mode.QuotedMessageID)
@@ -3102,6 +3115,14 @@ func (s *TaskService) sendDirectChatMessage(
 			}); err != nil {
 				return fmt.Errorf("bind chat supplement: %w", err)
 			}
+		}
+
+		if len(mode.ResendCopies.Files) > 0 {
+			copied, err := bindChatResendCopies(ctx, qtx, session, mode.ResendCopies, uploaderType, uploaderID)
+			if err != nil {
+				return err
+			}
+			attachmentIDs = append(attachmentIDs, copied...)
 		}
 
 		if len(attachmentIDs) > 0 {

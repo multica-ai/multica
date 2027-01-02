@@ -27,11 +27,8 @@
  * write, so we own the feedback.
  */
 import { useEffect, useRef, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  View,
-} from "react-native";
+import { Pressable, View } from "react-native";
+import { ScrollView } from "react-native-gesture-handler";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import Svg, { Path, Rect } from "react-native-svg";
@@ -99,12 +96,14 @@ export function CodeBlock({ code, lang, selectable = true }: Props) {
   return (
     <View className={CODE_BLOCK_CONTAINER_CLASS}>
       <CodeBlockHeader code={code} lang={lang} />
-      {/* RN's horizontal ScrollView defaults to flexGrow: 1. In a recycled,
-          self-sized chat bubble that lets the child outgrow the FlashList
-          cell instead of sizing to its code. */}
+      {/* RNGH ScrollView so horizontal drags still win inside FlashList +
+          Pressable on iOS. RN's horizontal ScrollView defaults to flexGrow: 1;
+          in a recycled, self-sized chat bubble that lets the child outgrow
+          the FlashList cell instead of sizing to its code. */}
       <ScrollView
         horizontal
-        style={{ flexGrow: 0 }}
+        nestedScrollEnabled
+        style={{ flexGrow: 0, width: "100%" }}
       >
         {lines ? (
           <HighlightedCode lines={lines} selectable={selectable} />
@@ -138,7 +137,9 @@ function HighlightedCode({
   selectable: boolean;
 }) {
   // One outer <Text> per line so RN treats each line as its own typographic
-  // run. An empty line gets a single space so it still occupies a row's
+  // run. Nested token <Text> nodes keep syntax colors while iOS long-press
+  // copy still takes the whole line, including original tab characters.
+  // An empty line gets a single space so it still occupies a row's
   // height — otherwise blank lines collapse to zero pixels.
   return (
     <View>

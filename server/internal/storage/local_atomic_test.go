@@ -194,3 +194,26 @@ func TestLocalStorageUploadStreamAtomicSuccess(t *testing.T) {
 		t.Fatalf("body = %q", body)
 	}
 }
+
+// cancelingReader ends its context once the first part was read.
+type cancelingReader struct {
+	cancel context.CancelFunc
+	io.Reader
+}
+
+func (r cancelingReader) Read(p []byte) (int, error) {
+	defer r.cancel()
+	return r.Reader.Read(p[:1])
+}
+
+func TestLocalStorageUploadStreamStopsWithItsContext(t *testing.T) {
+	s := &LocalStorage{uploadDir: t.TempDir()}
+	ctx, cancel := context.WithCancel(t.Context())
+	_, err := s.UploadStream(ctx, "workspaces/ws/late", cancelingReader{cancel, strings.NewReader("payload")}, 7, "text/plain", "p.txt")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(s.uploadDir, "workspaces/ws")); len(entries) != 0 {
+		t.Fatalf("left behind: %v", entries)
+	}
+}

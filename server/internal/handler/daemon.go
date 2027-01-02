@@ -2850,16 +2850,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 	// PollInterval. Omitted claims also retain that short poll in case recovery
 	// failed or the task_available wakeup raced with this response.
 	if len(out) == len(claimed) && len(out) < maxTasks && requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
-		nextDeferred, nextErr := h.Queries.NextDeferredTaskFireAtForRuntimes(r.Context(), authorized)
-		if nextErr != nil {
-			slog.Warn("batch claim: next deferred task lookup failed; retaining short client poll",
-				"error", nextErr)
-		} else {
-			response["claim_poll_hint_supported"] = true
-			if nextDeferred.Valid {
-				response["next_deferred_task_after_ms"] = claimPollHintDelay(time.Now(), nextDeferred.Time).Milliseconds()
-			}
-		}
+		h.addClaimPollHint(r.Context(), response, authorized)
 	}
 	if len(out) != len(claimed) {
 		// HTTP/1.1 cannot process another request until this handler returns.
@@ -2988,6 +2979,22 @@ func (h *Handler) requeueUndeliveredBatchClaims(ctx context.Context, claimed []d
 			slog.Error("batch claim: undelivered claim recovery failed; stale reclaim will recover it",
 				"task_id", uuidToString(task.ID), "error", err)
 		}
+	}
+}
+
+// addClaimPollHint adds the safety-poll metadata to a claim response: when the
+// runtimes' next deferred task comes due, if there is one. A failed lookup
+// leaves the support bit out.
+func (h *Handler) addClaimPollHint(ctx context.Context, response map[string]any, runtimeIDs []pgtype.UUID) {
+	nextDeferred, err := h.Queries.NextDeferredTaskFireAtForRuntimes(ctx, runtimeIDs)
+	if err != nil {
+		slog.Warn("claim: next deferred task lookup failed; retaining short client poll",
+			"error", err)
+		return
+	}
+	response["claim_poll_hint_supported"] = true
+	if nextDeferred.Valid {
+		response["next_deferred_task_after_ms"] = claimPollHintDelay(time.Now(), nextDeferred.Time).Milliseconds()
 	}
 }
 
@@ -5418,7 +5425,11 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 
 	if task == nil {
 		slog.Debug("no task to claim", "runtime_id", runtimeID)
-		payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, map[string]any{"task": nil})
+		response := map[string]any{"task": nil}
+		if requestHasClientCapability(r, protocol.DaemonCapabilityClaimPollHintsV1) {
+			h.addClaimPollHint(r.Context(), response, []pgtype.UUID{runtime.ID})
+		}
+		payloadBytes, _ = writeMeasuredJSON(w, http.StatusOK, response)
 		outcome = "no_task"
 		return
 	}

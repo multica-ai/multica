@@ -305,6 +305,7 @@
       "start_failed": "無法啟動 AI 代理構建器。",
       "send_failed": "無法傳送訊息。",
       "stop_failed": "無法停止當前生成任務。",
+      "runtime_changed": "執行時已切換，訊息沒有傳送。請重新傳送，將使用新的執行時。",
       "switch_runtime_failed": "切換執行時失敗，對話仍在原來的執行時上執行。",
       "switch_runtime_pending": "停止當前回覆後即可切換執行時。",
       "switch_runtime_success": "已切換執行時。配置草稿保留，後續對話將在新執行時上重新開始一段模型會話。",

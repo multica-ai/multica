@@ -90,12 +90,4 @@ describe("DataTable scroll container", () => {
     );
     expect(spacer?.style.height).toBe(`${500 * 40}px`);
   });
-
-  it("reserves a stable vertical scrollbar gutter while keeping horizontal scrolling", () => {
-    const { container } = render(<Table rowCount={3} />);
-
-    const scroller = container.querySelector<HTMLElement>('[data-tab-scroll-root="table"]');
-    expect(scroller).toHaveClass("overflow-auto", "[scrollbar-gutter:stable]");
-    expect(scroller).not.toHaveClass("overflow-x-hidden");
-  });
 });

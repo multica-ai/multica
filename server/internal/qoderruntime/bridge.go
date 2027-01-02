@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const Provider = "qoder_cloud"
@@ -48,20 +50,29 @@ type Config struct {
 	// HeartbeatInterval spaces runtime heartbeats (default 30 seconds, well
 	// inside the server's 90-second liveness window).
 	HeartbeatInterval time.Duration `json:"-"`
+	// Heartbeat, when set, records the registered runtime as alive in place of
+	// the HTTP heartbeat, for a bridge running inside the server. It returns
+	// ErrRuntimeGone when the runtime no longer exists; any other error is
+	// retried on the next poll.
+	Heartbeat func(ctx context.Context, runtimeID string) error `json:"-"`
 	// TaskSignals, when set, subscribes to "task available" hints for the
 	// registered runtime. An idle bridge then steps (and claims) only on a
 	// hint or every IdleClaimInterval, instead of on every poll. Without it,
 	// every poll claims.
 	TaskSignals func(runtimeID string) (signals <-chan struct{}, stop func()) `json:"-"`
-	// IdleClaimInterval is the fallback claim cadence of an idle bridge with
-	// TaskSignals, jittered by ±25% (default 1 minute). It covers lost hints
-	// and deferred retries that come due without one.
+	// IdleClaimInterval is the longest an idle bridge with TaskSignals goes
+	// without claiming (default 3 minutes, like the daemon's own fallback). It
+	// covers lost hints. A deferred task comes due without a hint, so the
+	// bridge claims earlier when the last claim reported one.
 	IdleClaimInterval time.Duration `json:"-"`
 	// ClientPlatform is sent as X-Client-Platform on Multica requests.
 	ClientPlatform string `json:"-"`
 	// MaxConcurrency bounds simultaneous remote sessions; extra tasks stay queued in Multica.
 	MaxConcurrency int `json:"max_concurrency,omitempty"`
 }
+
+// ErrRuntimeGone is returned by Config.Heartbeat when the runtime was deleted.
+var ErrRuntimeGone = errors.New("runtime no longer exists")
 
 // MaxConcurrencyLimit caps how many sessions one connection may run at once.
 const MaxConcurrencyLimit = 10
@@ -75,6 +86,8 @@ type Bridge struct {
 	turn           int
 	replyTurn      int
 	replyStep      bool
+	// nextClaim is when an idle bridge with TaskSignals claims next.
+	nextClaim time.Time
 }
 
 func New(cfg Config, log *slog.Logger) (*Bridge, error) {
@@ -99,7 +112,7 @@ func New(cfg Config, log *slog.Logger) (*Bridge, error) {
 		cfg.HeartbeatInterval = 30 * time.Second
 	}
 	if cfg.IdleClaimInterval == 0 {
-		cfg.IdleClaimInterval = time.Minute
+		cfg.IdleClaimInterval = 3 * time.Minute
 	}
 	if cfg.PollInterval < time.Millisecond || cfg.HeartbeatInterval < time.Millisecond || cfg.IdleClaimInterval < time.Millisecond {
 		return nil, fmt.Errorf("poll, heartbeat and idle claim intervals must be positive")
@@ -200,7 +213,7 @@ func (b *Bridge) Run(ctx context.Context) error {
 	}
 	// The first pass heartbeats and claims at once, so a task queued before
 	// the subscription above is not missed.
-	var nextHeartbeat, nextClaim time.Time
+	var nextHeartbeat time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
@@ -211,11 +224,11 @@ func (b *Bridge) Run(ctx context.Context) error {
 		// back the step until it succeeds.
 		alive := true
 		if !time.Now().Before(nextHeartbeat) {
-			if err := b.multica.call(ctx, http.MethodPost, "/api/daemon/heartbeat", map[string]any{"runtime_id": b.state.RuntimeID}, nil); err != nil {
+			if err := b.heartbeat(ctx); err != nil {
 				alive = false
 				b.log.WarnContext(ctx, "runtime heartbeat failed", "error", err)
 				var denied *apiError
-				if errors.As(err, &denied) && (denied.Status == 401 || denied.Status == 403 || denied.Status == 404) {
+				if errors.Is(err, ErrRuntimeGone) || errors.As(err, &denied) && (denied.Status == 401 || denied.Status == 403 || denied.Status == 404) {
 					if cancelErr := b.cancelActive(ctx); cancelErr != nil {
 						b.log.WarnContext(ctx, "waiting to stop remote work after runtime access was lost", "error", cancelErr)
 						select {
@@ -232,14 +245,15 @@ func (b *Bridge) Run(ctx context.Context) error {
 			}
 		}
 		// Without task signals every poll steps. With them an idle bridge
-		// steps only to claim: on a signal, at the fallback interval, or on
-		// the poll after a step that failed or freed capacity.
-		if alive && (b.cfg.TaskSignals == nil || len(b.state.Runs) > 0 || !time.Now().Before(nextClaim)) {
+		// steps only to claim: on a signal, when a deferred task comes due, at
+		// the fallback interval, or on the poll after a step that failed or
+		// freed capacity.
+		if alive && (b.cfg.TaskSignals == nil || len(b.state.Runs) > 0 || !time.Now().Before(b.nextClaim)) {
 			active := len(b.state.Runs)
-			nextClaim = time.Now().Add(jittered(b.cfg.IdleClaimInterval))
+			b.nextClaim = time.Now().Add(jittered(b.cfg.IdleClaimInterval))
 			err := b.guardedStep(ctx)
 			if err != nil || len(b.state.Runs) < active {
-				nextClaim = time.Time{}
+				b.nextClaim = time.Time{}
 			}
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
@@ -257,15 +271,25 @@ func (b *Bridge) Run(ctx context.Context) error {
 			return nil
 		case <-ticker.C:
 		case <-signals:
-			nextClaim = time.Time{}
+			b.nextClaim = time.Time{}
 		}
 	}
 }
 
-// jittered spreads d by ±25% so bridges started together do not claim in
-// lockstep.
+// jittered shortens d by up to 25% so bridges started together do not claim in
+// lockstep, while d stays the longest wait.
 func jittered(d time.Duration) time.Duration {
-	return d - d/4 + rand.N(d/2+1)
+	return d - rand.N(d/4+1)
+}
+
+func (b *Bridge) heartbeat(ctx context.Context) error {
+	if b.cfg.Heartbeat == nil {
+		return b.multica.call(ctx, http.MethodPost, "/api/daemon/heartbeat", map[string]any{"runtime_id": b.state.RuntimeID}, nil)
+	}
+	// Same bound as an HTTP call, so a stuck database cannot stall the loop.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return b.cfg.Heartbeat(ctx, b.state.RuntimeID)
 }
 
 func (b *Bridge) register(ctx context.Context, binding string) error {
@@ -391,12 +415,27 @@ func (b *Bridge) stepRuns(ctx context.Context) error {
 
 func (b *Bridge) claim(ctx context.Context) (*run, error) {
 	var response struct {
-		Task *claimedTask `json:"task"`
+		Task                        *claimedTask `json:"task"`
+		ClaimPollHintSupported      bool         `json:"claim_poll_hint_supported"`
+		NextDeferredTaskAfterMillis int64        `json:"next_deferred_task_after_ms"`
 	}
-	if err := b.multica.call(ctx, http.MethodPost, "/api/daemon/runtimes/"+url.PathEscape(b.state.RuntimeID)+"/tasks/claim", map[string]any{}, &response); err != nil {
+	multica := *b.multica
+	if b.cfg.TaskSignals != nil {
+		// Advertised on claims only: registration would store it on the runtime.
+		multica.capabilities = protocol.DaemonCapabilityClaimPollHintsV1
+	}
+	if err := multica.call(ctx, http.MethodPost, "/api/daemon/runtimes/"+url.PathEscape(b.state.RuntimeID)+"/tasks/claim", map[string]any{}, &response); err != nil {
 		return nil, err
 	}
 	if response.Task == nil {
+		if !response.ClaimPollHintSupported {
+			// The server could not tell when deferred work comes due.
+			b.nextClaim = time.Time{}
+		} else if ms := response.NextDeferredTaskAfterMillis; ms > 0 {
+			if due := time.Now().Add(time.Duration(ms) * time.Millisecond); due.Before(b.nextClaim) {
+				b.nextClaim = due
+			}
+		}
 		return nil, nil
 	}
 	r, err := b.prepare(ctx, response.Task)

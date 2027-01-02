@@ -65,6 +65,11 @@
     "retrying": "Retrying",
     "needs_verification": "Verify on web or desktop to start"
   },
+  "jump": {
+    "to_latest": "Jump to latest",
+    "new_reply": "New reply",
+    "replying": "Replying"
+  },
   "alerts": {
     "no_permission_title": "No permission to run this agent",
     "no_permission_message": "You no longer have permission to run this agent, so the message was not sent. Ask its owner for access.",

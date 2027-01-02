@@ -259,7 +259,7 @@ func (s *LocalStorage) UploadStream(ctx context.Context, key string, data io.Rea
 	if err != nil {
 		return "", err
 	}
-	if err := writeAtomic(dest, data); err != nil {
+	if err := writeAtomic(dest, contextReader{ctx, data}); err != nil {
 		return "", err
 	}
 	if filename != "" {
@@ -273,6 +273,20 @@ func (s *LocalStorage) UploadStream(ctx context.Context, key string, data io.Rea
 		return fmt.Sprintf("%s/uploads/%s", s.baseURL, key), nil
 	}
 	return fmt.Sprintf("/uploads/%s", key), nil
+}
+
+// contextReader stops a local copy when its context ends, as a request to an
+// object store does on its own.
+type contextReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
 }
 
 // writeAtomic writes src through a temp file in the destination directory and
