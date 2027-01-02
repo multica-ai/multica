@@ -128,6 +128,8 @@ On the agent's detail page you can keep adjusting:
 
 The runtime can also set its own concurrency limit across all agents bound to it (no limit by default), and the daemon hosting it has a global concurrency cap (default 20); effective concurrency is bounded by every active limit.
 
+To limit how many slots one project can use on this agent, run `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2`. Use 1–50, or 0 to clear just that project. Check visible limits with `multica agent get AGENT_ID --output json` under `project_concurrency_limits`.
+
 Editing configuration does not change runs already running. Later runs use the agent configuration saved at the time the runtime picks them up.
 
 ## Environment variables and credentials

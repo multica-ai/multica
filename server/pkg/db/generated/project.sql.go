@@ -201,7 +201,14 @@ func (q *Queries) DeleteProject(ctx context.Context, arg DeleteProjectParams) er
 }
 
 const detachProjectReferences = `-- name: DetachProjectReferences :exec
-WITH removed_channel_posts AS (
+WITH removed_agent_limits AS (
+    UPDATE agent_project_admission
+    SET limits = limits - ($1::uuid)::text,
+        last_project = CASE WHEN last_project <> ($1::uuid)::text
+                             AND limits - ($1::uuid)::text <> '{}'::jsonb
+                            THEN last_project END
+    WHERE workspace_id = $2 AND (jsonb_exists(limits, ($1::uuid)::text) OR last_project = ($1::uuid)::text)
+), removed_channel_posts AS (
     DELETE FROM project_channel_post WHERE project_id = $1 AND workspace_id = $2
 ), removed_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_id = $1 AND workspace_id = $2
@@ -226,7 +233,7 @@ type DetachProjectReferencesParams struct {
 // Replaces the delete actions of the legacy foreign keys to project
 // (MUL-11572): issues and autopilots stay, without a project; resources go.
 // Runs after LockProjectForDelete, so no write that names the project is in
-// flight. Each statement uses the index that leads with project_id.
+// flight. The optional per-agent limits are keyed by project inside the workspace.
 func (q *Queries) DetachProjectReferences(ctx context.Context, arg DetachProjectReferencesParams) error {
 	_, err := q.db.Exec(ctx, detachProjectReferences, arg.ProjectID, arg.WorkspaceID)
 	return err

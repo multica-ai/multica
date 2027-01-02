@@ -53,6 +53,7 @@ doomed_lark_installations AS MATERIALIZED (
 deleted_activity_log AS (DELETE FROM activity_log WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_agent AS (DELETE FROM agent WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_agent_runtime AS (DELETE FROM agent_runtime WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_agent_project_admission AS (DELETE FROM agent_project_admission WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_agent_skill AS (DELETE FROM agent_skill WHERE agent_id IN (SELECT id FROM doomed_agents)),
 deleted_agent_task_queue AS (DELETE FROM agent_task_queue WHERE id IN (SELECT id FROM doomed_tasks)),
 deleted_attachment AS (DELETE FROM attachment WHERE workspace_id IN (SELECT id FROM doomed)),

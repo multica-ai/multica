@@ -128,6 +128,8 @@ Sur la page de détail de l'agent, vous pouvez continuer à ajuster :
 
 Le runtime peut aussi définir son propre plafond de parallélisme pour tous les agents qui y sont rattachés (aucune limite par défaut), et le daemon qui l'héberge a un plafond global (20 par défaut) ; le parallélisme effectif reste borné par toutes les limites actives.
 
+Utilisez `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` pour limiter les places de cet agent accessibles à un projet. Choisissez entre 1 et 50, ou 0 pour retirer ce plafond. Consultez les limites visibles dans `project_concurrency_limits` avec `multica agent get AGENT_ID --output json`.
+
 Modifier la configuration ne change pas les exécutions déjà en cours. Les exécutions suivantes utilisent la configuration de l'agent enregistrée au moment où le runtime les récupère.
 
 ## Variables d'environnement et identifiants

@@ -128,6 +128,8 @@ Na página de detalhes do agente, você pode continuar ajustando:
 
 O runtime também pode definir um limite próprio de concorrência para todos os agentes vinculados a ele (sem limite por padrão), e o daemon que o hospeda tem um limite global (padrão 20); a concorrência efetiva é limitada por todos os limites ativos.
 
+Use `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` para limitar as vagas deste agente usadas por um projeto. Escolha de 1 a 50, ou 0 para remover apenas esse limite. Veja os limites visíveis em `project_concurrency_limits` com `multica agent get AGENT_ID --output json`.
+
 Editar a configuração não altera execuções já em andamento. Execuções posteriores usam a configuração do agente salva no momento em que o runtime as assume.
 
 ## Variáveis de ambiente e credenciais [#environment-variables-and-credentials]

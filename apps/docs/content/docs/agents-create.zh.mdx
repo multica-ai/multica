@@ -128,6 +128,8 @@ Access 决定哪些成员可以运行这名智能体（分配、@提及或对话
 
 运行时也可以为绑定到它的所有智能体设置单独的并发上限（默认不限制），运行时所在的守护进程还有一个全局并发上限（默认 20）；实际并发受所有生效上限共同约束。
 
+用 `multica agent update AGENT_ID --project-concurrency PROJECT_UUID=2` 可限制一个项目占用该智能体的名额。上限为 1–50，设为 0 只清除该项目的上限。用 `multica agent get AGENT_ID --output json` 查看 `project_concurrency_limits` 中可见的配置。
+
 修改配置不会改变已经开始的运行。后续运行被运行时领取时，会使用当时保存的智能体配置。
 
 ## 环境变量与凭据

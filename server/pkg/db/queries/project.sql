@@ -118,8 +118,15 @@ DELETE FROM project WHERE id = $1 AND workspace_id = $2;
 -- Replaces the delete actions of the legacy foreign keys to project
 -- (MUL-11572): issues and autopilots stay, without a project; resources go.
 -- Runs after LockProjectForDelete, so no write that names the project is in
--- flight. Each statement uses the index that leads with project_id.
-WITH removed_channel_posts AS (
+-- flight. The optional per-agent limits are keyed by project inside the workspace.
+WITH removed_agent_limits AS (
+    UPDATE agent_project_admission
+    SET limits = limits - (sqlc.arg(project_id)::uuid)::text,
+        last_project = CASE WHEN last_project <> (sqlc.arg(project_id)::uuid)::text
+                             AND limits - (sqlc.arg(project_id)::uuid)::text <> '{}'::jsonb
+                            THEN last_project END
+    WHERE workspace_id = @workspace_id AND (jsonb_exists(limits, (sqlc.arg(project_id)::uuid)::text) OR last_project = (sqlc.arg(project_id)::uuid)::text)
+), removed_channel_posts AS (
     DELETE FROM project_channel_post WHERE project_id = @project_id AND workspace_id = @workspace_id
 ), removed_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_id = @project_id AND workspace_id = @workspace_id
