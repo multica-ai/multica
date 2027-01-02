@@ -305,11 +305,11 @@ func (b *kiroBackend) Execute(ctx context.Context, prompt string, opts ExecOptio
 	}()
 
 	go func() {
-		defer cancel()
 		defer close(msgCh)
 		defer close(resCh)
 		defer func() {
 			stdin.Close()
+			cancel()
 			_ = waitOwnedProcessTree(cmd)
 		}()
 
