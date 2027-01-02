@@ -17,6 +17,8 @@ export interface InlineChatQueueProps {
   tasks: ChatQueuedTask[];
   wakeups?: ChatWakeup[];
   headStatus: string | undefined;
+  /** Queued pending head, which the server excludes from the follow-up list. */
+  queuedHeadId?: string;
   editingTaskId?: string | null;
   restoring?: boolean;
   sendNowDisabled?: boolean;
@@ -44,6 +46,7 @@ export function InlineChatQueue({
   tasks,
   wakeups,
   headStatus,
+  queuedHeadId,
   editingTaskId = null,
   restoring = false,
   sendNowDisabled = false,
@@ -104,7 +107,7 @@ export function InlineChatQueue({
     el.setSelectionRange(len, len);
   }, [activeInlineEditTaskId]);
 
-  if (tasks.length === 0) return null;
+  if (tasks.length === 0 && !queuedHeadId) return null;
 
   const activeEditingId = activeInlineEdit?.taskId ?? editingTaskId;
   const hasOverflow = tasks.length > INLINE_QUEUE_COLLAPSE_LIMIT;
@@ -176,11 +179,38 @@ export function InlineChatQueue({
   return (
     <section
       data-slot="chat-inline-queue"
-      aria-label={t(($) => $.queue.title, { count: tasks.length })}
+      aria-label={t(($) => $.queue.title, { count: tasks.length + (queuedHeadId ? 1 : 0) })}
       aria-live="polite"
       aria-busy={busyAction !== null || restoring}
       className="space-y-2.5 pt-2"
     >
+      {queuedHeadId && (
+        <div data-slot="chat-queued-head-actions" className="flex items-center gap-1 text-micro text-muted-foreground">
+          <span>{t(($) => $.queue.queued_badge)}</span>
+          {(["edit", "remove"] as const).map((action) => {
+            const key = `${action}:${queuedHeadId}`;
+            const label = t(($) => action === "edit" ? $.queue.edit : $.queue.remove);
+            const Icon = action === "edit" ? Pencil : Trash2;
+            return (
+              <TooltipHint key={action} label={label} side="top">
+                <button
+                  type="button"
+                  disabled={busyAction !== null || restoring || Boolean(activeEditingId)}
+                  aria-label={label}
+                  onClick={() => void run(key, () => (action === "edit" ? onEdit : onRemove)(queuedHeadId))}
+                  className="inline-flex size-5 items-center justify-center rounded-xs text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                >
+                  {busyAction === key ? (
+                    <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                  ) : (
+                    <Icon className="size-3" aria-hidden="true" />
+                  )}
+                </button>
+              </TooltipHint>
+            );
+          })}
+        </div>
+      )}
       <AnimatePresence initial={false}>
         {visibleTasks.map((task, idx) => {
           const isOptimistic = task.task_id.startsWith("optimistic:");

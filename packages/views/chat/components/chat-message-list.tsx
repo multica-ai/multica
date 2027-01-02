@@ -451,6 +451,12 @@ export function ChatMessageList({
   // waiting_local_directory) and live steps share one stable `task:<taskId>`
   // row and one unified ThinkingStream header with zero footer-to-row jump.
   const showLiveTimeline = !!pendingTaskId && !pendingAlreadyPersisted;
+  // The pending endpoint reports the head separately from queued_tasks.
+  // Use its authoritative ID, not the user bubble's (which may belong to an earlier attempt).
+  const queuedHeadId = showLiveTimeline && pendingTaskId && !pendingTaskId.startsWith("optimistic:") &&
+    pendingTask?.status === "queued" && pendingTask.supports_queue === true &&
+    !queue?.tasks.some((task) => task.task_id === pendingTaskId)
+    ? pendingTaskId : undefined;
 
   // Persisted messages plus, while a task is in flight, one synthetic trailing
   // row for it. When the assistant message persists, `showLiveTimeline` goes
@@ -738,7 +744,9 @@ export function ChatMessageList({
             className={cn(CHAT_COLUMN, "pb-4 space-y-3")}
             {...(!liveEndKey ? { [LIVE_END_ROW_ATTR]: "" } : {})}
           >
-            {queue && queue.tasks.length > 0 && <InlineChatQueue {...queue} />}
+            {queue && (queue.tasks.length > 0 || queuedHeadId) && (
+                <InlineChatQueue {...queue} queuedHeadId={queuedHeadId} />
+              )}
           </div>
         }
         itemContent={(index, item) => {

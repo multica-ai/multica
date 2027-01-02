@@ -131,6 +131,49 @@ function pushTaskMessage(qc: QueryClient, msg: TaskMessagePayload) {
   });
 }
 
+describe("ChatMessageList queued head actions", () => {
+  const pending = { task_id: TASK_ID, status: "queued", supports_queue: true } as const;
+  function setup() {
+    const qc = new QueryClient();
+    const onEdit = vi.fn(async () => {});
+    const onRemove = vi.fn(async () => {});
+    const queue = { tasks: [], headStatus: "queued", onEdit, onRemove, onSendNow: vi.fn(), onClear: vi.fn() };
+    const view = (task: Parameters<typeof ChatMessageList>[0]["pendingTask"]) => (
+      <I18nProvider locale="en" resources={TEST_RESOURCES}>
+        <QueryClientProvider client={qc}>
+          <TooltipProvider>
+            <ChatMessageList messages={[]} pendingTask={task} availability="online" queue={queue} />
+          </TooltipProvider>
+        </QueryClientProvider>
+      </I18nProvider>
+    );
+    return { onEdit, onRemove, ...render(view(pending)), view };
+  }
+
+  it.each(["edit", "remove"] as const)("targets the queued head for explicit %s with no follow-ups", async (action) => {
+    const { onEdit, onRemove } = setup();
+    const edit = screen.getByRole("button", { name: "Edit queued message" });
+    const remove = screen.getByRole("button", { name: "Remove queued message" });
+    fireEvent.click(action === "edit" ? edit : remove);
+    await waitFor(() => expect(action === "edit" ? onEdit : onRemove).toHaveBeenCalledWith(TASK_ID));
+    expect(action === "edit" ? onRemove : onEdit).not.toHaveBeenCalled();
+  });
+
+  it("hides actions when dispatch wins, queue support is missing, or the ID is optimistic", () => {
+    const { rerender, view } = setup();
+    expect(screen.getByRole("button", { name: "Edit queued message" })).toBeInTheDocument();
+    for (const task of [
+      { ...pending, status: "dispatched" as const },
+      { ...pending, supports_queue: false },
+      { ...pending, task_id: "optimistic:1" },
+    ]) {
+      rerender(view(task));
+      expect(screen.queryByRole("button", { name: "Edit queued message" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Remove queued message" })).not.toBeInTheDocument();
+    }
+  });
+});
+
 describe("ChatMessageList live follow (#6697)", () => {
   it("starts following on a fresh visit", () => {
     const { container } = render(

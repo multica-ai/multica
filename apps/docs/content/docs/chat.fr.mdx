@@ -126,6 +126,8 @@ Les messages contenant un lien de skill, envoyés avant le début de la réponse
 
 Les messages en file apparaissent directement à la fin de la conversation et suivent leur ordre d’envoi. Chaque message propose des actions directes **Monter / Descendre** (avec plusieurs messages en file), **Envoyer maintenant**, **Modifier** (édition sur place sans toucher à votre brouillon en cours) et **Supprimer**, et **Tout effacer** permet de retirer plusieurs messages en attente d’un coup. **Envoyer maintenant (arrête la réponse)** place le message en tête et arrête la réponse en cours. Cette action nécessite une réponse démarrée et le droit d’exécuter l’agent.
 
+Si le premier message est deja affiche comme un tour en attente (par exemple lorsque l’agent travaille dans une autre conversation), les actions Modifier et Supprimer apparaissent sous son statut. Dans ce cas, Modifier renvoie le message dans le champ de saisie au lieu de le modifier sur place ; si un brouillon est en cours, le message renvoye attend que ce brouillon soit envoye ou efface.
+
 Cette fonction concerne les conversations Chat directes sur les clients web, de bureau et mobile à jour. Sur mobile, les messages en file apparaissent à la fin de la conversation ; supprimez-les ou modifiez-les depuis le web ou le bureau. Les anciens clients et les conversations Slack et Lark conservent leur file habituelle.
 
 ## Recevoir un suivi plus tard [#follow-up-later]
