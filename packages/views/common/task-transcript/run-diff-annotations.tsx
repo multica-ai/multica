@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
   type MutableRefObject,
   type ReactNode,
 } from "react";
@@ -128,6 +129,9 @@ export interface RunAnnotationsValue {
   /** Asks a file card to scroll to and edit one of its notes. */
   editRequest: { id: string; seq: number } | null;
   requestEdit: (id: string) => void;
+  /** Asks a file card to expand and return focus to one of its notes' lines. */
+  focusRequest: { id: string; seq: number } | null;
+  requestFocus: (id: string) => void;
   /** Registers an open inline composer so dialog-level Escape can dismiss it first. */
   registerComposerDismiss: (fn: () => void) => () => void;
   /** The note being written, so the recipient preview counts it before it is added. */
@@ -317,6 +321,8 @@ function useRunAnnotationsValue(
   const send = useRunAnnotationSend(target, onViewReply, pendingNote);
   const [editRequest, setEditRequest] = useState<{ id: string; seq: number } | null>(null);
   const requestEdit = useCallback((id: string) => setEditRequest((current) => ({ id, seq: (current?.seq ?? 0) + 1 })), []);
+  const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
+  const requestFocus = useCallback((id: string) => setFocusRequest((current) => ({ id, seq: (current?.seq ?? 0) + 1 })), []);
   const dismissersRef = useRef(new Set<() => void>());
   const registerComposerDismiss = useCallback((fn: () => void) => {
     const set = dismissersRef.current;
@@ -346,10 +352,12 @@ function useRunAnnotationsValue(
       send,
       editRequest,
       requestEdit,
+      focusRequest,
+      requestFocus,
       registerComposerDismiss,
       setPendingNote,
     }),
-    [target, annotations, multiRoot, send, editRequest, requestEdit, registerComposerDismiss],
+    [target, annotations, multiRoot, send, editRequest, requestEdit, focusRequest, requestFocus, registerComposerDismiss],
   );
 }
 
@@ -386,22 +394,55 @@ export function RunAnnotationBar({
 }) {
   const { t } = useT("issues");
   const [open, setOpen] = useState(false);
+  const skipFinalFocusRef = useRef(false);
   const linesLabel = useDiffLinesLabel();
   const { annotations, target, send } = value;
   if (annotations.length === 0) return null;
   const label = t(($) => $.reply.annotations.count, { count: annotations.length });
   const canSend = annotations.some((annotation) => annotation.note.trim());
+  const handleOpenChange: NonNullable<ComponentProps<typeof Popover>["onOpenChange"]> = (nextOpen, details) => {
+    if (nextOpen) {
+      skipFinalFocusRef.current = false;
+      setOpen(true);
+      return;
+    }
+    if (details?.reason === "escape-key") {
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusedId = activeEl?.closest<HTMLElement>("[data-annotation-id]")?.dataset.annotationId;
+      const diffAnnotations = annotations.filter((a) => a.diff && !sourceChanged(a));
+      const focusTarget = focusedId
+        ? diffAnnotations.find((a) => a.id === focusedId)
+        : diffAnnotations.length === 1
+          ? diffAnnotations[0]
+          : undefined;
+      if (focusTarget) {
+        skipFinalFocusRef.current = true;
+        value.requestFocus(focusTarget.id);
+      }
+    }
+    setOpen(false);
+  };
   return (
     <div
       data-testid="run-annotation-bar"
-      className="flex shrink-0 items-center gap-2 border-t bg-surface px-4 py-2"
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t bg-surface px-3 py-2 sm:flex-nowrap sm:px-4"
     >
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger render={<Button variant="outline" size="sm" />}>
+      <Popover open={open} onOpenChange={handleOpenChange}>
+        <PopoverTrigger render={<Button variant="outline" size="sm" className="shrink-0 whitespace-nowrap" />}>
           <MessageSquare />
           {label}
         </PopoverTrigger>
-        <PopoverContent side="top" align="start" aria-label={label} className="w-96 max-w-[calc(100vw-16px)]">
+        <PopoverContent
+          side="top"
+          align="start"
+          aria-label={label}
+          className="w-96 max-w-[calc(100vw-16px)]"
+          finalFocus={() => {
+            const skip = skipFinalFocusRef.current;
+            skipFinalFocusRef.current = false;
+            return !skip;
+          }}
+        >
           <ol className="flex max-h-72 flex-col gap-1 overflow-y-auto">
             {annotations.map((annotation, index) => {
               const changed = annotation.diff ? sourceChanged(annotation) : false;
@@ -409,7 +450,7 @@ export function RunAnnotationBar({
                 ? `${annotation.diff.path} · ${linesLabel(annotation.diff)}`
                 : t(($) => $.reply.annotations.source_label, { name: annotation.sourceActorName });
               return (
-                <li key={annotation.id} className="flex items-start gap-1">
+                <li key={annotation.id} data-annotation-id={annotation.id} className="flex items-start gap-1">
                   <span aria-hidden className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-caption tabular-nums">
                     {index + 1}
                   </span>
@@ -419,6 +460,7 @@ export function RunAnnotationBar({
                     aria-label={t(($) => $.reply.annotations.edit, { number: index + 1 })}
                     className="min-w-0 flex-1 rounded-sm p-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:hover:bg-transparent"
                     onClick={() => {
+                      skipFinalFocusRef.current = true;
                       setOpen(false);
                       value.requestEdit(annotation.id);
                     }}
@@ -455,21 +497,28 @@ export function RunAnnotationBar({
             ? t(($) => $.reply.annotations.reply_target, { agent: target.agentName, thread: target.threadLabel })
             : t(($) => $.reply.annotations.reply_target_issue, { agent: target.agentName })}
         </span>
-      ) : (
-        <span className="flex-1" />
-      )}
-      <Button variant="ghost" size="sm" onClick={onGoToReply} disabled={send.submitting}>
-        {t(($) => $.reply.annotations.go_to_reply)}
-      </Button>
-      <Button
-        size="sm"
-        disabled={!canSend || send.submitting}
-        aria-busy={send.submitting || undefined}
-        onClick={() => void send.submit()}
-      >
-        {send.submitting ? <Loader2 className={cn("animate-spin motion-reduce:animate-none")} /> : null}
-        {send.submitting ? t(($) => $.reply.annotations.sending) : t(($) => $.reply.annotations.send_all)}
-      </Button>
+      ) : null}
+      <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 whitespace-nowrap"
+          onClick={onGoToReply}
+          disabled={send.submitting}
+        >
+          {t(($) => $.reply.annotations.go_to_reply)}
+        </Button>
+        <Button
+          size="sm"
+          className="shrink-0 whitespace-nowrap"
+          disabled={!canSend || send.submitting}
+          aria-busy={send.submitting || undefined}
+          onClick={() => void send.submit()}
+        >
+          {send.submitting ? <Loader2 className={cn("animate-spin motion-reduce:animate-none")} /> : null}
+          {send.submitting ? t(($) => $.reply.annotations.sending) : t(($) => $.reply.annotations.send_all)}
+        </Button>
+      </div>
     </div>
   );
 }
