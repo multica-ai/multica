@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -1125,5 +1126,63 @@ func TestCursorManagedPathRequiresKnownParent(t *testing.T) {
 	}
 	if path := CursorMcpAuthPath(root, dir); path != "" {
 		t.Fatalf("unresolved project produced an auth path: %q", path)
+	}
+}
+
+func TestRefreshCursorMcpConfigUpdatesManagedFiles(t *testing.T) {
+	t.Parallel()
+
+	envRoot := t.TempDir()
+	workDir := filepath.Join(envRoot, "workdir")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatalf("mkdir workDir: %v", err)
+	}
+
+	tentative := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"http://127.0.0.1:4321/s/pending/apps/tok"}}}`)
+	cursorDataDir, err := prepareCursorMcpConfig(envRoot, workDir, tentative, "", "", &sidecarManifest{}, nil)
+	if err != nil {
+		t.Fatalf("prepareCursorMcpConfig: %v", err)
+	}
+
+	live := json.RawMessage(`{"mcpServers":{"multica_apps":{"type":"http","url":"http://127.0.0.1:4321/s/live-slot/apps/tok"}}}`)
+	if err := RefreshCursorMcpConfig(envRoot, cursorDataDir, workDir, false, live); err != nil {
+		t.Fatalf("RefreshCursorMcpConfig: %v", err)
+	}
+
+	projectRoot, err := cursorManagedProjectRoot(envRoot, workDir, false)
+	if err != nil {
+		t.Fatalf("cursorManagedProjectRoot: %v", err)
+	}
+	mcpPath := filepath.Join(projectRoot, ".cursor", "mcp.json")
+	mcpData, err := os.ReadFile(mcpPath)
+	if err != nil {
+		t.Fatalf("read refreshed mcp.json: %v", err)
+	}
+	if strings.Contains(string(mcpData), "/s/pending/") || !strings.Contains(string(mcpData), "/s/live-slot/") {
+		t.Fatalf("refreshed mcp.json = %s, want live-slot URL without pending", mcpData)
+	}
+	if perm := filePerm(t, mcpPath); perm != 0o600 {
+		t.Fatalf("refreshed mcp.json perm = %o, want 0600", perm)
+	}
+
+	approvalPath := filepath.Join(cursorDataDir, "projects", cursorSlugifyPath(projectRoot), "mcp-approvals.json")
+	approvalData, err := os.ReadFile(approvalPath)
+	if err != nil {
+		t.Fatalf("read refreshed mcp-approvals.json: %v", err)
+	}
+	servers, err := parseCursorManagedMcpServers(live)
+	if err != nil {
+		t.Fatalf("parse live servers: %v", err)
+	}
+	wantApprovals, err := cursorMcpApprovalKeys(projectRoot, servers)
+	if err != nil {
+		t.Fatalf("cursorMcpApprovalKeys: %v", err)
+	}
+	var gotApprovals []string
+	if err := json.Unmarshal(approvalData, &gotApprovals); err != nil {
+		t.Fatalf("unmarshal approvals: %v", err)
+	}
+	if len(gotApprovals) != len(wantApprovals) || gotApprovals[0] != wantApprovals[0] {
+		t.Fatalf("refreshed approvals = %v, want %v", gotApprovals, wantApprovals)
 	}
 }

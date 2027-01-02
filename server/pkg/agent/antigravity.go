@@ -512,11 +512,13 @@ const antigravityUpstreamNotFoundError = "NOT_FOUND (code 404): Requested entity
 
 // antigravityUpstreamRequestFailedRe matches agy's wrapper for a provider
 // round trip that never produced a response:
-// `API error (attempt N): request failed: Post "https://<host>.googleapis.com/...": <cause>`.
-// The cause itself must still match antigravityTransportErrorRe, so an EOF
-// from a local tool or MCP server never qualifies.
+// `API error (attempt N): request failed: Post "https://<host>.googleapis.com/...": <cause>`
+// or the attempt-less forms (`API error: request failed: ...` /
+// `request failed: ...`) emitted by `agy acp` after internal retries are
+// exhausted. The cause itself must still match antigravityTransportErrorRe,
+// so an EOF from a local tool or MCP server never qualifies.
 var antigravityUpstreamRequestFailedRe = regexp.MustCompile(
-	`^API error \(attempt \d+\): request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
+	`^(?:API error(?: \(attempt \d+\))?: )?request failed: (?:Post|Get) "https://[A-Za-z0-9.-]+\.googleapis\.com/[^"]*": (.+)$`,
 )
 
 // antigravityTruncationNotice is a general note agy 1.6.3 can append to the
@@ -952,6 +954,15 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		return nil, fmt.Errorf("agy executable not found at %q: %w", execPath, err)
 	}
 
+	// A daemon with the warm pool enabled keeps the ACP process alive across
+	// turns (antigravity_warm.go) for built-in agy 1.5.5+ claims the ACP
+	// launch can carry; everything else — older CLIs, custom profiles, and
+	// per-task claims the ACP launch cannot carry (skills, custom args) —
+	// spawns and reaps its own print-mode process below.
+	if b.cfg.WarmPool != nil && antigravityWarmEligible(b.cfg, opts) {
+		return b.executeWarmAntigravity(ctx, execPath, prompt, opts)
+	}
+
 	// Guard against agy's silent no-op on an unrecognised --model: it exits 0
 	// with empty output, which would otherwise surface as a "completed" but
 	// empty task. opts.Model is the single funnel for both agent.model and the
@@ -964,6 +975,36 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			return nil, err
 		}
 	}
+
+	var mcpBinding *SessionMCPBinding
+	if opts.PrepareSessionMCP != nil {
+		binding, err := opts.PrepareSessionMCP(false)
+		if err != nil {
+			return nil, err
+		}
+		mcpBinding = binding
+		opts.McpConfig = binding.McpConfig
+	}
+	envMap, cleanupColdGH, err := prepareFallbackColdManagedGHEnv(b.cfg.Env)
+	if err != nil {
+		releaseSessionMCPBinding(mcpBinding)
+		return nil, err
+	}
+	var cleanupOnce sync.Once
+	cleanupCold := func() {
+		cleanupOnce.Do(func() {
+			if cleanupColdGH != nil {
+				cleanupColdGH()
+			}
+			releaseSessionMCPBinding(mcpBinding)
+		})
+	}
+	keepCleanup := false
+	defer func() {
+		if !keepCleanup {
+			cleanupCold()
+		}
+	}()
 
 	mcpRun, err := b.prepareAntigravityMcp(opts)
 	if err != nil {
@@ -1005,7 +1046,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.Cwd != "" {
 		cmd.Dir = opts.Cwd
 	}
-	cmd.Env = antigravityEnv(buildEnv(b.cfg.Env))
+	cmd.Env = antigravityEnv(buildEnv(envMap))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -1454,7 +1495,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 		session.SupplementReady = func() bool { return runCtx.Err() == nil }
 	}
-	return session, nil
+	keepCleanup = true
+	return wrapSessionCleanup(session, cleanupCold), nil
 }
 
 // antigravityConversationIDRe matches the glog line printmode.go writes when
@@ -1914,7 +1956,7 @@ func antigravityModelError(model string, available []Model) error {
 		ids = append(ids, m.ID)
 	}
 	return fmt.Errorf(
-		"antigravity model %q is not available from `agy models`; pick one of: %s",
+		"antigravity model %q not found in `agy models`; pick one of: %s",
 		model, strings.Join(ids, ", "),
 	)
 }
