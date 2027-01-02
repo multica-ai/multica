@@ -1758,6 +1758,9 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 	t.Run("antigravityWarmCanTagTransient guard matrix", func(t *testing.T) {
 		const notFound = "NOT_FOUND (code 404): Requested entity was not found."
 		const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+		const bareAttemptlessEOF = `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+		const attemptlessEOF = `generating and executing: ` + bareAttemptlessEOF
+		const apiErrEOF = `API error: ` + bareAttemptlessEOF
 		const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
 
 		for _, tc := range []struct {
@@ -1774,7 +1777,16 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 			{name: "404 after tool without session", detail: notFound, toolFinished: true, sawTool: true, sessionID: "", want: false},
 			{name: "eof after tool without session", detail: eof, toolFinished: true, sawTool: true, sessionID: "", want: false},
 			{name: "eof before tool without session", detail: eof, toolFinished: false, sawTool: false, sessionID: "", want: true},
+			{name: "attemptless generating eof after tool with session", detail: attemptlessEOF, toolFinished: true, sawTool: true, sessionID: "ses-1", want: true},
+			{name: "attemptless generating eof after tool without session", detail: attemptlessEOF, toolFinished: true, sawTool: true, sessionID: "", want: false},
+			{name: "attemptless generating eof before tool without session", detail: attemptlessEOF, toolFinished: false, sawTool: false, sessionID: "", want: true},
+			{name: "bare attemptless eof after tool with session", detail: bareAttemptlessEOF, toolFinished: true, sawTool: true, sessionID: "ses-1", want: true},
+			{name: "api error without attempt eof after tool with session", detail: apiErrEOF, toolFinished: true, sawTool: true, sessionID: "ses-1", want: true},
+			{name: "attemptless eof resume rejected suppresses tagging", detail: attemptlessEOF, toolFinished: true, sawTool: true, sessionID: "ses-1", rejected: true, want: false},
 			{name: "local tool EOF excluded", detail: "MCP tool failed: read stdin: EOF", toolFinished: true, sawTool: true, sessionID: "ses-1", want: false},
+			{name: "local tool prefix wrapping request failed excluded", detail: "MCP tool failed: " + bareAttemptlessEOF, toolFinished: true, sawTool: true, sessionID: "ses-1", want: false},
+			{name: "non-googleapis request failed EOF excluded", detail: `request failed: Post "https://mcp.example.com/rpc": unexpected EOF`, toolFinished: true, sawTool: true, sessionID: "ses-1", want: false},
+			{name: "non-transport cause on attemptless request excluded", detail: `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`, toolFinished: true, sawTool: true, sessionID: "ses-1", want: false},
 			{name: "resume rejected suppresses tagging", detail: notFound, toolFinished: true, sawTool: true, sessionID: "ses-1", rejected: true, want: false},
 			{name: "conversation missing never tagged", detail: `conversation "` + cid + `" not found`, toolFinished: true, sawTool: true, sessionID: cid, resumeID: cid, want: false},
 		} {
@@ -1791,10 +1803,21 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 		if got := taskfailure.Classify(formatted); got != taskfailure.ReasonAgentProviderAuthOrAccess {
 			t.Fatalf("Classify(antigravityWarmFormatProviderError oversized EOF+401) = %q, want %q", got, taskfailure.ReasonAgentProviderAuthOrAccess)
 		}
+
+		longAttemptlessEOFWithAuth := attemptlessEOF + " trace=" + strings.Repeat("a", acpMaxErrorLineLen) + " HTTP 401 unauthorized"
+		formattedAttemptless := antigravityWarmFormatProviderError(longAttemptlessEOFWithAuth, true, true, "ses-1", "", false)
+		if strings.HasPrefix(formattedAttemptless, taskfailure.AntigravityTransientFailurePrefix+": ") {
+			t.Fatalf("antigravityWarmFormatProviderError tagged oversized attemptless EOF+401: %q", formattedAttemptless)
+		}
+		if got := taskfailure.Classify(formattedAttemptless); got != taskfailure.ReasonAgentProviderAuthOrAccess {
+			t.Fatalf("Classify(antigravityWarmFormatProviderError oversized attemptless EOF+401) = %q, want %q", got, taskfailure.ReasonAgentProviderAuthOrAccess)
+		}
 	})
 
 	t.Run("antigravityWarmTransientPromptError dual-field matrix", func(t *testing.T) {
 		const bare404 = "NOT_FOUND (code 404): Requested entity was not found."
+		const bareAttemptlessEOF = `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+		const attemptlessEOF = `generating and executing: ` + bareAttemptlessEOF
 		const cid = "87a6d8f2-8523-46fc-8fc9-87e630cbe295"
 
 		for _, tc := range []struct {
@@ -1975,6 +1998,29 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 				wantDetail: bare404 + " (trace=" + strings.Repeat("a", 4000) + " normal-trace-end)",
 				wantReason: taskfailure.ReasonAgentProviderNetwork,
 			},
+			{
+				name:       "internal error wrapper with attemptless generating EOF data",
+				msg:        "Internal error",
+				data:       attemptlessEOF,
+				wantTagged: true,
+				wantDetail: attemptlessEOF,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "attemptless EOF primary with opaque trace data",
+				msg:        bareAttemptlessEOF,
+				data:       "trace-123",
+				wantTagged: true,
+				wantDetail: bareAttemptlessEOF + " (trace-123)",
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "attemptless EOF primary with 4000-a trace + 401 suppresses tag and preserves auth",
+				msg:        bareAttemptlessEOF,
+				data:       "trace=" + strings.Repeat("a", 4000) + " HTTP 401 unauthorized",
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentProviderAuthOrAccess,
+			},
 		} {
 			rpcErr := &acpRPCError{Method: "session/prompt", Code: -32603, Message: tc.msg, Data: tc.data}
 			detail, ok := antigravityWarmTransientPromptError(rpcErr, true, true, "ses-warm-1", tc.resumeID)
@@ -1998,6 +2044,14 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 		const warmTransport404 = "generating and executing: transport error (NotFound, HTTP 404): Requested entity was not found.: NOT_FOUND (code 404): Requested entity was not found."
 		const bare404 = "NOT_FOUND (code 404): Requested entity was not found."
 		const eof = `API error (attempt 3): request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": EOF`
+		const bareAttemptlessEOF = `request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse": unexpected EOF`
+		const attemptlessEOF = `generating and executing: ` + bareAttemptlessEOF
+		const apiErrEOF = `API error: ` + bareAttemptlessEOF
+		escapedAttemptlessEOFBytes, err := json.Marshal(attemptlessEOF)
+		if err != nil {
+			t.Fatal(err)
+		}
+		escapedAttemptlessEOF := string(escapedAttemptlessEOFBytes)
 
 		for _, tc := range []struct {
 			name         string
@@ -2266,6 +2320,62 @@ func TestAntigravityWarmMidTurnProviderErrorClassification(t *testing.T) {
 				rpcErrorJSON: `"error":{"code":-32603,"message":"` + bare404 + `","data":"trace=` + strings.Repeat("a", 4000) + ` normal-trace-end"}`,
 				wantTagged:   true,
 				wantReason:   taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "attemptless generating unexpected EOF log after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     attemptlessEOF,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "bare attemptless unexpected EOF log after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     bareAttemptlessEOF,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "bare attemptless unexpected EOF log before any tool",
+				stepsMode:  "none",
+				logErr:     bareAttemptlessEOF,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "api error without attempt unexpected EOF log after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     apiErrEOF,
+				wantTagged: true,
+				wantReason: taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:         "jsonrpc -32603 attemptless generating unexpected EOF after tool completed",
+				stepsMode:    "completed_tool",
+				rpcErrorJSON: `"error":{"code":-32603,"message":"Internal error","data":` + escapedAttemptlessEOF + `}`,
+				wantTagged:   true,
+				wantReason:   taskfailure.ReasonAgentProviderNetwork,
+			},
+			{
+				name:       "non-googleapis request unexpected EOF after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     `request failed: Post "https://mcp.example.com/rpc": unexpected EOF`,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "local tool prefix wrapping upstream request failed after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     "MCP tool failed: " + bareAttemptlessEOF,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
+			},
+			{
+				name:       "attemptless generating request with non-transport cause after tool completed",
+				stepsMode:  "completed_tool",
+				logErr:     `generating and executing: request failed: Post "https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent": model capacity exhausted`,
+				wantTagged: false,
+				wantReason: taskfailure.ReasonAgentUnknown,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
