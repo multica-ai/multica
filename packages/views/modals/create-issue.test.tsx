@@ -1287,8 +1287,16 @@ describe("CreateIssueModal", () => {
     }
     await user.click(screen.getByRole("button", { name: "Create issue" }));
     await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
-    const body = fromComment ? mutation.mock.calls[0][1].issue : mutation.mock.calls[0][0];
-    expect(body.project_id).toBe(inheritedProject === null ? "explicit-child-project" : undefined);
+    const projectField = expect.objectContaining({
+      project_id: inheritedProject === null ? "explicit-child-project" : undefined,
+    });
+    if (fromComment) {
+      expect(mockCreateCommentSubIssue).toHaveBeenCalledWith(
+        "comment-source", expect.objectContaining({ issue: projectField }),
+      );
+    } else {
+      expect(mockCreateIssue).toHaveBeenCalledWith(projectField);
+    }
   });
 
   it("lets the server resolve inheritance while the parent detail is loading", async () => {
