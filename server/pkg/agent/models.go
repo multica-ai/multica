@@ -972,15 +972,28 @@ func isOpenAIReasoningSeriesID(id string) bool {
 
 // ── Dynamic discovery ──
 
+const (
+	// openCodeModelMetadataTimeout bounds the primary OpenCode discovery
+	// attempt (version probe, v2 loopback server startup, cold-start plugin
+	// wait, and /api/model fetch; or `models --verbose` on 1.x). Sized above
+	// openCodeCatalogPluginWaitTimeout so slow custom-provider cold starts
+	// (#14476) have headroom for startup and snapshot reads, while staying
+	// within modelCacheRefreshTimeout (30s) and leaving room with fallback for
+	// the server's 60s modelListRunningTimeout.
+	openCodeModelMetadataTimeout = 30 * time.Second
+
+	// openCodeModelFallbackTimeout bounds the plain `opencode models` fallback
+	// when metadata discovery yields no models. Newer opencode (1.15+) syncs
+	// its hosted free-model catalog over the network on `opencode models`,
+	// which can take ~6s (see multica-ai/multica#3627).
+	openCodeModelFallbackTimeout = 15 * time.Second
+)
+
 // discoverOpenCodeModels reads model metadata using the installed CLI's contract:
 // the model API on 2.x, and verbose model rows on 1.x. Plain IDs remain a
 // fallback when metadata discovery fails; no reasoning levels are invented.
 func discoverOpenCodeModels(ctx context.Context, runtimeCmd Command) (Catalog, error) {
-	// Newer opencode (1.15+) syncs its hosted free-model catalog over the
-	// network on `opencode models`, which can take ~6s; the previous 5s cap
-	// timed out and returned an empty list, so the runtime showed online but
-	// the model picker was empty. See multica-ai/multica#3627.
-	return discoverOpenCodeModelsWithin(ctx, runtimeCmd, 15*time.Second)
+	return discoverOpenCodeModelsWithin(ctx, runtimeCmd, openCodeModelMetadataTimeout)
 }
 
 func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attemptTimeout time.Duration) (Catalog, error) {
@@ -1012,7 +1025,8 @@ func discoverOpenCodeModelsWithin(ctx context.Context, runtimeCmd Command, attem
 	}
 
 	// A timed-out metadata probe must not expire the plain listing.
-	fallbackCtx, cancelFallback := context.WithTimeout(ctx, attemptTimeout)
+	fallbackTimeout := min(attemptTimeout, openCodeModelFallbackTimeout)
+	fallbackCtx, cancelFallback := context.WithTimeout(ctx, fallbackTimeout)
 	defer cancelFallback()
 	args := []string{"models"}
 	if usesV2 && !parsed.lessThan(openCodeColdCatalogVersion) {

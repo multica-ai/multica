@@ -489,3 +489,289 @@ echo 'p/m'
 		t.Fatalf("canceled discovery started a subprocess or marker check failed: %v", err)
 	}
 }
+
+func TestWaitForOpenCodeCatalogPluginsBudgetAndLifecycle(t *testing.T) {
+	const activePlugins = `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}}]}`
+	const failedServerPlugin = `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}},{"id":"custom","features":{"server":true},"state":{"status":"failed"}}]}`
+
+	t.Run("default wait budget accommodates cold-start custom providers", func(t *testing.T) {
+		var remaining time.Duration
+		var hasDeadline bool
+		ok := waitForOpenCodeCatalogPlugins(t.Context(), func(ctx context.Context, path string) ([]byte, error) {
+			if path != "/api/plugin" {
+				t.Fatalf("unexpected path %q", path)
+			}
+			if deadline, ok := ctx.Deadline(); ok {
+				hasDeadline = true
+				remaining = time.Until(deadline)
+			}
+			return []byte(activePlugins), nil
+		})
+		if !ok {
+			t.Fatal("waitForOpenCodeCatalogPlugins = false, want true")
+		}
+		if !hasDeadline {
+			t.Fatal("plugin poll context has no deadline")
+		}
+		// Custom providers on cold start regularly take 6-12s (#14476); the
+		// old hard-coded 5s budget drops them before activation finishes.
+		if remaining < 15*time.Second {
+			t.Fatalf("plugin wait budget = %v, want at least 15s for cold-start custom providers", remaining)
+		}
+	})
+
+	t.Run("outer deadline leaves headroom for catalog read", func(t *testing.T) {
+		outerCtx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+		defer cancel()
+		outerDeadline, _ := outerCtx.Deadline()
+
+		var pollDeadline time.Time
+		var hasDeadline bool
+		ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+			pollDeadline, hasDeadline = ctx.Deadline()
+			return []byte(activePlugins), nil
+		})
+		if !ok || !hasDeadline {
+			t.Fatalf("waitForOpenCodeCatalogPlugins = %v, hasDeadline = %v", ok, hasDeadline)
+		}
+		if headroom := outerDeadline.Sub(pollDeadline); headroom < 500*time.Millisecond {
+			t.Fatalf("remaining headroom before outer deadline = %v, want >= 500ms so /api/model can still run", headroom)
+		}
+	})
+
+	t.Run("fast path returns immediately when plugins are ready", func(t *testing.T) {
+		var polls int
+		start := time.Now()
+		ok := waitForOpenCodeCatalogPlugins(t.Context(), func(context.Context, string) ([]byte, error) {
+			polls++
+			return []byte(activePlugins), nil
+		})
+		if !ok || polls != 1 {
+			t.Fatalf("ok = %v, polls = %d, want (true, 1)", ok, polls)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("ready plugins took %v, should return immediately", elapsed)
+		}
+	})
+
+	t.Run("delayed activation succeeds once plugins appear", func(t *testing.T) {
+		var polls int
+		ok := waitForOpenCodeCatalogPlugins(t.Context(), func(context.Context, string) ([]byte, error) {
+			polls++
+			if polls < 4 {
+				return []byte(`{"data":[]}`), nil
+			}
+			return []byte(activePlugins), nil
+		})
+		if !ok || polls != 4 {
+			t.Fatalf("ok = %v, polls = %d, want (true, 4)", ok, polls)
+		}
+	})
+
+	t.Run("context cancellation stops waiting immediately", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var polls int
+		start := time.Now()
+		ok := waitForOpenCodeCatalogPlugins(ctx, func(context.Context, string) ([]byte, error) {
+			polls++
+			if polls == 2 {
+				cancel()
+			}
+			return []byte(`{"data":[]}`), nil
+		})
+		if ok {
+			t.Fatal("canceled plugin wait returned true, want false")
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("canceled plugin wait took %v, want immediate return", elapsed)
+		}
+	})
+
+	t.Run("metadata discovery timeout leaves headroom beyond plugin wait", func(t *testing.T) {
+		outerCtx, cancel := context.WithTimeout(t.Context(), openCodeModelMetadataTimeout)
+		defer cancel()
+		outerDeadline, _ := outerCtx.Deadline()
+
+		var pollDeadline time.Time
+		var hasDeadline bool
+		ok := waitForOpenCodeCatalogPlugins(outerCtx, func(ctx context.Context, _ string) ([]byte, error) {
+			pollDeadline, hasDeadline = ctx.Deadline()
+			return []byte(activePlugins), nil
+		})
+		if !ok || !hasDeadline {
+			t.Fatalf("waitForOpenCodeCatalogPlugins = %v, hasDeadline = %v", ok, hasDeadline)
+		}
+		if budget := time.Until(pollDeadline); budget < 15*time.Second {
+			t.Fatalf("plugin wait budget inside metadata timeout = %v, want >= 15s", budget)
+		}
+		if headroom := outerDeadline.Sub(pollDeadline); headroom < openCodeCatalogSnapshotHeadroom {
+			t.Fatalf("headroom beyond plugin wait = %v, want >= %v", headroom, openCodeCatalogSnapshotHeadroom)
+		}
+	})
+
+	t.Run("true timeout returns false when plugins never appear", func(t *testing.T) {
+		origWait := openCodeCatalogPluginWaitTimeout
+		origPoll := openCodeCatalogPluginPollInterval
+		openCodeCatalogPluginWaitTimeout = 60 * time.Millisecond
+		openCodeCatalogPluginPollInterval = 10 * time.Millisecond
+		t.Cleanup(func() {
+			openCodeCatalogPluginWaitTimeout = origWait
+			openCodeCatalogPluginPollInterval = origPoll
+		})
+
+		var polls int
+		start := time.Now()
+		ok := waitForOpenCodeCatalogPlugins(t.Context(), func(context.Context, string) ([]byte, error) {
+			polls++
+			return []byte(`{"data":[]}`), nil
+		})
+		if ok {
+			t.Fatal("plugin wait returned true when /api/plugin stayed empty")
+		}
+		if polls < 2 {
+			t.Fatalf("polls = %d, want repeated polling before timeout", polls)
+		}
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("shortened plugin wait took %v, want prompt timeout", elapsed)
+		}
+	})
+
+	t.Run("failed server plugin returns false immediately", func(t *testing.T) {
+		var polls int
+		start := time.Now()
+		ok := waitForOpenCodeCatalogPlugins(t.Context(), func(context.Context, string) ([]byte, error) {
+			polls++
+			return []byte(failedServerPlugin), nil
+		})
+		if ok || polls != 1 {
+			t.Fatalf("ok = %v, polls = %d, want (false, 1)", ok, polls)
+		}
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("failed server plugin took %v, want immediate return", elapsed)
+		}
+	})
+}
+
+func TestDiscoverOpenCodeV2ColdStartCustomProvider(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	const coldModels = `{"data":[{"providerID":"opencode-go","id":"builtin","variants":[{"id":"high"}]}]}`
+	const readyModels = `{"data":[{"providerID":"opencode-go","id":"builtin","variants":[{"id":"high"}]},{"providerID":"dth","id":"deepseek-v4.1-flash","variants":[{"id":"low"},{"id":"medium"},{"id":"high"}]}]}`
+
+	t.Run("delayed custom provider models and variants are returned as authoritative", func(t *testing.T) {
+		var pluginReads atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/plugin":
+				if pluginReads.Add(1) < 4 {
+					fmt.Fprint(w, `{"data":[]}`)
+					return
+				}
+				fmt.Fprint(w, `{"data":[{"id":"provider","features":{"server":true},"state":{"status":"active"}},{"id":"dth","features":{"server":true},"state":{"status":"active"}}]}`)
+			case "/api/model":
+				if pluginReads.Load() < 4 {
+					fmt.Fprint(w, coldModels)
+					return
+				}
+				fmt.Fprint(w, readyModels)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		fake := filepath.Join(t.TempDir(), "opencode")
+		writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+case "$1" in
+ --version) echo 'opencode v2.7.0' ;;
+ serve)
+  echo '{"url":"%s"}'
+  cat >/dev/null
+  ;;
+ *) exit 1 ;;
+esac
+`, server.URL)))
+
+		catalog, err := ListModels(t.Context(), "opencode", Command{Path: fake})
+		if err != nil {
+			t.Fatalf("ListModels: %v", err)
+		}
+		if !catalog.Verified() {
+			t.Fatalf("expected authoritative catalog after custom provider plugins activated, got %+v", catalog)
+		}
+		if len(catalog.Models) != 2 || catalog.Models[1].ID != "dth/deepseek-v4.1-flash" {
+			t.Fatalf("models = %+v, want builtin + custom provider model", catalog.Models)
+		}
+		wantLevels := []ThinkingLevel{
+			{Value: "low", Label: "Low"},
+			{Value: "medium", Label: "Medium"},
+			{Value: "high", Label: "High"},
+		}
+		if catalog.Models[1].Thinking == nil || !reflect.DeepEqual(catalog.Models[1].Thinking.SupportedLevels, wantLevels) {
+			t.Fatalf("custom model thinking = %+v, want %+v", catalog.Models[1].Thinking, wantLevels)
+		}
+		for _, level := range []string{"low", "medium", "high"} {
+			check, err := CheckThinkingLevelWith(func() (Catalog, error) { return catalog, nil }, "opencode", "dth/deepseek-v4.1-flash", level)
+			if err != nil || !check.Valid {
+				t.Fatalf("thinking level %q rejected: check=%+v, err=%v", level, check, err)
+			}
+		}
+	})
+
+	t.Run("plugin timeout still reads best available snapshot as non-authoritative", func(t *testing.T) {
+		var modelReads atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/plugin":
+				fmt.Fprint(w, `{"data":[]}`)
+			case "/api/model":
+				modelReads.Add(1)
+				fmt.Fprint(w, coldModels)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer server.Close()
+
+		dir := t.TempDir()
+		fallbackMarker := filepath.Join(dir, "plain-fallback")
+		t.Setenv("OPENCODE_TEST_FALLBACK_MARKER", fallbackMarker)
+		fake := filepath.Join(dir, "opencode")
+		writeTestExecutable(t, fake, []byte(fmt.Sprintf(`#!/bin/sh
+case "$1" in
+ --version) echo 'opencode v2.7.0' ;;
+ serve)
+  echo '{"url":"%s"}'
+  cat >/dev/null
+  ;;
+ models)
+  : > "$OPENCODE_TEST_FALLBACK_MARKER"
+  echo 'opencode-go/builtin'
+  ;;
+ *) exit 1 ;;
+esac
+`, server.URL)))
+
+		// Outer deadline tighter than the default plugin wait: plugin polling
+		// must stop with headroom so /api/model still returns the built-in
+		// snapshot marked non-authoritative instead of exhausting metadataCtx.
+		catalog, err := discoverOpenCodeModelsWithin(t.Context(), Command{Path: fake}, 1500*time.Millisecond)
+		if err != nil {
+			t.Fatalf("discoverOpenCodeModelsWithin: %v", err)
+		}
+		if modelReads.Load() == 0 {
+			t.Fatal("/api/model was never read because plugin wait exhausted the outer metadata deadline")
+		}
+		if _, err := os.Stat(fallbackMarker); !os.IsNotExist(err) {
+			t.Fatal("discovery fell back to plain `opencode models` instead of reading /api/model within the metadata budget")
+		}
+		if !catalog.Fallback {
+			t.Fatalf("timed-out plugin wait must remain non-authoritative (#11975): %+v", catalog)
+		}
+		if len(catalog.Models) != 1 || catalog.Models[0].ID != "opencode-go/builtin" || catalog.Models[0].Thinking == nil {
+			t.Fatalf("models = %+v, want built-in snapshot with thinking metadata preserved", catalog.Models)
+		}
+	})
+}
