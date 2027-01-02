@@ -8,10 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
+	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
 func wakeFixture(t *testing.T) (principalFixture, *IssueWakeupService, pgtype.UUID, string) {
@@ -345,4 +348,233 @@ func TestIssueWakeupConcurrentDispatchIsIdempotent(t *testing.T) {
 	if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE context->>'wakeup_id'=$1", util.UUIDToString(w.ID)); n != 1 {
 		t.Fatalf("created %d runs", n)
 	}
+}
+
+func waitForBlockedOnPID(t *testing.T, f principalFixture, blockerPID int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var blocked bool
+		if err := f.Pool.QueryRow(context.Background(),
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1::int = ANY(pg_blocking_pids(pid)))`,
+			blockerPID,
+		).Scan(&blocked); err != nil {
+			t.Fatalf("check pg_blocking_pids: %v", err)
+		}
+		if blocked {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for a session to block on backend pid %d", blockerPID)
+}
+
+func dispatchWakeupRun(t *testing.T, f principalFixture, s *IssueWakeupService, issue pgtype.UUID, in WakeupInput) (db.IssueWakeup, db.AgentTaskQueue) {
+	t.Helper()
+	ctx := context.Background()
+	w := wakeCreate(t, f, s, issue, in)
+	f.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now()-interval '1 second' WHERE id=$1", w.ID)
+	wakeDispatch(t, s, w)
+	got, err := f.q.GetIssueWakeup(ctx, db.GetIssueWakeupParams{ID: w.ID, WorkspaceID: w.WorkspaceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.q.GetAgentTask(ctx, got.LastTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, task
+}
+
+// A wakeup retry inherits the parent's wakeup_id and wakeup_revision, which
+// ClaimAgentTask fences on (disabled_at IS NULL AND revision = wakeup_revision).
+// If the rule was disabled, closed with its issue, or revised while the parent
+// ran, CreateRetryTask must refuse the retry rather than enqueuing an
+// unclaimable queued task, and must serialize with concurrent rule mutations.
+func TestIssueWakeupRetryRequiresActiveRule(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*testing.T, principalFixture, *IssueWakeupService, pgtype.UUID, db.IssueWakeup)
+	}{
+		{
+			name: "disabled rule",
+			mutate: func(t *testing.T, f principalFixture, s *IssueWakeupService, issue pgtype.UUID, w db.IssueWakeup) {
+				if _, err := s.Disable(context.Background(), issue, w.ID, parseTestUUID(t, f.UserID)); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+		{
+			name: "closed issue",
+			mutate: func(t *testing.T, f principalFixture, _ *IssueWakeupService, issue pgtype.UUID, _ db.IssueWakeup) {
+				wakeSetStatus(t, f, issue, "done")
+			},
+		},
+		{
+			name: "edited rule",
+			mutate: func(t *testing.T, f principalFixture, s *IssueWakeupService, issue pgtype.UUID, w db.IssueWakeup) {
+				_, err := s.Save(context.Background(), issue, parseTestUUID(t, f.UserID), pgtype.UUID{}, w.ID, WakeupInput{
+					AgentID: util.UUIDToString(w.AgentID), Kind: "every", IntervalSeconds: 3600, Instruction: "updated",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, issue, agent := wakeFixture(t)
+			ctx := context.Background()
+			w, parent := dispatchWakeupRun(t, f, s, issue, WakeupInput{
+				AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "retry check",
+			})
+			f.Exec(t, "UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1", parent.ID)
+			tc.mutate(t, f, s, issue, w)
+
+			failed, transitioned, err := s.Tasks.FailTaskWithTransition(ctx, parent.ID, protocol.TaskFailRequest{
+				Error:         "daemon shut down while task was in flight",
+				FailureReason: string(taskfailure.ReasonRuntimeRecovery),
+			})
+			if err != nil || !transitioned || failed.Status != "failed" {
+				t.Fatalf("FailTaskWithTransition = (%v, %v, %v), want failed transition", failed, transitioned, err)
+			}
+			if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE parent_task_id=$1", parent.ID); n != 0 {
+				t.Fatalf("stale wakeup rule created %d retry tasks", n)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		in   func(agent string) WakeupInput
+	}{
+		{
+			name: "fired once rule remains retryable",
+			in: func(agent string) WakeupInput {
+				return WakeupInput{AgentID: agent, Kind: "at", AfterSeconds: 1, Instruction: "once retry"}
+			},
+		},
+		{
+			name: "unchanged continuous rule remains retryable",
+			in: func(agent string) WakeupInput {
+				return WakeupInput{AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "every retry"}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, s, issue, agent := wakeFixture(t)
+			ctx := context.Background()
+			_, parent := dispatchWakeupRun(t, f, s, issue, tc.in(agent))
+			f.Exec(t, "UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1", parent.ID)
+
+			_, transitioned, err := s.Tasks.FailTaskWithTransition(ctx, parent.ID, protocol.TaskFailRequest{
+				Error:         "daemon shut down while task was in flight",
+				FailureReason: string(taskfailure.ReasonRuntimeRecovery),
+			})
+			if err != nil || !transitioned {
+				t.Fatalf("FailTaskWithTransition: transitioned=%v err=%v", transitioned, err)
+			}
+
+			var retryID pgtype.UUID
+			if err := f.Pool.QueryRow(ctx, "SELECT id FROM agent_task_queue WHERE parent_task_id=$1", parent.ID).Scan(&retryID); err != nil {
+				t.Fatalf("expected retry task for active rule: %v", err)
+			}
+			var runtimeID pgtype.UUID
+			if err := f.Pool.QueryRow(ctx, "SELECT runtime_id FROM agent WHERE id=$1", agent).Scan(&runtimeID); err != nil {
+				t.Fatal(err)
+			}
+			claimed, err := s.Tasks.ClaimTaskForRuntime(ctx, runtimeID)
+			if err != nil {
+				t.Fatalf("ClaimTaskForRuntime: %v", err)
+			}
+			if claimed == nil || claimed.ID != retryID {
+				t.Fatalf("claimed = %v, want retry %s", claimed, util.UUIDToString(retryID))
+			}
+		})
+	}
+
+	t.Run("disable-before-retry serializes via wakeup lock", func(t *testing.T) {
+		f, s, issue, agent := wakeFixture(t)
+		ctx := context.Background()
+		w, parent := dispatchWakeupRun(t, f, s, issue, WakeupInput{
+			AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "serialize disable first",
+		})
+		f.Exec(t, "UPDATE agent_task_queue SET status='failed',failure_reason='runtime_recovery',completed_at=now() WHERE id=$1", parent.ID)
+
+		disableTx, err := f.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer disableTx.Rollback(ctx)
+		var blockerPID int32
+		if err := disableTx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blockerPID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := disableTx.Exec(ctx, "UPDATE issue_wakeup SET enabled=false,disabled_at=now() WHERE id=$1", w.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		retryErrCh := make(chan error, 1)
+		go func() {
+			_, rerr := f.q.CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: parent.ID})
+			retryErrCh <- rerr
+		}()
+
+		waitForBlockedOnPID(t, f, blockerPID)
+		if err := disableTx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := <-retryErrCh; !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatalf("CreateRetryTask after concurrent disable = %v, want pgx.ErrNoRows", err)
+		}
+		if n := f.Count(t, "SELECT count(*) FROM agent_task_queue WHERE parent_task_id=$1", parent.ID); n != 0 {
+			t.Fatalf("concurrent disable left %d retry rows", n)
+		}
+	})
+
+	t.Run("retry-before-disable serializes and cancels new retry", func(t *testing.T) {
+		f, s, issue, agent := wakeFixture(t)
+		ctx := context.Background()
+		w, parent := dispatchWakeupRun(t, f, s, issue, WakeupInput{
+			AgentID: agent, Kind: "every", IntervalSeconds: 3600, Instruction: "serialize retry first",
+		})
+		f.Exec(t, "UPDATE agent_task_queue SET status='failed',failure_reason='runtime_recovery',completed_at=now() WHERE id=$1", parent.ID)
+
+		retryTx, err := f.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer retryTx.Rollback(ctx)
+		var blockerPID int32
+		if err := retryTx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blockerPID); err != nil {
+			t.Fatal(err)
+		}
+		child, err := f.q.WithTx(retryTx).CreateRetryTask(ctx, db.CreateRetryTaskParams{ID: parent.ID})
+		if err != nil {
+			t.Fatalf("CreateRetryTask in tx: %v", err)
+		}
+
+		disableErrCh := make(chan error, 1)
+		go func() {
+			_, derr := s.Disable(ctx, issue, w.ID, parseTestUUID(t, f.UserID))
+			disableErrCh <- derr
+		}()
+
+		waitForBlockedOnPID(t, f, blockerPID)
+		if err := retryTx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := <-disableErrCh; err != nil {
+			t.Fatalf("Disable: %v", err)
+		}
+		got, err := f.q.GetAgentTask(ctx, child.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != "cancelled" {
+			t.Fatalf("retry committed before Disable has status=%q, want cancelled", got.Status)
+		}
+	})
 }

@@ -1389,6 +1389,7 @@ func TestWakeupJoinedRetryChainRebuiltCappedAtLimit(t *testing.T) {
 	// Total base (1) + 16*2 (32) = 33 entries; attempt 1 keeps trailing 32.
 	ctxJSON, _ := json.Marshal(map[string]any{
 		"wakeup_id":         baseRuleID,
+		"wakeup_revision":   1,
 		"wakeup_base_chain": []string{baseRuleID},
 		"wakeup_joined":     joined,
 		"wakeup_chain":      fullChain[len(fullChain)-32:],
