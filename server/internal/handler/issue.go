@@ -1902,8 +1902,10 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	var access []string
 	if ids := hidden.Param(); ids != nil {
-		where = append(where, hiddenProjectPredicate("i.project_id", addArg(ids)))
+		access = []string{hiddenProjectPredicate("i.project_id", addArg(ids))}
+		where = append(where, access...)
 	}
 	if len(statusCategoriesFilter) > 0 {
 		// Expanded to concrete status keys rather than filtered through
@@ -1939,8 +1941,10 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	if creatorFilter.Valid {
 		where = append(where, fmt.Sprintf("i.creator_id = %s::uuid", addArg(creatorFilter)))
 	}
+	var projectRef string
 	if projectFilter.Valid {
-		where = append(where, fmt.Sprintf("i.project_id = %s::uuid", addArg(projectFilter)))
+		projectRef = addArg(projectFilter)
+		where = append(where, fmt.Sprintf("i.project_id = %s::uuid", projectRef))
 	}
 
 	// Table facets must be part of the server window. Applying them after
@@ -2041,6 +2045,16 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	}
 
 	whereSql := strings.Join(where, " AND ")
+	// A project in manual order with no other filter reads its page from
+	// idx_issue_project_page instead of sorting the whole project. Nothing else
+	// can use that index, so keep this expression identical to the migration's.
+	// With more filters, idx_issue_project_status reads fewer rows. (MUL-12786)
+	pageWhere := whereSql
+	if projectFilter.Valid && sortCol == "position" && len(where) == len(access)+2 {
+		pageWhere = strings.Join(append(access, fmt.Sprintf(
+			"(uuid_send(i.workspace_id) || uuid_send(i.project_id)) = (uuid_send($1::uuid) || uuid_send(%s::uuid))", projectRef,
+		)), " AND ")
+	}
 
 	// Build ORDER BY clause.
 	// Count queries use only filter parameters. Sort-only CASE parameters must
@@ -2087,7 +2101,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 FROM issue i
 WHERE %s
 ORDER BY %s
-LIMIT %s OFFSET %s`, whereSql, orderBy, limitRef, offsetRef)
+LIMIT %s OFFSET %s`, pageWhere, orderBy, limitRef, offsetRef)
 
 	// Get the true total count for pagination awareness.
 	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM issue i WHERE %s`, whereSql)
