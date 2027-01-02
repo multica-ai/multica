@@ -3011,6 +3011,8 @@ describe("unified dynamic-height mention picker and issue runtime groups", () =>
     expect(menu.className).toContain("max-h-[min(420px,var(--suggestion-available-height,420px))]");
     expect(menu.className).toContain("w-[420px]");
     expect(menu.className).toContain("max-w-[calc(100vw-16px)]");
+    expect(menu.className).toContain("in-data-[sheet=true]:w-full");
+    expect(menu.className).toContain("in-data-[sheet=true]:max-w-none");
     expect(document.querySelectorAll('[role="tab"]')).toHaveLength(0);
     expect(screen.queryByText(/Tab Type/i)).not.toBeInTheDocument();
     expect(document.querySelector('[data-slot="mention-search-hint"]')?.textContent).toBe(

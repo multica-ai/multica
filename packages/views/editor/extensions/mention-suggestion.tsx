@@ -1542,7 +1542,7 @@ export const MentionList = forwardRef<MentionListRef, MentionListProps>(
         aria-busy={isRefreshing || undefined}
         className={cn(
           "flex flex-col overflow-hidden rounded-menu border border-floating-border bg-popover shadow-menu",
-          "max-h-[min(420px,var(--suggestion-available-height,420px))] w-[420px] max-w-[calc(100vw-16px)]",
+          "max-h-[min(420px,var(--suggestion-available-height,420px))] w-[420px] max-w-[calc(100vw-16px)] in-data-[sheet=true]:w-full in-data-[sheet=true]:max-w-none",
           hasContextGroups && "shadow-floating",
         )}
       >

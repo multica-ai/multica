@@ -226,6 +226,29 @@ export function createSuggestionPopupRender<
       };
     };
 
+    const revealPopup = (
+      el: HTMLDivElement,
+      side: "top" | "bottom",
+      transformOrigin: string,
+    ) => {
+      el.dataset.side = side;
+      if (entered) return;
+      entered = true;
+      el.style.opacity = "";
+      el.style.pointerEvents = "";
+      el.style.transformOrigin = transformOrigin;
+      if (typeof el.animate === "function" && !prefersReducedMotion()) {
+        const dy = side === "top" ? 4 : -4;
+        el.animate(
+          [
+            { opacity: 0, transform: `translateY(${dy}px) scale(0.97)` },
+            { opacity: 1, transform: "translateY(0) scale(1)" },
+          ],
+          { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
+        );
+      }
+    };
+
     const updatePosition = (
       el: HTMLDivElement,
       clientRect: (() => DOMRect | null) | null | undefined,
@@ -233,6 +256,7 @@ export function createSuggestionPopupRender<
       const doc = el.ownerDocument;
       if (wantsBottomSheet(doc)) {
         applyBottomSheet(el);
+        revealPopup(el, "top", "bottom center");
         return;
       }
       el.dataset.sheet = "false";
@@ -286,27 +310,11 @@ export function createSuggestionPopupRender<
           }),
         ],
       }).then(({ x, y, placement }) => {
-        if (popup !== el) return;
+        if (popup !== el || wantsBottomSheet(el.ownerDocument)) return;
         el.style.left = `${x}px`;
         el.style.top = `${y}px`;
         const side = placement.startsWith("top") ? "top" : "bottom";
-        el.dataset.side = side;
-        if (!entered) {
-          entered = true;
-          el.style.opacity = "";
-          el.style.pointerEvents = "";
-          el.style.transformOrigin = side === "top" ? "bottom left" : "top left";
-          if (typeof el.animate === "function" && !prefersReducedMotion()) {
-            const dy = side === "top" ? 4 : -4;
-            el.animate(
-              [
-                { opacity: 0, transform: `translateY(${dy}px) scale(0.97)` },
-                { opacity: 1, transform: "translateY(0) scale(1)" },
-              ],
-              { duration: UI_MOTION_DURATION.fast * 1000, easing: UI_EASE_OUT_CSS },
-            );
-          }
-        }
+        revealPopup(el, side, side === "top" ? "bottom left" : "top left");
       });
     };
 
@@ -316,8 +324,23 @@ export function createSuggestionPopupRender<
     ) => {
       removeAutoUpdate?.();
       removeAutoUpdate = null;
-      // The sheet anchors to the viewport, not the caret — nothing to track.
-      if (wantsBottomSheet(el.ownerDocument)) return;
+      // The sheet anchors to the viewport, not the caret — listen for resize
+      // to refresh the height budget and switch to caret tracking at >= breakpoint.
+      if (wantsBottomSheet(el.ownerDocument)) {
+        const win = el.ownerDocument.defaultView ?? window;
+        const onResize = () => {
+          if (popup !== el) return;
+          if (!wantsBottomSheet(el.ownerDocument)) {
+            trackPosition(el, clientRect);
+          }
+          updatePosition(el, clientRect);
+        };
+        win.addEventListener("resize", onResize);
+        removeAutoUpdate = () => {
+          win.removeEventListener("resize", onResize);
+        };
+        return;
+      }
       if (!clientRect) return;
       const virtualEl = {
         getBoundingClientRect: () => clientRect() ?? new DOMRect(),
