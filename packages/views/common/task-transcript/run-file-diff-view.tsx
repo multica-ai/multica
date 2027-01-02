@@ -287,7 +287,7 @@ function RunFiles({
     >
       <RotateCw
         aria-hidden
-        className={cn("h-3 w-3", query.isFetching && "animate-spin")}
+        className={cn("h-3 w-3", query.isFetching && "animate-spin motion-reduce:animate-none")}
       />
       {t(($) => $.transcript.net_retry)}
     </Button>
@@ -745,7 +745,7 @@ function FileCard({
     >
       <div
         className={cn(
-          "relative sticky top-8 z-[2] flex items-center gap-1.5 bg-surface px-3 py-2",
+          "relative sticky top-8 z-2 flex items-center gap-1.5 bg-surface px-3 py-2",
           expanded ? "rounded-t-md border-b" : "rounded-md",
         )}
       >
@@ -757,7 +757,7 @@ function FileCard({
           data-testid="run-file-diff-row-rest"
           className="absolute inset-0 z-0 cursor-pointer"
         />
-        <CollapsibleTrigger className="relative z-[1] flex min-w-0 cursor-pointer items-center gap-1.5 text-left">
+        <CollapsibleTrigger className="relative z-1 flex min-w-0 cursor-pointer items-center gap-1.5 text-left">
           <ChevronRight
             aria-hidden
             className={cn("h-3.5 w-3.5 shrink-0", expanded && "rotate-90")}
@@ -785,7 +785,7 @@ function FileCard({
             {shortenTracePath(file.path.replaceAll("\\", "/"))}
           </span>
         </CollapsibleTrigger>
-        <div className="relative z-[1] flex shrink-0 items-center gap-1.5">
+        <div className="relative z-1 flex shrink-0 items-center gap-1.5">
           <CopyPathButton path={copyPath} />
           {openTarget && opener ? (
             <OpenPathButton
@@ -797,7 +797,7 @@ function FileCard({
           ) : null}
         </div>
         {file.insertions !== undefined && file.deletions !== undefined ? (
-          <span className="pointer-events-none relative z-[1] ml-auto flex shrink-0 items-center gap-1.5 pl-2 font-mono text-caption tabular-nums">
+          <span className="pointer-events-none relative z-1 ml-auto flex shrink-0 items-center gap-1.5 pl-2 font-mono text-caption tabular-nums">
             <span className="text-success">+{file.insertions}</span>
             <span className="text-destructive">−{file.deletions}</span>
           </span>
@@ -1071,7 +1071,7 @@ function FileDiffGroupHeader({
       file.insertions !== undefined && file.deletions !== undefined,
   );
   return (
-    <div className="sticky top-0 z-[3] flex min-h-8 flex-wrap items-center gap-2 bg-background px-1.5 pb-1.5 pt-1">
+    <div className="sticky top-0 z-3 flex min-h-8 flex-wrap items-center gap-2 bg-background px-1.5 pb-1.5 pt-1">
       <button
         type="button"
         aria-expanded={!collapsed}
