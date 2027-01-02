@@ -11,6 +11,7 @@ import {
   AGENT_AVAILABILITY_POLL_MS,
   agentListOptions,
   subscribeAgentListPollResync,
+  squadMemberStatusOptions,
   workspaceBySlugOptions,
   workspaceKeys,
 } from "./queries";
@@ -73,6 +74,20 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     ...overrides,
   };
 }
+
+describe("squadMemberStatusOptions", () => {
+  it("isolates personal status by viewer and workspace", () => {
+    const alice = squadMemberStatusOptions("workspace-a", "squad", "alice");
+    expect(alice.queryKey).not.toEqual(
+      squadMemberStatusOptions("workspace-a", "squad", "bob").queryKey,
+    );
+    expect(alice.queryKey).not.toEqual(
+      squadMemberStatusOptions("workspace-b", "squad", "alice").queryKey,
+    );
+    expect(squadMemberStatusOptions("workspace-a", "squad", "").enabled).toBe(false);
+    expect(alice.enabled).toBe(true);
+  });
+});
 
 describe("agentListOptions", () => {
   afterEach(() => {

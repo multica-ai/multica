@@ -36,6 +36,8 @@ Un runtime peut héberger plusieurs agents, et un agent peut mener à bien de no
 
 Les exécutions de suivi sur une même tâche tentent de poursuivre la session précédente de l'agent. Pour relancer une exécution sans cette session et savoir quels fichiers la nouvelle session peut lire, voir [Relancer avec une nouvelle session](/tasks#fresh-rerun).
 
+Un agent en mode fixe utilise le runtime auquel il est lié. En mode intelligent, il utilise un runtime appartenant au membre qui a déclenché l’exécution. Les membres partagent la définition et gardent leurs paramètres d’exécution personnels. Vous pouvez aussi configurer un runtime préféré pour l'espace de travail (avec une option pour le prioriser sur le CLI recommandé de l'agent) dans **Paramètres → Préférences**.
+
 ## Comment un agent participe
 
 - **Prendre en charge une tâche** — définissez l'agent comme assigné ; il démarre dès que l'exécution est mise en file d'attente.

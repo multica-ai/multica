@@ -29,6 +29,7 @@ export function createPathWithParams(
   params: {
     squad?: string | null;
     runtime?: string | null;
+    strategy?: string | null;
     from?: string | null;
     returnTo?: string | null;
   },
@@ -36,6 +37,7 @@ export function createPathWithParams(
   const query = new URLSearchParams();
   if (params.squad) query.set("squad", params.squad);
   if (params.runtime) query.set("runtime", params.runtime);
+  if (params.strategy) query.set("strategy", params.strategy);
   if (params.from) query.set("from", params.from);
   const safeReturn = sanitizeReturnPath(params.returnTo);
   if (safeReturn) query.set("return_to", safeReturn);

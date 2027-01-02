@@ -392,6 +392,9 @@ multica runtime rename <runtime-id> "Office Mac"
 multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
+multica runtime preference get
+multica runtime preference set --runtime-id <runtime-id> --prioritize-over-recommended
+multica runtime preference reset
 ```
 
 If the health endpoint is unavailable while a local process holds the profile lock, `daemon status` reports that condition. JSON output adds `profile_lock_held: true` and keeps the existing `status` value for scripts. In this case, `daemon stop` exits with an error.

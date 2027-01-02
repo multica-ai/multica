@@ -24,6 +24,7 @@ vi.mock("../../layout/app-shell-context", () => ({
   useAppShell: () => ({ v1Enabled: mockV1Enabled.current }),
 }));
 
+vi.mock("@multica/core/auth", () => ({ useAuthStore: () => undefined }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "ws-test" }));
 vi.mock("@multica/core/paths", () => ({ useCurrentWorkspace: () => ({ name: "Acme" }) }));
 

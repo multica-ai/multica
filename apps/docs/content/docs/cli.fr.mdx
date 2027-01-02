@@ -377,6 +377,9 @@ multica runtime rename <runtime-id> "Office Mac"
 multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
+multica runtime preference get
+multica runtime preference set --runtime-id <runtime-id> --prioritize-over-recommended
+multica runtime preference reset
 ```
 
 Si le point de contrôle d’état est indisponible alors qu’un processus local détient le verrou du profil, `daemon status` le signale. La sortie JSON ajoute `profile_lock_held: true` et conserve la valeur existante de `status` pour les scripts. Dans ce cas, `daemon stop` renvoie une erreur.

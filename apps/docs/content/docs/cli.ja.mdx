@@ -377,6 +377,9 @@ multica runtime rename <runtime-id> "Office Mac"
 multica runtime concurrency <runtime-id> 2
 multica runtime usage <runtime-id>
 multica runtime activity <runtime-id>
+multica runtime preference get
+multica runtime preference set --runtime-id <runtime-id> --prioritize-over-recommended
+multica runtime preference reset
 ```
 
 ローカルプロセスがプロファイルロックを保持したままヘルスエンドポイントにアクセスできない場合、`daemon status` にその状態が表示されます。JSON 出力には `profile_lock_held: true` が追加され、スクリプト向けの `status` の値は従来どおりです。この場合、`daemon stop` はエラーで終了します。
