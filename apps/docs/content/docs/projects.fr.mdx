@@ -105,9 +105,11 @@ Ouvrez **Tous les projets** et choisissez **Grille** ou **Tableau** dans le menu
 
 La grille peut afficher les dates de début et d'échéance, la progression et la dernière activité. Triez par ces champs, par nom, statut, priorité ou date de création. La disposition, le regroupement, le tri, les colonnes visibles et les filtres sont enregistrés par utilisateur et espace de travail, et synchronisés entre appareils. Le texte de recherche n'est pas enregistré.
 
-## Projets et tâches
+## Projets et tâches [#projects-and-issues]
 
 Un projet peut contenir un nombre quelconque de tâches ; une tâche appartient à un projet au plus. Créez des tâches directement dans le projet, ou choisissez ou changez le projet depuis les propriétés de la tâche. Dans la section Projets de la barre latérale, vous pouvez aussi faire glisser une tâche sur le bloc d'un autre projet — sa ligne ou n'importe quelle ligne de sa liste de tâches dépliée — pour l'y déposer ; la déposer sur son propre projet ne fait rien.
+
+Les `owner` et `admin` de l'espace de travail peuvent activer **Exiger un projet pour les nouvelles tâches** dans les paramètres de l'espace. Tant que l'option est active, toute nouvelle tâche, qu'elle soit créée dans l'application, par la CLI, par un agent, depuis un canal de discussion ou par un autopilot, doit être rangée dans un projet ; une sous-tâche reprend le projet de sa tâche parente. Retirer une tâche de son projet est aussi refusé ; supprimer un projet laisse toutefois ses tâches hors projet. Les tâches déjà hors projet restent telles quelles : on peut toujours les modifier ou les déplacer dans un projet.
 
 Sur le Web et dans l’application de bureau, le sélecteur affiche d’abord les projets que vous avez récemment choisis ou ouverts, puis les autres par activité récente. Saisissez le nom complet du projet, sans tenir compte des majuscules et des minuscules, puis appuyez sur Entrée pour le sélectionner. L’historique reste sur cet appareil, séparé par compte et par espace de travail. Lors de la création d’une tâche, seul le projet retenu à la validation est enregistré.
 

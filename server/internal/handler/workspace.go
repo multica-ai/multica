@@ -587,6 +587,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
+			if err := validateRequireIssueProjectSetting(incoming); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
 			if err := service.ValidateWorkspaceAutomationSettings(incoming); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
@@ -598,9 +602,15 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 				_ = json.Unmarshal(existing.Settings, &stored)
 			}
 			reconcilePRMergeSettings(stored, incoming)
+			// The single-setting write never sends a cached copy of unrelated settings.
+			if value, ok := incoming[service.WorkspaceSettingRequireIssueProject].(bool); ok && len(incoming) == 1 {
+				params.RequireIssueProject = pgtype.Bool{Bool: value, Valid: true}
+			}
 		}
-		s, _ := json.Marshal(req.Settings)
-		params.Settings = s
+		if !params.RequireIssueProject.Valid {
+			s, _ := json.Marshal(req.Settings)
+			params.Settings = s
+		}
 	}
 	if req.Repos != nil {
 		reposJSON, err := validateAndNormalizeWorkspaceRepos(req.Repos)

@@ -20,6 +20,7 @@ const workspaceRef = vi.hoisted(() => ({
     context: "",
     issue_prefix: "TES",
     repos: [] as { url: string }[],
+    settings: {} as Record<string, unknown>,
   },
 }));
 const membersRef = vi.hoisted(() => ({
@@ -126,6 +127,7 @@ describe("WorkspaceTab — automatic updates", () => {
       context: "",
       issue_prefix: "TES",
       repos: [],
+      settings: {},
     };
     membersRef.current = [{ user_id: "user-1", role: "owner", name: "Ada" }];
     mockUpdateWorkspace.mockImplementation(
@@ -313,6 +315,35 @@ describe("WorkspaceTab — automatic updates", () => {
     expect(textarea).toHaveAttribute("rows", "4");
   });
 
+  it("turns on requiring a project, keeping the other settings", async () => {
+    workspaceRef.current.settings = { github_enabled: false };
+    const user = setupUser();
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", { name: "Require a project on new issues" });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+
+    await waitFor(() =>
+      expect(mockUpdateWorkspace).toHaveBeenCalledWith("workspace-1", {
+        settings: { require_issue_project: true },
+      }),
+    );
+  });
+
+  it("shows members whether a project is required, without letting them change it", () => {
+    workspaceRef.current.settings = { require_issue_project: true };
+    membersRef.current = [
+      { user_id: "user-1", role: "member" },
+      { user_id: "user-2", role: "owner", name: "Grace Hopper" },
+    ];
+    render(<WorkspaceTab />, { wrapper: I18nWrapper });
+
+    const toggle = screen.getByRole("switch", { name: "Require a project on new issues" });
+    expect(toggle).toBeChecked();
+    expect(toggle).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("shows regular members the values read-only, with who to ask", () => {
     membersRef.current = [
       { user_id: "user-1", role: "member" },
@@ -338,6 +369,7 @@ describe("WorkspaceTab — deleting the workspace", () => {
       context: "",
       issue_prefix: "TES",
       repos: [],
+      settings: {},
     };
     membersRef.current = [{ user_id: "user-1", role: "owner", name: "Ada" }];
   });

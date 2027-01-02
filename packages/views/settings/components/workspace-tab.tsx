@@ -7,6 +7,7 @@ import { Textarea } from "@multica/ui/components/ui/textarea";
 import { Button } from "@multica/ui/components/ui/button";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import { Label } from "@multica/ui/components/ui/label";
+import { Switch } from "@multica/ui/components/ui/switch";
 import { Collapsible, CollapsibleContent } from "@multica/ui/components/ui/collapsible";
 import {
   Dialog,
@@ -39,6 +40,10 @@ import {
   workspaceListOptions,
 } from "@multica/core/workspace/queries";
 import { issueKeys } from "@multica/core/issues/queries";
+import {
+  deriveRequireIssueProject,
+  REQUIRE_ISSUE_PROJECT_SETTING,
+} from "@multica/core/workspace/settings";
 import { api, errorCode, WORKSPACE_SUBSCRIPTION_ACTIVE_CODE } from "@multica/core/api";
 import {
   resolvePostAuthDestination,
@@ -164,6 +169,7 @@ export function WorkspaceTab() {
   const [contextExpanded, setContextExpanded] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteTyped, setDeleteTyped] = useState("");
+  const [savingRequireProject, setSavingRequireProject] = useState(false);
 
   const currentMember = members.find((m) => m.user_id === user?.id) ?? null;
   const canManageWorkspace = currentMember?.role === "owner" || currentMember?.role === "admin";
@@ -250,6 +256,27 @@ export function WorkspaceTab() {
     enabled: !!workspace && canManageWorkspace && !!name.trim(),
     isEqual: workspaceDetailsEqual,
   });
+
+  const persistRequireIssueProject = async (next: boolean) => {
+    if (!workspace || !canManageWorkspace || savingRequireProject) return;
+    setSavingRequireProject(true);
+    try {
+      const updated = await api.updateWorkspace(workspace.id, {
+        settings: { [REQUIRE_ISSUE_PROJECT_SETTING]: next },
+      });
+      qc.setQueryData(workspaceKeys.list(), (old: Workspace[] | undefined) =>
+        old?.map((ws) => (ws.id === updated.id ? updated : ws)),
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : t(($) => $.workspace.toast_save_failed),
+      );
+    } finally {
+      setSavingRequireProject(false);
+    }
+  };
 
   const performPrefixSave = async (nextPrefix: string) => {
     if (!workspace) return;
@@ -482,6 +509,19 @@ export function WorkspaceTab() {
                 </Button>
               ) : null}
             </span>
+          </SettingsRow>
+
+          <SettingsRow
+            anchor="require-issue-project"
+            label={t(($) => $.workspace.require_issue_project_label)}
+            description={t(($) => $.workspace.require_issue_project_hint)}
+          >
+            <Switch
+              checked={deriveRequireIssueProject(workspace)}
+              disabled={!canManageWorkspace || savingRequireProject}
+              onCheckedChange={(next) => void persistRequireIssueProject(next)}
+              aria-label={t(($) => $.workspace.require_issue_project_label)}
+            />
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>

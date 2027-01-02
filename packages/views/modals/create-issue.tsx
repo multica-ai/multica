@@ -86,6 +86,7 @@ import { ProjectPicker } from "../projects/components/project-picker";
 import { CreateRunHint } from "../issues/components/create-run-hint";
 import { useStatusLabel } from "../issues/utils/status-label";
 import { useCurrentWorkspace, useWorkspacePaths, issueRouteRef } from "@multica/core/paths";
+import { deriveRequireIssueProject } from "@multica/core/workspace/settings";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useConfigStore } from "@multica/core/config";
 import { useIssueStatuses } from "@multica/core/issue-statuses/hooks";
@@ -222,7 +223,9 @@ export function CreateIssuePanel({
   const { t: tProjects } = useT("projects");
   const router = useNavigation();
   const p = useWorkspacePaths();
-  const workspaceName = useCurrentWorkspace()?.name;
+  const currentWorkspace = useCurrentWorkspace();
+  const workspaceName = currentWorkspace?.name;
+  const requireProject = deriveRequireIssueProject(currentWorkspace);
   const issueAutoTitleSupported = useConfigStore((s) => s.issueAutoTitleSupported);
   const issueAutoTitleLlmEnabled = useConfigStore((s) => s.issueAutoTitleLlmEnabled);
 
@@ -437,11 +440,15 @@ export function CreateIssuePanel({
   };
 
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
+  // The comment creation endpoint uses the source issue as the parent.
+  const projectParentId = (requireProject ? sourcePreview?.source_issue.id : undefined) ?? parentIssueId;
   const { data: parentIssue, isPlaceholderData: loadingParentDetail } = useQuery({
-    ...issueDetailOptions(wsId, parentIssueId ?? ""),
-    enabled: !!parentIssueId,
+    ...issueDetailOptions(wsId, projectParentId ?? ""),
+    enabled: !!projectParentId,
     // Keep the same focus target while the chosen parent's detail loads.
-    placeholderData: typeof parentChoice === "object" ? parentChoice : undefined,
+    placeholderData: typeof parentChoice === "object" && parentChoice.id === projectParentId
+      ? parentChoice
+      : undefined,
   });
   const { data: parentChildren = [] } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
@@ -552,7 +559,8 @@ export function CreateIssuePanel({
     status: visibleFields.includes("status") || status !== "todo" || fieldPickerOpen === "status",
     priority: visibleFields.includes("priority") || priority !== "none" || fieldPickerOpen === "priority",
     labels: visibleFields.includes("labels") || labelIds.length > 0 || fieldPickerOpen === "labels",
-    project: visibleFields.includes("project") || projectId != null || fieldPickerOpen === "project",
+    project:
+      requireProject || visibleFields.includes("project") || projectId != null || fieldPickerOpen === "project",
     due_date: visibleFields.includes("due_date") || dueDate !== null || dueDatePickerOpen,
     start_date: visibleFields.includes("start_date") || startDate !== null || startDatePickerOpen,
   };
@@ -956,6 +964,9 @@ export function CreateIssuePanel({
     },
   });
 
+  // The server can still resolve inheritance while the parent detail is unavailable.
+  const mayInheritProject = projectParentId && (!parentIssue || loadingParentDetail || parentIssue.project_id);
+  const missingProject = requireProject && !projectId && !mayInheritProject;
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
     const trimmedTitle = titleRef.current.trim();
@@ -963,6 +974,10 @@ export function CreateIssuePanel({
     if (!trimmedTitle && (!issueAutoTitleSupported || !trimmedDesc)) {
       if (issueAutoTitleSupported) descEditorRef.current?.focus();
       else titleEditorRef.current?.focus();
+      return;
+    }
+    if (missingProject) {
+      setFieldPickerOpen("project");
       return;
     }
     if (tab) {
@@ -977,7 +992,13 @@ export function CreateIssuePanel({
   const submitting = composer.submitting || tabSubmitting;
 
   const hasSubmittableContent = hasTitle || (issueAutoTitleSupported && hasDescription);
-  const submitState: "submitting" | "uploading" | "missing_content" | "source_unavailable" | "ready" =
+  const submitState:
+    | "submitting"
+    | "uploading"
+    | "missing_content"
+    | "missing_project"
+    | "source_unavailable"
+    | "ready" =
     submitting
       ? "submitting"
       : gate.uploading
@@ -986,7 +1007,9 @@ export function CreateIssuePanel({
           ? "source_unavailable"
           : !hasSubmittableContent
             ? "missing_content"
-            : "ready";
+            : missingProject
+              ? "missing_project"
+              : "ready";
   const submitBusy = submitState === "submitting" || submitState === "uploading";
 
   const titlePlaceholder = issueAutoTitleSupported
@@ -1001,7 +1024,10 @@ export function CreateIssuePanel({
       onClick={handleSubmit}
       disabled={submitBusy}
       aria-disabled={
-        submitState === "missing_content" || submitState === "source_unavailable" || undefined
+        submitState === "missing_content" ||
+        submitState === "missing_project" ||
+        submitState === "source_unavailable" ||
+        undefined
       }
       aria-busy={submitBusy || undefined}
       aria-label={
@@ -1668,13 +1694,15 @@ export function CreateIssuePanel({
               {t(($) => $.create_issue.create_another)}
             </label>
           )}
-          {submitState === "missing_content" ? (
+          {submitState === "missing_content" || submitState === "missing_project" ? (
             <Tooltip>
               <TooltipTrigger render={createButton} />
               <TooltipContent side="top">
-                {issueAutoTitleSupported
-                  ? t(($) => $.create_issue.content_required)
-                  : t(($) => $.create_issue.title_required)}
+                {submitState === "missing_project"
+                  ? t(($) => $.create_issue.project_required)
+                  : issueAutoTitleSupported
+                    ? t(($) => $.create_issue.content_required)
+                    : t(($) => $.create_issue.title_required)}
               </TooltipContent>
             </Tooltip>
           ) : (

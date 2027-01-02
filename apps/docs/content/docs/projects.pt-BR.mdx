@@ -105,9 +105,11 @@ Abra **Todos os projetos** e use o menu de exibição para escolher **Tabela** o
 
 A tabela pode mostrar data de início, data de vencimento, progresso e última atividade. Ordene por esses campos ou por nome, status, prioridade ou data de criação. Layout, agrupamento, ordenação, colunas visíveis e filtros são salvos por usuário e por espaço de trabalho entre dispositivos; o texto de busca não é salvo.
 
-## Projetos e tarefas
+## Projetos e tarefas [#projects-and-issues]
 
 Um projeto pode conter qualquer número de tarefas; uma tarefa pertence a no máximo um projeto. Crie tarefas diretamente dentro do projeto ou escolha e altere o projeto nas propriedades da tarefa. Na seção Projetos da barra lateral, você também pode arrastar uma tarefa para o bloco de outro projeto — sua linha ou qualquer linha da lista de tarefas expandida — para movê-la para lá; soltá-la de volta no próprio projeto não faz nada.
+
+`owner` (Proprietário) e `admin` (Administrador) do espaço de trabalho podem ativar **Exigir um projeto em novas tarefas** nas configurações do espaço. Enquanto estiver ativo, toda nova tarefa, criada no app, pela CLI, por um agente, por um canal de chat ou por um autopilot, precisa ficar em um projeto; uma subtarefa herda o projeto da tarefa pai. Tirar uma tarefa do seu projeto também é recusado; excluir um projeto ainda deixa as tarefas dele sem projeto. As tarefas que já estão fora de um projeto continuam como estão, e ainda podem ser editadas ou movidas para um projeto.
 
 Na Web e no aplicativo para computador, o seletor mostra primeiro os projetos que você selecionou ou abriu recentemente e depois os demais por atividade recente. Digite o nome completo do projeto, sem diferenciar maiúsculas de minúsculas, e pressione Enter para selecioná-lo. O histórico fica neste dispositivo, separado por conta e espaço de trabalho. Ao criar uma tarefa, só o projeto escolhido no envio é registrado.
 

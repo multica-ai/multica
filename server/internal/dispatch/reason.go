@@ -99,6 +99,9 @@ const (
 	// a guest anything outside its projects. The caller already sees the issue,
 	// so the code reveals nothing new about it.
 	ReasonProjectAccessBlocked ReasonCode = "project_access_blocked"
+	// ReasonProjectRequired: the workspace requires a project on new issues
+	// and a create_issue autopilot has none set.
+	ReasonProjectRequired ReasonCode = "project_required"
 	// ReasonQuotaExceeded is a policy-neutral refusal for an exhausted
 	// Cloud-provided autopilot interval.
 	ReasonQuotaExceeded ReasonCode = "quota_exceeded"
