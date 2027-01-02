@@ -189,7 +189,7 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 			"workspace_id": ws, "project_id": projectID, "resource_type": "github_repo",
 			"resource_ref": testutil.Raw(`'{"url": "https://github.com/example/residue"}'::jsonb`),
 		}},
-		{"skill", testutil.Cols{"workspace_id": ws, "name": "residue-skill"}},
+
 		{"squad", testutil.Cols{"workspace_id": ws, "name": "Residue squad", "leader_id": agentID, "creator_id": user}},
 		{"task_token", testutil.Cols{
 			"workspace_id": ws, "token_hash": "residue-" + suffix, "task_id": taskID, "agent_id": agentID,
@@ -205,6 +205,10 @@ func seedEveryWorkspaceFencedTable(t *testing.T, fx *testutil.Fixture) {
 	for _, row := range rows {
 		fx.Insert(t, row.table, row.cols)
 	}
+	skillID := fx.Insert(t, "skill", testutil.Cols{"workspace_id": ws, "name": "residue-skill"})
+	fx.InsertNoID(t, "project_skill", testutil.Cols{
+		"workspace_id": ws, "project_id": projectID, "skill_id": skillID,
+	}, "skill_id = $1", skillID)
 	tokenHash := "residue-" + suffix
 	fx.InsertNoID(t, "lark_binding_token", testutil.Cols{
 		"workspace_id": ws, "token_hash": tokenHash, "installation_id": larkInstallationID,

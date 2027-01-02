@@ -760,7 +760,7 @@ func (s *PluginService) Uninstall(ctx context.Context, installation db.PluginIns
 	if err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "delete plugin skills", Err: err}
 	}
-	if err := queries.DeleteSkillDependents(ctx, skillIDs); err != nil {
+	if err := queries.DeleteSkillDependents(ctx, db.DeleteSkillDependentsParams{WorkspaceID: installation.WorkspaceID, SkillIds: skillIDs}); err != nil {
 		return &PluginError{Kind: PluginErrorUnavailable, Message: "delete plugin skills", Err: err}
 	}
 	if err := queries.DeletePluginInstallation(ctx, installation.ID); err != nil {

@@ -78,3 +78,26 @@ describe("project access API contracts", () => {
     expect(await client.joinPrivateProject("p1")).toEqual(EMPTY_PROJECT);
   });
 });
+
+it("lists only valid project skill summaries and sends idempotent writes", async () => {
+  const skill = { id: "s1", name: "Rules" };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ skills: [skill], can_manage: true }))
+    .mockResolvedValueOnce(Response.json({ skills: [skill], can_manage: "yes" }))
+    .mockResolvedValueOnce(Response.json({ skills: [{}], can_manage: true }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new ApiClient("https://api.example.test");
+  expect(await client.listProjectSkills("p1")).toEqual({
+    skills: [{ ...skill, description: "" }], can_manage: true,
+  });
+  expect((await client.listProjectSkills("p1")).can_manage).toBe(false);
+  expect(await client.listProjectSkills("p1")).toEqual({ skills: [], can_manage: false });
+  await client.setProjectSkill("p1", "s1", true);
+  await client.setProjectSkill("p1", "s1", false);
+  expect(fetchMock.mock.calls.slice(3).map(([url, options]) => [url, options.method])).toEqual([
+    ["https://api.example.test/api/projects/p1/skills/s1", "PUT"],
+    ["https://api.example.test/api/projects/p1/skills/s1", "DELETE"],
+  ]);
+});

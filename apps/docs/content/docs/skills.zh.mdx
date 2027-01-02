@@ -96,6 +96,18 @@ scripts/check.sh
 
 只有有权修改该智能体的成员，才能为它添加、移除或停用 skill。
 
+## 添加到项目 [#project-skills]
+
+在项目概览的「资源」旁展开 **Skills**，选择 **添加 skill**。能看到该项目的工作区所有者、管理员和私有项目的访问权限管理者可以添加或移除工作区 skill。列表只显示你有权查看的 skill。
+
+智能体领取任务时，会合并当前项目、智能体自身和通过 `$` 选中的 skill。同一个 skill 只加载一次。在智能体上停用后，项目不会自动加载它。受限 skill 仍要求运行所代表的人员（包括智能体所有者和任务发起人）都能查看。移动任务或移除绑定会影响之后的运行。项目提供的 skill 发生变化时，下次运行会开启新会话。Qoder Cloud 自行管理 skill。
+
+```bash
+multica project skill add <project-id> --skill <skill-id-or-name>
+multica project skill list <project-id>
+multica project skill remove <project-id> <skill-id>
+```
+
 ## 工作区 skill 和仓库中的 skill
 
 工作区 skill 保存在 Multica 中，适合由团队共同维护，并添加给不同智能体。
@@ -139,7 +151,7 @@ multica skill update <skill-id> --visibility members --visible-to <user-id>
 
 任何工作区成员都可以创建或导入 skill。创建者和工作区 `owner`、`admin` 可以修改或删除它；其他能看到它的成员可以使用，但不能覆盖内容。
 
-删除是永久操作，同时会从所有智能体上移除该 skill。
+删除是永久操作，同时会从所有智能体和项目中移除该 skill。
 
 <Callout type="warning">
 从外部导入的 skill 可能包含脚本、命令或不安全的指令。Multica 不会替你审查、签名或隔离这些内容。导入的内容会原样提供给智能体执行，来源需要可信。

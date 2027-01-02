@@ -1,4 +1,12 @@
 {
+  "skills": {
+    "title": "Skills",
+    "add": "添加 skill",
+    "empty": "这里添加的 skill 仅用于本项目的任务。",
+    "remove": "从项目移除 {{name}}",
+    "load_failed": "无法加载 skill",
+    "save_failed": "无法更新项目的 skill"
+  },
   "lead_reply": "主管有新回复",
   "lead_failed": "主管执行失败",
   "wakeup": {

@@ -96,6 +96,18 @@ scripts/check.sh
 
 只有有權修改該 AI 代理的成員，才能為它新增、移除或停用 skill。
 
+## 新增到專案 [#project-skills]
+
+在專案概覽的「資源」旁展開 **Skills**，選擇 **新增 skill**。能看到專案的工作區擁有者、管理員和私人專案的存取權管理者可新增或移除工作區 skill。清單只顯示你有權查看的 skill。
+
+AI 代理領取任務時，會合併目前專案、AI 代理本身及透過 `$` 選取的 skill。同一個 skill 只載入一次。在 AI 代理上停用後，專案不會自動載入它。受限的 skill 仍要求執行所代表的人員（包括 AI 代理擁有者和任務發起人）都能查看。移動任務或移除繫結會影響後續執行。專案提供的 skill 變更時，下次執行會啟動新對話。Qoder Cloud 自行管理 skill。
+
+```bash
+multica project skill add <project-id> --skill <skill-id-or-name>
+multica project skill list <project-id>
+multica project skill remove <project-id> <skill-id>
+```
+
 ## 工作區 skill 和倉庫中的 skill
 
 工作區 skill 儲存在 Multica 中，適合由團隊共同維護，並新增給不同 AI 代理。
@@ -139,7 +151,7 @@ multica skill update <skill-id> --visibility members --visible-to <user-id>
 
 任何工作區成員都可以建立或匯入 skill。建立者和工作區 `owner`、`admin` 可以修改或刪除它；其他能看到它的成員可以使用，但不能覆蓋內容。
 
-刪除是永久操作，同時會從所有 AI 代理上移除該 skill。
+刪除是永久操作，同時會從所有 AI 代理和專案移除該 skill。
 
 <Callout type="warning">
 從外部匯入的 skill 可能包含指令碼、命令或不安全的指令。Multica 不會替你審查、簽名或隔離這些內容。匯入的內容會原樣提供給 AI 代理執行，來源需要可信。

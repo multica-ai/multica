@@ -85,8 +85,8 @@ func extractEphemeralSkillRequests(
 // without marking unbound ephemeral skills as bound. Every principal the run
 // acts for (agent owner, task originator, etc.) must be a non-guest workspace
 // member who can view a restricted skill before it may be mounted ephemerally.
-func (h *Handler) taskRunSkillViewer(
-	ctx context.Context,
+func taskRunSkillViewer(
+	ctx context.Context, q *db.Queries,
 	workspaceID pgtype.UUID,
 	task db.AgentTaskQueue,
 	agentOwnerID pgtype.UUID,
@@ -97,7 +97,7 @@ func (h *Handler) taskRunSkillViewer(
 		if !p.Valid || slices.ContainsFunc(principals, func(x skillPrincipal) bool { return x.userID == p }) {
 			continue
 		}
-		m, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		m, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
 			UserID:      p,
 			WorkspaceID: workspaceID,
 		})
@@ -183,7 +183,7 @@ func (h *Handler) resolveAuthorizedEphemeralSkills(
 		if runViewerLoaded {
 			return runViewer, nil
 		}
-		v, err := h.taskRunSkillViewer(ctx, workspaceID, task, agentOwnerID)
+		v, err := taskRunSkillViewer(ctx, h.Queries, workspaceID, task, agentOwnerID)
 		if err != nil {
 			return skillViewer{}, err
 		}
@@ -261,20 +261,7 @@ func (h *Handler) attachClaimEphemeralSkills(
 	if resp == nil || resp.Agent == nil || len(candidates) == 0 {
 		return 0, nil
 	}
-	alreadyBound := make(map[string]bool)
-	if useSkillRefs {
-		for _, ref := range resp.Agent.SkillRefs {
-			if ref.Source == skillbundle.SourceWorkspace {
-				alreadyBound[ref.ID] = true
-			}
-		}
-	} else {
-		for _, sk := range resp.Agent.Skills {
-			if sk.Source == "" || sk.Source == skillbundle.SourceWorkspace {
-				alreadyBound[sk.ID] = true
-			}
-		}
-	}
+	alreadyBound := claimedWorkspaceSkills(resp.Agent, useSkillRefs)
 
 	authorized, err := h.resolveAuthorizedEphemeralSkills(ctx, workspaceID, *task, agentOwnerID, candidates, alreadyBound, nil)
 	if err != nil {
@@ -440,4 +427,22 @@ func (h *Handler) resolveTaskEphemeralSkillBundles(
 		"count", len(out),
 	)
 	return out, nil
+}
+
+func claimedWorkspaceSkills(agent *TaskAgentData, useSkillRefs bool) map[string]bool {
+	alreadyBound := make(map[string]bool)
+	if useSkillRefs {
+		for _, ref := range agent.SkillRefs {
+			if ref.Source == skillbundle.SourceWorkspace {
+				alreadyBound[ref.ID] = true
+			}
+		}
+	} else {
+		for _, sk := range agent.Skills {
+			if sk.Source == "" || sk.Source == skillbundle.SourceWorkspace {
+				alreadyBound[sk.ID] = true
+			}
+		}
+	}
+	return alreadyBound
 }

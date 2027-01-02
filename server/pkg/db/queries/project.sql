@@ -119,7 +119,9 @@ DELETE FROM project WHERE id = $1 AND workspace_id = $2;
 -- (MUL-11572): issues and autopilots stay, without a project; resources go.
 -- Runs after LockProjectForDelete, so no write that names the project is in
 -- flight. Each statement uses the index that leads with project_id.
-WITH removed_channel_posts AS (
+WITH removed_skills AS (
+    DELETE FROM project_skill WHERE workspace_id = @workspace_id AND project_id = @project_id
+), removed_channel_posts AS (
     DELETE FROM project_channel_post WHERE project_id = @project_id AND workspace_id = @workspace_id
 ), removed_channel_readers AS (
     DELETE FROM project_channel_reader WHERE project_id = @project_id AND workspace_id = @workspace_id

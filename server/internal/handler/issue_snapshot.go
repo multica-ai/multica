@@ -72,9 +72,10 @@ const (
 // fields, read straight off the issue row — they were never sourced from here,
 // so dropping status from the comparison did not affect them.
 type issueStateSnapshot struct {
-	Version           int    `json:"v"`
-	TitleSHA256       string `json:"title_sha256"`
-	DescriptionSHA256 string `json:"description_sha256"`
+	ProjectSkills     []projectSkillGrant `json:"project_skills,omitempty"`
+	Version           int                 `json:"v"`
+	TitleSHA256       string              `json:"title_sha256"`
+	DescriptionSHA256 string              `json:"description_sha256"`
 }
 
 func sha256Hex(s string) string {

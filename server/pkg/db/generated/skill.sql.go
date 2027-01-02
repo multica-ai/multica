@@ -175,19 +175,26 @@ func (q *Queries) DeleteSkill(ctx context.Context, arg DeleteSkillParams) error 
 }
 
 const deleteSkillDependents = `-- name: DeleteSkillDependents :exec
-WITH deleted_files AS (
+WITH deleted_project_skills AS (
+    DELETE FROM project_skill WHERE workspace_id = $2 AND skill_id = ANY($1::uuid[])
+), deleted_files AS (
     DELETE FROM skill_file WHERE skill_file.skill_id = ANY($1::uuid[])
 )
 DELETE FROM agent_skill WHERE agent_skill.skill_id = ANY($1::uuid[])
 `
+
+type DeleteSkillDependentsParams struct {
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+}
 
 // Replaces the ON DELETE CASCADE of skill_file.skill_id and agent_skill.skill_id
 // (MUL-11572). Run it after the skills are deleted, as its own statement:
 // the delete waits for a write that locked a skill (AddAgentSkill, or the
 // skill row lock every file write takes first), and only a later statement
 // sees what that write committed.
-func (q *Queries) DeleteSkillDependents(ctx context.Context, skillIds []pgtype.UUID) error {
-	_, err := q.db.Exec(ctx, deleteSkillDependents, skillIds)
+func (q *Queries) DeleteSkillDependents(ctx context.Context, arg DeleteSkillDependentsParams) error {
+	_, err := q.db.Exec(ctx, deleteSkillDependents, arg.SkillIds, arg.WorkspaceID)
 	return err
 }
 

@@ -96,6 +96,18 @@ Select the skill from the `$` menu so the message includes its link. Typing the 
 
 Only members who can modify the agent can add, remove, or disable its skills.
 
+## Attach a skill to a project [#project-skills]
+
+In the project overview, open **Skills** next to Resources and choose **Add skill**. Workspace owners and admins who can see the project, and the person who manages access to a private project, can attach or remove a workspace skill. You only see skills you can view.
+
+When an agent picks up an issue, it gets the current project’s skills alongside its own skills and any selected with `$`. The same skill loads once. Disabling it on the agent prevents automatic attachment. A restricted skill still requires access for the run’s principals, including the agent owner and the person who initiated the work. Moving the issue or removing a binding changes future runs. If the project skills change, the next run starts a new conversation. Qoder Cloud manages its own skills.
+
+```bash
+multica project skill add <project-id> --skill <skill-id-or-name>
+multica project skill list <project-id>
+multica project skill remove <project-id> <skill-id>
+```
+
 ## Workspace skills and repository skills
 
 Workspace skills are stored in Multica — a fit for skills the team maintains together and adds to different agents.
@@ -139,7 +151,7 @@ Access decides who can find and open a skill, not what an agent says about it. A
 
 Any workspace member can create or import a skill. The creator and workspace `owner`s and `admin`s can modify or delete it; other members who can see it can use it, but cannot overwrite its content.
 
-Deletion is permanent and removes the skill from all agents at the same time.
+Deleting a skill permanently removes it from all agents and projects.
 
 <Callout type="warning">
 Skills imported from external sources may contain scripts, commands, or unsafe instructions. Multica does not review, sign, or sandbox them for you. Imported content is handed to agents as-is, so the source needs to be trusted.

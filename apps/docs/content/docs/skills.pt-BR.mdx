@@ -96,6 +96,18 @@ Escolha a skill no menu `$` para inserir o link na mensagem. Digitar apenas o no
 
 Apenas membros com permissão para modificar o agente podem adicionar, remover ou desativar suas skills.
 
+## Anexar uma skill a um projeto [#project-skills]
+
+Na visão geral do projeto, abra **Skills** ao lado dos recursos e escolha **Adicionar skill**. Proprietários e administradores do espaço com acesso ao projeto e quem gerencia o acesso a um projeto privado podem adicionar e remover skills. A lista mostra apenas as skills que você pode ver.
+
+Ao assumir uma tarefa, o agente carrega as skills do projeto atual, as próprias e as selecionadas com `$`, sem duplicatas. Desativar uma skill no agente impede a inclusão automática. Todos os responsáveis pela execução, incluindo o proprietário do agente e o solicitante, precisam de acesso às skills restritas. Mover a tarefa ou remover o vínculo afeta as próximas execuções. Se as skills do projeto mudarem, a próxima execução inicia uma conversa nova. O Qoder Cloud gerencia suas próprias skills.
+
+```bash
+multica project skill add <project-id> --skill <skill-id-or-name>
+multica project skill list <project-id>
+multica project skill remove <project-id> <skill-id>
+```
+
 ## Skills do espaço de trabalho e skills do repositório
 
 Skills do espaço de trabalho ficam armazenadas no Multica — ideais para skills que a equipe mantém em conjunto e adiciona a diferentes agentes.
@@ -139,7 +151,7 @@ O Acesso decide quem pode encontrar e abrir uma skill, não o que um agente diz 
 
 Qualquer membro do espaço de trabalho pode criar ou importar uma skill. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros que podem vê-la podem usá-la, mas não sobrescrever seu conteúdo.
 
-A exclusão é permanente e remove a skill de todos os agentes ao mesmo tempo.
+A exclusão é permanente e remove a skill de todos os agentes e projetos.
 
 <Callout type="warning">
 Skills importadas de fontes externas podem conter scripts, comandos ou instruções inseguras. O Multica não revisa, assina nem executa essas skills em sandbox para você. O conteúdo importado é entregue aos agentes como está, portanto a origem precisa ser confiável.

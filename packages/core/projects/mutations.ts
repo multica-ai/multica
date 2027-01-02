@@ -12,6 +12,15 @@ import { clearIssueSurfaceViewState } from "../issues/stores/surface-view-store"
 import { issueScopeKey } from "../issues/surface/scope";
 import type { ChatMessage, ChatMessagesPage, Project, ProjectCheckinStatus, CreateProjectRequest, UpdateProjectRequest, ListProjectsResponse } from "../types";
 
+export function useSetProjectSkill(wsId: string, projectId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, attached }: { id: string; attached: boolean }) =>
+      api.setProjectSkill(projectId, id, attached),
+    onSettled: () => qc.invalidateQueries({ queryKey: projectKeys.skills(wsId, projectId) }),
+  });
+}
+
 export function useCreateProject() {
   const qc = useQueryClient();
   const wsId = useWorkspaceId();

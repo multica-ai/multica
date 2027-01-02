@@ -104,3 +104,40 @@ func TestSkillBodyStripsOnlyFrontmatter(t *testing.T) {
 		}
 	}
 }
+
+func TestReuseReplacesProjectSkillsWithoutOverwritingResident(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	for _, provider := range []string{"claude", "codex", "amp"} {
+		t.Run(provider, func(t *testing.T) {
+			root := t.TempDir()
+			resident := SkillContextForEnv{ID: "resident", Name: "Review", Content: "always present"}
+			task := TaskContextForEnv{IssueID: "issue", AgentSkills: []SkillContextForEnv{
+				resident, {ID: "project", Name: "Review", Content: "first project"},
+				{ID: "explicit", Name: "review", Content: "one turn", Ephemeral: true},
+			}}
+			env, err := Prepare(PrepareParams{WorkspacesRoot: root, WorkspaceID: "workspace", TaskID: "task-project-skills", Provider: provider, Task: task}, testLogger())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range task.AgentSkills {
+				body, err := os.ReadFile(filepath.Join(env.SkillDirectories[s.ID], "SKILL.md"))
+				if err != nil || !strings.Contains(string(body), s.Content) {
+					t.Fatalf("skill %s: %s %v", s.ID, body, err)
+				}
+			}
+			before := env.SkillDirectories
+			task.AgentSkills = []SkillContextForEnv{resident, {ID: "second", Name: "Tests", Content: "second project"}}
+			reused := Reuse(ReuseParams{WorkspacesRoot: root, WorkDir: env.WorkDir, Provider: provider, Task: task}, testLogger())
+			if reused == nil || reused.SkillDirectories["second"] == "" || reused.SkillDirectories["resident"] != before["resident"] {
+				t.Fatal("reuse lost the current skills")
+			}
+			for _, id := range []string{"project", "explicit"} {
+				if _, err := os.Stat(before[id]); !os.IsNotExist(err) {
+					t.Fatalf("%s directory survived reuse: %v", id, err)
+				}
+			}
+		})
+	}
+}

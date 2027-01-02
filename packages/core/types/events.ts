@@ -84,6 +84,7 @@ export type WSEventType =
   | "project:updated"
   | "project:deleted"
   | "project:members_changed"
+  | "project:skills_changed"
   | "project:access_revoked"
   | "project_resource:created"
   | "project_resource:updated"
@@ -825,6 +826,7 @@ export interface WSEventPayloadMap {
   "project:updated": ProjectUpdatedPayload;
   "project:deleted": ProjectDeletedPayload;
   "project:members_changed": ProjectMembersChangedPayload;
+  "project:skills_changed": { project_id: string };
   "project:access_revoked": ProjectAccessRevokedPayload;
   "project_resource:created": ProjectResourceCreatedPayload;
   "project_resource:updated": ProjectResourceUpdatedPayload;

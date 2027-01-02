@@ -105,6 +105,7 @@ deleted_member AS (DELETE FROM member WHERE workspace_id IN (SELECT id FROM doom
 deleted_notification_preference AS (DELETE FROM notification_preference WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_pinned_item AS (DELETE FROM pinned_item WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project AS (DELETE FROM project WHERE workspace_id IN (SELECT id FROM doomed)),
+deleted_project_skill AS (DELETE FROM project_skill WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_project_resource AS (DELETE FROM project_resource WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_skill AS (DELETE FROM skill WHERE workspace_id IN (SELECT id FROM doomed)),
 deleted_skill_file AS (

@@ -95,7 +95,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
 - **[使い慣れたエージェント CLI](#対応するエージェント-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode など。
 - **[チームメイトとしてのエージェント](https://multica.ai/docs/ja/agents) →** 名前を付けてランタイムを選ぶと、ほかのメンバーと同じようにボードに現れます。
 - **[スクワッド](https://multica.ai/docs/ja/squads) →** エージェントと人を 1 つのチームにまとめ、リーダーが仕事を振り分けます。
-- **[スキル](https://multica.ai/docs/ja/skills) →** 解決した問題を、すべてのエージェントが再利用できるプレイブックにします。
+- **[スキル](https://multica.ai/docs/ja/skills) →** 手順を複数のエージェントで再利用したり、特定のプロジェクトのタスクだけに適用したりできます。
 - **[自分のランタイム](https://multica.ai/docs/ja/daemon-runtimes) →** デーモンは手元のパソコンやサーバーで開発ツールを実行します。Multica に送信される実行ログには、コードの一部が含まれることがあります。
 
 ## 仕事を引き渡す。

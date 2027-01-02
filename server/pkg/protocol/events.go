@@ -125,6 +125,7 @@ const (
 	// EventProjectMembersChanged carries {project_id}: a private project's
 	// member list changed (MUL-8472).
 	EventProjectMembersChanged = "project:members_changed"
+	EventProjectSkillsChanged  = "project:skills_changed"
 
 	// EventProjectAccessRevoked carries {project_id} to one member who can no
 	// longer see that project. The project's own events stop reaching them, so

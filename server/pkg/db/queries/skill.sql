@@ -158,7 +158,9 @@ DELETE FROM skill_file WHERE skill_id = $1;
 -- the delete waits for a write that locked a skill (AddAgentSkill, or the
 -- skill row lock every file write takes first), and only a later statement
 -- sees what that write committed.
-WITH deleted_files AS (
+WITH deleted_project_skills AS (
+    DELETE FROM project_skill WHERE workspace_id = @workspace_id AND skill_id = ANY(@skill_ids::uuid[])
+), deleted_files AS (
     DELETE FROM skill_file WHERE skill_file.skill_id = ANY(@skill_ids::uuid[])
 )
 DELETE FROM agent_skill WHERE agent_skill.skill_id = ANY(@skill_ids::uuid[]);

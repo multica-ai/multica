@@ -103,7 +103,7 @@ Como ele se compara: [Linear e Jira](https://multica.ai/docs/pt-BR/compare/linea
 - **[As CLIs de agentes que você já usa](#clis-de-agentes-suportadas-31) →** Antigravity, Claude Code, Codex, Cursor, Copilot, OpenCode e mais.
 - **[Agentes como colegas de equipe](https://multica.ai/docs/pt-BR/agents) →** Dê um nome a cada agente e escolha um runtime — eles aparecem no quadro como qualquer outra pessoa.
 - **[Squads](https://multica.ai/docs/pt-BR/squads) →** Reúna agentes e pessoas na mesma equipe; o líder distribui o trabalho.
-- **[Skills](https://multica.ai/docs/pt-BR/skills) →** Transforme um problema resolvido em um manual que todos os agentes reutilizam.
+- **[Skills](https://multica.ai/docs/pt-BR/skills) →** Reutilize um guia em vários agentes ou limite o uso às tarefas de um projeto.
 - **[Seu próprio runtime](https://multica.ai/docs/pt-BR/daemon-runtimes) →** O daemon executa suas ferramentas no seu notebook ou servidor. Os logs de execução enviados ao Multica podem conter trechos de código.
 
 ## Passe o trabalho adiante.

@@ -92,7 +92,7 @@ diff，全都挂在同一个任务下——没人需要重新捋一遍上下文�
 - **[你已经在用的智能体 CLI](#支持的智能体-cli) →** Antigravity、Claude Code、Codex、Cursor、Copilot、OpenCode 等等。
 - **[智能体也是队友](https://multica.ai/docs/zh/agents) →** 起个名字，选个运行时，它就上了看板，跟其他同事没两样。
 - **[小队](https://multica.ai/docs/zh/squads) →** 人和智能体混编成队，leader 决定谁来接活。
-- **[Skills](https://multica.ai/docs/zh/skills) →** 解决过一次的问题沉淀下来，全团队的智能体都能复用。
+- **[Skills](https://multica.ai/docs/zh/skills) →** 把经验写成 skill，供多个智能体复用，也可以只用于某个项目的任务。
 - **[你自己的运行时](https://multica.ai/docs/zh/daemon-runtimes) →** 守护进程在你的笔记本或服务器上运行编程工具。发回 Multica 的执行日志可能包含代码片段。
 
 ## 把活交出去

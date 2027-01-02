@@ -1,4 +1,12 @@
 {
+  "skills": {
+    "title": "Skills",
+    "add": "新增 skill",
+    "empty": "在這裡新增的 skill 僅用於此專案的任務。",
+    "remove": "從專案移除 {{name}}",
+    "load_failed": "無法載入 skill",
+    "save_failed": "無法更新專案的 skill"
+  },
   "lead_reply": "主管有新回覆",
   "lead_failed": "主管執行失敗",
   "wakeup": {

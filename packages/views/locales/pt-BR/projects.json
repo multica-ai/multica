@@ -1,4 +1,12 @@
 {
+  "skills": {
+    "title": "Skills",
+    "add": "Adicionar skill",
+    "empty": "As skills adicionadas aqui se aplicam às tarefas deste projeto.",
+    "remove": "Remover {{name}} do projeto",
+    "load_failed": "Não foi possível carregar as skills",
+    "save_failed": "Não foi possível atualizar as skills do projeto"
+  },
   "lead_reply": "Nova resposta do líder",
   "lead_failed": "Falha na execução do líder",
   "wakeup": {
