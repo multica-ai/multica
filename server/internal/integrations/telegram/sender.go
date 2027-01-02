@@ -52,7 +52,8 @@ const (
 // maxMessageUnits caps the Markdown of one outbound message, counting astral
 // characters (such as emoji) correctly. A rich message has room for more, but
 // the plain text fallback is a sendMessage, which Telegram hard-caps at
-// maxPlainUnits UTF-16 code units. A repeated table header goes on top of it.
+// maxPlainUnits UTF-16 code units. A repeated table header or opening line of a
+// code block goes on top of it.
 const (
 	maxMessageUnits = 3500
 	maxPlainUnits   = 4096
@@ -145,7 +146,7 @@ func parseMessageRef(ref string) int64 {
 // chunkMessage splits text into <=maxUnits UTF-16 code-unit pieces on rune
 // boundaries, preferring newline breaks so code blocks and paragraphs split
 // cleanly. A table that has to be split repeats its header in the next piece,
-// on top of maxUnits.
+// and a code block its opening line, on top of maxUnits.
 func chunkMessage(text string, maxUnits int) []string {
 	spans := chunkSpans(text, maxUnits)
 	chunks := make([]string, len(spans))
@@ -160,8 +161,9 @@ type textRange struct{ start, end int }
 // textSpan is a piece of the text chunkSpans split.
 type textSpan struct {
 	textRange
-	// head is the header of the table the piece continues, to put in front of
-	// it. row then opens the row it starts in the middle of.
+	// head is the header of the table or the opening line of the code block the
+	// piece continues, to put in front of it. row then opens the line it starts
+	// in the middle of.
 	head textRange
 	row  string
 }
@@ -172,9 +174,9 @@ func chunkSpans(text string, maxUnits int) []textSpan {
 	if maxUnits <= 0 || utf16Units(text) <= maxUnits {
 		return []textSpan{{textRange: textRange{0, len(text)}}}
 	}
-	tables := tableSpans(text)
+	tables, code := blockSpans(text)
 	var spans []textSpan
-	var last tableCut
+	var last textCut
 	for offset := 0; offset < len(text); offset = last.next {
 		rest := text[offset:]
 		n, end, lastNewline := 0, 0, -1
@@ -202,8 +204,10 @@ func chunkSpans(text string, maxUnits int) []textSpan {
 			end = lastNewline + 1
 		}
 		span := textSpan{head: last.head, row: last.row}
-		last = cutTable(text, tables, offset, offset+lastNewline+1, offset+end)
-		span.textRange = textRange{offset, offset + len(strings.TrimRight(text[offset:last.end], "\n"))}
+		start := offset + last.skip
+		last = cutCode(text, code, start, cutTable(text, tables, start, offset+lastNewline+1, offset+end))
+		end = offset + len(strings.TrimRight(text[offset:last.end], "\n"))
+		span.textRange = textRange{min(start, end), end}
 		spans = append(spans, span)
 	}
 	return spans
