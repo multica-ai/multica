@@ -489,8 +489,8 @@ describe("useTabPresentation — restored issue tabs", () => {
     expect(result.current.title).toBe("Saved");
   });
 
-  it("waits for the workspace before starting requests", async () => {
-    ws.current = null;
+  it.each([null, { id: "ws2", slug: "other" }])("waits for the tab's workspace before fetching (current %j)", async (current) => {
+    ws.current = current;
     const { result, rerender } = renderHook(
       () => useTabPresentation(`/acme/issues/${issue.id}`, "Saved", { fetch: true }), { wrapper },
     );

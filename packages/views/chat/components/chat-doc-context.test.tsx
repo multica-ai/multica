@@ -4,10 +4,27 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@multica/core/api/errors";
 import { docDetailOptions } from "@multica/core/docs";
+import { WorkspaceSlugProvider } from "@multica/core/paths";
 import { parseCurrentContextRoute, useChatContextItems } from "./use-chat-context-items";
 
 const route = vi.hoisted(() => ({ pathname: "", searchParams: new URLSearchParams() }));
 vi.mock("../../navigation", () => ({ useNavigation: () => route }));
+
+it("does not request an incoming Inbox row in the outgoing workspace", () => {
+  const client = new QueryClient();
+  route.pathname = "/other/inbox";
+  route.searchParams = new URLSearchParams("issue=other-issue");
+  const { result } = renderHook(() => useChatContextItems("ws", false), {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <WorkspaceSlugProvider slug="ws">{children}</WorkspaceSlugProvider>
+      </QueryClientProvider>
+    ),
+  });
+  expect(result.current).toEqual([]);
+  expect(client.isFetching()).toBe(0);
+  route.searchParams = new URLSearchParams();
+});
 
 describe("document page context", () => {
   it.each([

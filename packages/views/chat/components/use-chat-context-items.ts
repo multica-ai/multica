@@ -7,6 +7,7 @@ import { ApiError } from "@multica/core/api/errors";
 import { selectRecentContexts, useRecentContextStore, type RecentContextEntry } from "@multica/core/chat";
 import { docDetailOptions } from "@multica/core/docs";
 import { issueDetailOptions } from "@multica/core/issues/queries";
+import { useWorkspaceSlug } from "@multica/core/paths";
 import { projectDetailOptions } from "@multica/core/projects/queries";
 import type { Issue, Project } from "@multica/core/types";
 import type { MentionItem } from "../../editor/extensions/mention-suggestion";
@@ -108,7 +109,12 @@ const refusedReads = new WeakMap<Query, number>();
 
 export function useChatContextItems(wsId: string, loadRecent: boolean): MentionItem[] {
   const { pathname, searchParams } = useNavigation();
-  const currentRoute = parseCurrentContextRoute(pathname, searchParams);
+  // Desktop publishes the incoming notification URL before the outgoing
+  // workspace unmounts. Never fetch its row using the old workspace header.
+  const slug = useWorkspaceSlug();
+  const currentRoute = slug && !pathname.startsWith(`/${slug}/`)
+    ? null
+    : parseCurrentContextRoute(pathname, searchParams);
   const recentEntries = useRecentContextStore(selectRecentContexts(wsId));
   const visibleRecentEntries = useMemo(
     () => recentEntries.slice(0, MAX_RECENT_MENTION_ITEMS),

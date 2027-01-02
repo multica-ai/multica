@@ -948,6 +948,9 @@ export const useTabStore = create<TabStore>()(
                   [slug]: nextGroup,
                 },
               });
+              // Tabs dedupe by view. A notification also names a row,
+              // which must win over the reused Inbox tab's previous selection.
+              if (inboxSelectionKeyForUrl(clean)) get().navigateActiveSession(clean);
               return;
             }
             const tab = makeSession(clean, "Issues");
