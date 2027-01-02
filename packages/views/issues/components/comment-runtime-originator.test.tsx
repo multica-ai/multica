@@ -62,6 +62,26 @@ describe("useCommentRuntimeOriginator", () => {
     expect(sourceTaskIds).toBeUndefined();
   });
 
+  it("routes undispatched viewer-owned current-task rows via requester override", () => {
+    const { result } = renderHook(() => useCommentRuntimeOriginator());
+    const undispatchedSelfPick: MentionItem = {
+      id: "agent-studio",
+      label: "Studio Helper",
+      type: "agent",
+      group: "issue_runtime",
+      agentRuntimeGroup: "issue",
+      runtimeOriginatorMode: "requester",
+    };
+    routing_select(result, currentTaskPick);
+    routing_select(result, undispatchedSelfPick);
+    const [requesterIds, sourceTaskIds] = routing_select_then_args(
+      result,
+      "[@Studio Helper](mention://agent/agent-studio) go",
+    );
+    expect(requesterIds).toEqual(["agent-studio"]);
+    expect(sourceTaskIds).toBeUndefined();
+  });
+
   it("drops the pick once the mention leaves the draft", () => {
     const { result } = renderHook(() => useCommentRuntimeOriginator());
     routing_select(result, currentTaskPick);

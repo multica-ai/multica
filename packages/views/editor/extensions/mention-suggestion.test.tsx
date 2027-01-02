@@ -239,6 +239,231 @@ describe("runtime-aware mention items", () => {
       { agentRuntimeGroup: "requester", runtimeId: "mine", runtimeModelLabel: "viewer-model", disabledReason: undefined },
     ]);
   });
+
+  it("shows one current-task row per user for smart agents and prioritizes execution_member_user_id", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [
+      { user_id: "u1", name: "Alice Chen", role: "member" },
+      { user_id: "u2", name: "Bob Rivera", role: "member" },
+      { user_id: "u3", name: "Carol Wu", role: "member" },
+    ]);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [{
+      id: "agent-smart",
+      name: "Reviewer",
+      share_runtime: false,
+      runtime_id: "",
+      cli: "codex",
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace" }],
+      runtime_config_summary: { current: { runtime_id: "rt-alice", model: "gpt-5.4" } },
+    }]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), [
+      { id: "rt-alice", name: "Codex (Alice)", provider: "codex", owner_id: "u1", status: "online" },
+    ]);
+    qc.setQueryData(issueKeys.tasks("issue-multi"), [
+      {
+        id: "task-bob-foreign",
+        agent_id: "agent-smart",
+        runtime_id: "rt-bob",
+        runtime_owner_id: "u2",
+        runtime_provider: "claude",
+        effective_model: "claude-sonnet-4-6",
+        originator_user_id: "u3",
+        dispatched_at: "2026-02-02T00:00:00Z",
+        created_at: "2026-02-02T00:00:00Z",
+      },
+      {
+        id: "task-carol-exec",
+        agent_id: "agent-smart",
+        runtime_id: "rt-alice",
+        runtime_owner_id: "u1",
+        execution_member_user_id: "u3",
+        runtime_provider: "codex",
+        effective_model: "gpt-5.4",
+        originator_user_id: "u2",
+        dispatched_at: "2026-02-01T00:00:00Z",
+        created_at: "2026-02-01T00:00:00Z",
+      },
+    ]);
+
+    const config = createMentionSuggestion(qc, { runtimeMentionIssueId: "issue-multi" });
+    const built = (config.items!(itemArgs("reviewer")) as MentionItem[]).filter(
+      (item) => item.id === "agent-smart",
+    );
+    const issueRows = built.filter((item) => item.agentRuntimeGroup === "issue");
+    expect(issueRows).toHaveLength(2);
+    expect(issueRows).toMatchObject([
+      {
+        runtimeId: "rt-bob",
+        runtimeOwnerUserId: "u2",
+        ownerLabel: "Bob Rivera",
+        sourceTaskId: "task-bob-foreign",
+        runtimeOriginatorMode: "sticky",
+      },
+      {
+        runtimeId: "rt-alice",
+        runtimeOwnerUserId: "u3",
+        ownerLabel: "Carol Wu",
+        sourceTaskId: "task-carol-exec",
+        runtimeOriginatorMode: "sticky",
+      },
+    ]);
+
+    render(<I18nWrapper><MentionList items={built} query="reviewer" command={vi.fn()} /></I18nWrapper>);
+    expect(screen.getAllByRole("option", { name: /Reviewer/ })).toHaveLength(2);
+    expect(screen.getByText(/Bob Rivera/)).toBeInTheDocument();
+    expect(screen.getByText(/Carol Wu/)).toBeInTheDocument();
+  });
+
+  it("collapses fixed-runtime agent tasks triggered by different users into a single current-task row", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [
+      { user_id: "u1", name: "Alice Chen", role: "member" },
+      { user_id: "u2", name: "Bob Rivera", role: "member" },
+    ]);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [{
+      id: "agent-fixed",
+      name: "Deploy Bot",
+      share_runtime: true,
+      runtime_id: "rt-shared",
+      cli: "codex",
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace" }],
+    }]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), [
+      { id: "rt-shared", name: "Codex (Shared)", provider: "codex", owner_id: "u1", status: "online" },
+    ]);
+    qc.setQueryData(issueKeys.tasks("issue-fixed"), [
+      {
+        id: "task-1",
+        agent_id: "agent-fixed",
+        runtime_id: "rt-shared",
+        originator_user_id: "u1",
+        created_at: "2026-02-01T00:00:00Z",
+      },
+      {
+        id: "task-2",
+        agent_id: "agent-fixed",
+        runtime_id: "rt-shared",
+        originator_user_id: "u2",
+        created_at: "2026-02-02T00:00:00Z",
+      },
+    ]);
+
+    const config = createMentionSuggestion(qc, { runtimeMentionIssueId: "issue-fixed" });
+    const rows = (config.items!(itemArgs("deploy")) as MentionItem[]).filter(
+      (item) => item.id === "agent-fixed",
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      agentRuntimeGroup: "issue",
+      sourceTaskId: "task-2",
+    });
+    expect(rows[0]?.runtimeOwnerUserId).toBeUndefined();
+  });
+
+  it("uses issue.runtime_owner_user_id as default owner and routes undispatched non-default self rows via requester", () => {
+    const qc = new QueryClient();
+    qc.setQueryData(workspaceKeys.members("ws-1"), [
+      { user_id: "u1", name: "Alice Chen", role: "member" },
+      { user_id: "u2", name: "Bob Rivera", role: "member" },
+    ]);
+    qc.setQueryData(workspaceKeys.agents("ws-1"), [{
+      id: "agent-smart",
+      name: "Reviewer",
+      share_runtime: false,
+      runtime_id: "",
+      cli: "codex",
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace" }],
+      runtime_config_summary: { current: { runtime_id: "rt-alice", model: "gpt-5.4" } },
+    }]);
+    qc.setQueryData(runtimeKeys.list("ws-1"), [
+      { id: "rt-alice", name: "Codex (Alice)", provider: "codex", owner_id: "u1", status: "online" },
+    ]);
+    qc.setQueryData(issueKeys.detail("ws-1", "issue-owner"), {
+      id: "issue-owner",
+      creator_type: "member",
+      creator_id: "u1",
+      runtime_owner_user_id: "u2",
+    });
+    qc.setQueryData(issueKeys.tasks("issue-owner"), [
+      {
+        id: "task-bob-default",
+        agent_id: "agent-smart",
+        runtime_id: "rt-bob",
+        runtime_owner_id: "u2",
+        runtime_provider: "claude",
+        dispatched_at: "2026-02-01T00:00:00Z",
+        created_at: "2026-02-01T00:00:00Z",
+      },
+      {
+        id: "task-alice-queued",
+        agent_id: "agent-smart",
+        runtime_id: "rt-alice",
+        runtime_owner_id: "u1",
+        runtime_provider: "codex",
+        dispatched_at: null,
+        created_at: "2026-02-01T00:00:00Z",
+      },
+    ]);
+
+    const config = createMentionSuggestion(qc, { runtimeMentionIssueId: "issue-owner" });
+    const rows = (config.items!(itemArgs("reviewer")) as MentionItem[]).filter(
+      (item) => item.id === "agent-smart" && item.agentRuntimeGroup === "issue",
+    );
+    expect(rows).toMatchObject([
+      {
+        runtimeOwnerUserId: "u2",
+        sourceTaskId: "task-bob-default",
+        runtimeOriginatorMode: "sticky",
+      },
+      {
+        runtimeOwnerUserId: "u1",
+        sourceTaskId: undefined,
+        runtimeOriginatorMode: "requester",
+      },
+    ]);
+  });
+
+  it("keeps foreign runtime rows distinct from My runtimes while collapsing matching runtime IDs", () => {
+    const items: MentionItem[] = [
+      {
+        id: "agent-1",
+        label: "Reviewer",
+        type: "agent",
+        group: "issue_runtime",
+        agentRuntimeGroup: "issue",
+        runtimeId: "rt-foreign",
+        runtimeOwnerUserId: "u2",
+        ownerLabel: "Bob Rivera",
+      },
+      {
+        id: "agent-1",
+        label: "Reviewer",
+        type: "agent",
+        group: "requester_runtime",
+        agentRuntimeGroup: "requester",
+        runtimeId: "rt-mine",
+        runtimeOwnerUserId: "u1",
+        ownerLabel: "Alice Chen",
+      },
+      {
+        id: "agent-1",
+        label: "Reviewer",
+        type: "agent",
+        group: "requester_runtime",
+        agentRuntimeGroup: "requester",
+        runtimeId: "rt-foreign",
+        runtimeOwnerUserId: "u2",
+        ownerLabel: "Bob Rivera",
+      },
+    ];
+    render(<I18nWrapper><MentionList items={items} query="" command={vi.fn()} /></I18nWrapper>);
+    expect(screen.getAllByRole("option", { name: /Reviewer/ })).toHaveLength(2);
+    expect(screen.getByText("Bob Rivera")).toBeInTheDocument();
+    expect(screen.getByText("Alice Chen")).toBeInTheDocument();
+  });
 });
 
 function itemArgs(query: string) {

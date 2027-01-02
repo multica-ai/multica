@@ -3454,3 +3454,30 @@ describe("user preference schemas", () => {
     ).toEqual(MALFORMED_USER_RUNTIME_PREFERENCE);
   });
 });
+
+describe("Issue & AgentTask runtime ownership fields", () => {
+  it("parses optional runtime_owner_user_id on Issue", () => {
+    const withOwner = IssueSchema.parse({
+      ...baseIssue,
+      runtime_owner_user_id: "user-2",
+    });
+    expect(withOwner.runtime_owner_user_id).toBe("user-2");
+
+    const withoutOwner = IssueSchema.parse(baseIssue);
+    expect(withoutOwner.runtime_owner_user_id).toBeUndefined();
+  });
+
+  it("parses optional execution_member_user_id on AgentTask", () => {
+    const task = AgentTaskSchema.parse({
+      id: "t-1",
+      issue_id: "issue-1",
+      agent_id: "agent-1",
+      runtime_id: "rt-1",
+      status: "completed",
+      priority: 0,
+      execution_member_user_id: "user-exec",
+      created_at: "2026-01-01T00:00:00Z",
+    });
+    expect(task.execution_member_user_id).toBe("user-exec");
+  });
+});

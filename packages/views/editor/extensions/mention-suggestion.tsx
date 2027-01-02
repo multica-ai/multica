@@ -158,6 +158,10 @@ export interface MentionItem {
   agentRuntimeGroup?: "issue" | "requester";
   /** The current-task run this row continues; sticky routing pins to it. */
   sourceTaskId?: string;
+  /** Payload mode to send when this selected row should switch runtime ownership. */
+  runtimeOriginatorMode?: "sticky" | "requester";
+  /** Resolved runtime owner / execution member user ID for multi-user grouping. */
+  runtimeOwnerUserId?: string;
   /** Runtime display data for smart runtime agent rows. */
   runtime?: AgentRuntime | null;
   runtimeId?: string;
@@ -298,7 +302,14 @@ function isExplicitAllQuery(item: MentionItem, q: string): boolean {
 
 function mentionItemKey(item: MentionItem): string {
   if (item.type === "agent" && item.agentRuntimeGroup) {
-    return `${item.type}:${item.id}:${item.agentRuntimeGroup}`;
+    const scope =
+      item.runtimeOwnerUserId ||
+      item.runtimeId ||
+      item.runtime?.id ||
+      "";
+    return scope
+      ? `${item.type}:${item.id}:${item.agentRuntimeGroup}:${scope}`
+      : `${item.type}:${item.id}:${item.agentRuntimeGroup}`;
   }
   return `${item.type}:${item.id}`;
 }
@@ -351,7 +362,11 @@ function deduplicateRuntimeAgents(items: MentionItem[]): {
   const seenRuntimeKeys = new Set<string>();
   const claimAgent = (item: MentionItem): boolean => {
     if (item.type !== "agent") return true;
-    const key = `${item.id}:${item.runtimeId ?? item.runtime?.id ?? "none"}`;
+    const runtimeScope =
+      item.runtimeId ||
+      item.runtime?.id ||
+      (item.runtimeOwnerUserId ? `owner:${item.runtimeOwnerUserId}` : "none");
+    const key = `${item.id}:${runtimeScope}`;
     if (seenRuntimeKeys.has(key)) return false;
     seenRuntimeKeys.add(key);
     return true;
@@ -2559,16 +2574,47 @@ function agentTaskSortTime(task: AgentTask): number {
   return Date.parse(timestamp ?? "") || 0;
 }
 
-function latestTaskByAgent(tasks: AgentTask[]): Map<string, AgentTask> {
+function resolveTaskRuntimeUserId(
+  task: AgentTask,
+  runtime: AgentRuntime | null,
+): string {
+  return (
+    task.execution_member_user_id?.trim() ||
+    runtime?.owner_id?.trim() ||
+    task.runtime_owner_id?.trim() ||
+    task.originator_user_id?.trim() ||
+    task.attribution?.originator?.id?.trim() ||
+    ""
+  );
+}
+
+function latestIssueTasksByAgentAndUser(
+  tasks: AgentTask[],
+  runtimeById: ReadonlyMap<string, AgentRuntime>,
+  agentById: ReadonlyMap<string, Agent>,
+): AgentTask[] {
   const latest = new Map<string, AgentTask>();
   for (const task of tasks) {
     if (!task.agent_id) continue;
-    const prev = latest.get(task.agent_id);
+    const dirAgent = agentById.get(task.agent_id);
+    const runtimeId = task.runtime_id?.trim() || "";
+    const runtime = runtimeId ? (runtimeById.get(runtimeId) ?? null) : null;
+    let groupKey: string;
+    if (dirAgent?.share_runtime === true) {
+      // Fixed-runtime agents share one machine regardless of who triggered them.
+      groupKey = task.agent_id;
+    } else {
+      const userKey = resolveTaskRuntimeUserId(task, runtime);
+      groupKey = userKey
+        ? `${task.agent_id}:user:${userKey}`
+        : `${task.agent_id}:runtime:${runtimeId || task.id}`;
+    }
+    const prev = latest.get(groupKey);
     if (!prev || agentTaskSortTime(task) > agentTaskSortTime(prev)) {
-      latest.set(task.agent_id, task);
+      latest.set(groupKey, task);
     }
   }
-  return latest;
+  return [...latest.values()];
 }
 
 function hasRequesterRuntimeResolution(agent: Agent): boolean {
@@ -2627,6 +2673,11 @@ function createRuntimeAgentItem(
   runtimeModelLabel = "",
   recovered?: RecoveredRuntimeInfo,
   sourceTaskId?: string,
+  options?: {
+    runtimeId?: string;
+    runtimeOwnerUserId?: string;
+    runtimeOriginatorMode?: "sticky" | "requester";
+  },
 ): MentionItem {
   const ownerLabel = runtime
     ? runtimeOwnerDisplayLabel(runtime, runtimeOwner, recovered?.originatorName)
@@ -2638,6 +2689,10 @@ function createRuntimeAgentItem(
     (group === "requester" ? agent.cli : null) ||
     null;
   const archived = agent.archived_at != null;
+  const runtimeOriginatorMode =
+    options?.runtimeOriginatorMode ??
+    (group === "requester" ? "requester" : "sticky");
+  const runtimeOwnerUserId = options?.runtimeOwnerUserId?.trim() || undefined;
   return {
     id: agent.id,
     label: agent.name,
@@ -2645,10 +2700,16 @@ function createRuntimeAgentItem(
     type: "agent",
     group: group === "issue" ? "issue_runtime" : "requester_runtime",
     agentRuntimeGroup: group,
-    sourceTaskId: group === "issue" ? sourceTaskId : undefined,
+    sourceTaskId:
+      group === "issue" && runtimeOriginatorMode !== "requester"
+        ? sourceTaskId
+        : undefined,
+    runtimeOriginatorMode,
     runtime,
     runtimeOwner,
-    runtimeId: runtime?.id ?? recovered?.runtimeId,
+    runtimeId:
+      runtime?.id ?? options?.runtimeId?.trim() ?? recovered?.runtimeId,
+    ...(runtimeOwnerUserId ? { runtimeOwnerUserId } : {}),
     shareRuntime: agent.share_runtime,
     ownerLabel,
     runtimeModelLabel,
@@ -2714,11 +2775,19 @@ function buildRuntimeAgentMentions({
 
   const runtimeCache = qc.getQueryData<AgentRuntime[]>(runtimeKeys.list(wsId));
   const taskCache = qc.getQueryData<AgentTask[]>(issueKeys.tasks(issueId));
+  const issueCache = qc.getQueryData<Issue>(issueKeys.detail(wsId, issueId));
+  const issueDefaultRuntimeOwnerId =
+    issueCache?.runtime_owner_user_id?.trim() ||
+    (issueCache?.creator_type === "member"
+      ? issueCache.creator_id?.trim()
+      : "") ||
+    null;
   const hasRuntimeCache = Array.isArray(runtimeCache);
   const hasTaskCache = Array.isArray(taskCache);
   const runtimes = runtimeCache ?? [];
   const tasks = taskCache ?? [];
   const runtimeById = new Map(runtimes.map((runtime) => [runtime.id, runtime]));
+  const agentById = new Map(agents.map((agent) => [agent.id, agent]));
   const memberById = new Map(members.map((member) => [member.user_id, member]));
   const ownerFor = (runtime: AgentRuntime | null): MemberWithUser | null =>
     runtime?.owner_id ? (memberById.get(runtime.owner_id) ?? null) : null;
@@ -2736,9 +2805,11 @@ function buildRuntimeAgentMentions({
     task: AgentTask | null | undefined,
   ): RecoveredRuntimeInfo => {
     if (!task) return {};
-    const ownerMember = task.runtime_owner_id
-      ? memberById.get(task.runtime_owner_id)
-      : null;
+    const ownerMemberId =
+      task.execution_member_user_id?.trim() ||
+      task.runtime_owner_id?.trim() ||
+      "";
+    const ownerMember = ownerMemberId ? memberById.get(ownerMemberId) : null;
     const originatorId =
       task.originator_user_id ?? task.attribution?.originator?.id;
     const originatorMember = originatorId ? memberById.get(originatorId) : null;
@@ -2746,9 +2817,7 @@ function buildRuntimeAgentMentions({
     const provider = task.runtime_provider?.trim() || null;
     return {
       runtimeId: task.runtime_id?.trim() || undefined,
-      hydrated: Boolean(
-        task.runtime_id?.trim() && (task.runtime_owner_id?.trim() || provider),
-      ),
+      hydrated: Boolean(task.runtime_id?.trim() && (ownerMemberId || provider)),
       ownerName: ownerMember?.name?.trim() || undefined,
       originatorName: originatorMember?.name?.trim() || undefined,
       hostName:
@@ -2774,44 +2843,75 @@ function buildRuntimeAgentMentions({
   };
 
   if (hasTaskCache) {
-    const latestTasks = latestTaskByAgent(tasks);
-    for (const agentId of latestTasks.keys()) {
-      standardAgentIdsToHide.add(agentId);
+    const latestTasks = latestIssueTasksByAgentAndUser(
+      tasks,
+      runtimeById,
+      agentById,
+    );
+    for (const task of latestTasks) {
+      standardAgentIdsToHide.add(task.agent_id);
     }
-    const issueAgents = agents
+    const issueEntries = latestTasks
+      .map((task) => ({ agent: agentById.get(task.agent_id) ?? null, task }))
       .filter(
-        (agent) =>
-          latestTasks.has(agent.id) &&
-          (agent.archived_at != null ||
-            canAssignAgentToIssue(agent, { userId, role: myRole }).allowed),
+        (entry): entry is { agent: Agent; task: AgentTask } =>
+          entry.agent != null &&
+          (entry.agent.archived_at != null ||
+            canAssignAgentToIssue(entry.agent, { userId, role: myRole })
+              .allowed),
       )
-      .filter((agent) => {
-        const task = latestTasks.get(agent.id);
+      .filter(({ agent, task }) => {
         const runtime = taskRuntime(task);
         return matchesAgentQuery(
           agent,
           query,
-          cliTokensFor(agent, runtime, false, task?.runtime_provider ?? null),
+          cliTokensFor(agent, runtime, false, task.runtime_provider ?? null),
         );
       })
       .toSorted((a, b) => {
-        const taskA = latestTasks.get(a.id);
-        const taskB = latestTasks.get(b.id);
-        return agentTaskSortTime(taskB!) - agentTaskSortTime(taskA!);
+        const timeDiff = agentTaskSortTime(b.task) - agentTaskSortTime(a.task);
+        if (timeDiff !== 0) return timeDiff;
+        const aOwner = resolveTaskRuntimeUserId(a.task, taskRuntime(a.task));
+        const bOwner = resolveTaskRuntimeUserId(b.task, taskRuntime(b.task));
+        const aDefault =
+          issueDefaultRuntimeOwnerId && aOwner === issueDefaultRuntimeOwnerId
+            ? 1
+            : 0;
+        const bDefault =
+          issueDefaultRuntimeOwnerId && bOwner === issueDefaultRuntimeOwnerId
+            ? 1
+            : 0;
+        return bDefault - aDefault;
       });
 
     items.push(
-      ...issueAgents.map((agent) => {
-        const task = latestTasks.get(agent.id);
+      ...issueEntries.map(({ agent, task }) => {
         const runtime = taskRuntime(task);
+        const ownerUserId = resolveTaskRuntimeUserId(task, runtime);
+        const isFixed = agent.share_runtime === true;
+        const taskOwner =
+          (!isFixed && ownerUserId ? memberById.get(ownerUserId) : undefined) ??
+          ownerFor(runtime);
+        const isNonDefaultSelf =
+          !isFixed &&
+          Boolean(issueDefaultRuntimeOwnerId) &&
+          Boolean(userId) &&
+          ownerUserId === userId &&
+          ownerUserId !== issueDefaultRuntimeOwnerId;
+        const useRequesterFallback = isNonDefaultSelf && !task.dispatched_at;
         return createRuntimeAgentItem(
           agent,
           "issue",
           runtime,
-          ownerFor(runtime),
+          taskOwner,
           taskRuntimeModelLabel(task),
           recoveredRuntimeInfo(task),
-          task?.id,
+          task.id,
+          {
+            runtimeId: runtime?.id || task.runtime_id?.trim() || undefined,
+            runtimeOwnerUserId: isFixed ? undefined : ownerUserId || undefined,
+            runtimeOriginatorMode: useRequesterFallback ? "requester" : "sticky",
+          },
         );
       }),
     );
@@ -2836,6 +2936,14 @@ function buildRuntimeAgentMentions({
           runtime,
           ownerFor(runtime),
           agent.runtime_config_summary?.current.model ?? "",
+          undefined,
+          undefined,
+          {
+            runtimeId: runtime?.id || runtimeId || undefined,
+            runtimeOwnerUserId:
+              runtime?.owner_id?.trim() || userId?.trim() || undefined,
+            runtimeOriginatorMode: "requester",
+          },
         );
       });
 

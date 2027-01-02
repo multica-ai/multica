@@ -2073,6 +2073,7 @@ export const IssueSchema = z.object({
   creator_type: z.string(),
   creator_id: z.string(),
   requester_id: z.string().nullable().optional().catch(undefined),
+  runtime_owner_user_id: z.string().nullable().optional().catch(undefined),
   parent_issue_id: z.string().nullable(),
   // Additive pointer (MUL-7349); same disproportionate-failure reasoning as
   // status_name above, and older backends do not send it at all.
@@ -2964,6 +2965,7 @@ export const AgentTaskSchema = z.object({
   runtime_id: z.string().default(""),
   runtime_owner_id: z.string().optional().catch(undefined),
   runtime_provider: z.string().optional().catch(undefined),
+  execution_member_user_id: z.string().optional().catch(undefined),
   originator_user_id: z.string().optional().catch(undefined),
   effective_model: z.string().optional().catch(undefined),
   effective_thinking_level: z.string().optional().catch(undefined),

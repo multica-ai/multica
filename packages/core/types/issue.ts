@@ -245,6 +245,8 @@ export interface Issue {
   creator_type: IssueAssigneeType;
   creator_id: string;
   requester_id?: string | null;
+  /** Persistent default smart-runtime owner override (null/omitted means creator). */
+  runtime_owner_user_id?: string | null;
   parent_issue_id: string | null;
   /**
    * The original this issue duplicates (MUL-7349): present only while the

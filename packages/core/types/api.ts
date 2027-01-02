@@ -93,6 +93,8 @@ export interface UpdateIssueRequest {
    *  MUL-3375). The assignee/status change still applies. Control field —
    *  strip from optimistic cache patches; never written onto the Issue. */
   suppress_run?: boolean;
+  /** "me", workspace member UUID, or null / "" / "default" / "creator" to restore the creator. */
+  runtime_owner_user_id?: string | null;
   /** When a status change hands the issue off to a workflow step's handler,
    *  also stop the active runs of the agent it was taken from (MUL-7420).
    *  Control field — strip from optimistic cache patches. */

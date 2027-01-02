@@ -74,7 +74,10 @@ export function useCommentRuntimeOriginator(draftKey?: CommentDraftKey) {
   return {
     select(item: MentionItem) {
       if (item.type !== "agent") return;
-      if (item.agentRuntimeGroup === "requester") {
+      if (
+        item.agentRuntimeGroup === "requester" ||
+        item.runtimeOriginatorMode === "requester"
+      ) {
         requester.current.add(item.id);
         sourceTasks.current.delete(item.id);
       } else if (item.agentRuntimeGroup === "issue" && item.sourceTaskId) {

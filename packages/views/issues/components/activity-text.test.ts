@@ -132,4 +132,13 @@ describe("human & issue-structure activities (MUL-10886)", () => {
     expect(formatActivity(act("task_reassigned", { from_agent_id: "agent-b", to_agent_id: "agent-l" }), t, "en", names))
       .toBe('activity.task_reassigned{"from":"Reviewer","to":"Leader"}');
   });
+
+  it("formats runtime_owner_changed set, reset, and fallback", () => {
+    expect(formatActivity(act("runtime_owner_changed", { runtime_owner_user_id: "user-1" }), t, "en", names))
+      .toBe('activity.runtime_owner_set{"name":"Ada"}');
+    expect(formatActivity(act("runtime_owner_changed", { runtime_owner_user_id: "user-unknown" }), t, "en", () => ""))
+      .toBe("activity.runtime_owner_changed");
+    expect(formatActivity(act("runtime_owner_changed", { prev_runtime_owner_user_id: "user-1", runtime_owner_user_id: null }), t, "en", names))
+      .toBe("activity.runtime_owner_reset");
+  });
 });

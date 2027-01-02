@@ -420,8 +420,22 @@ export function useUpdateIssue() {
         remove_blocked_by: _removeBlockedBy,
         title_base: _titleBase,
         expected_revision: _expectedRevision,
-        ...patch
+        ...rawPatch
       } = data;
+      const patch = { ...rawPatch };
+      if ("runtime_owner_user_id" in patch) {
+        const raw = patch.runtime_owner_user_id;
+        if (raw === null || raw === "" || raw === "default" || raw === "creator") {
+          patch.runtime_owner_user_id = null;
+        } else if (raw === "me") {
+          const viewerId = useAuthStore.getState?.()?.user?.id;
+          if (viewerId) {
+            patch.runtime_owner_user_id = viewerId;
+          } else {
+            delete patch.runtime_owner_user_id;
+          }
+        }
+      }
       // Fire-and-forget cancelQueries — keeps onMutate synchronous so the
       // cache update happens in the same tick as mutate(). Awaiting would
       // yield to the event loop, letting @dnd-kit reset its visual state
@@ -544,7 +558,11 @@ export function useUpdateIssue() {
       // property write resolves would otherwise overwrite the newer bag
       // (clean-room review F3 response-ordering race).
       const { properties: _staleBag, ...reconcilable } = serverIssue;
-      const reconcile = applyIssueChange(qc, wsId, serverIssue.id, reconcilable as typeof serverIssue, {
+      const normalizedReconcilable =
+        reconcilable.runtime_owner_user_id === undefined
+          ? { ...reconcilable, runtime_owner_user_id: null }
+          : reconcilable;
+      const reconcile = applyIssueChange(qc, wsId, serverIssue.id, normalizedReconcilable as typeof serverIssue, {
         changed: issueChangedDims(intent, serverIssue),
         baseIssue: serverIssue,
         // The HTTP response can arrive after a newer WS event. Reconcile the

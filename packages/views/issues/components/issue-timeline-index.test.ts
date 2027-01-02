@@ -435,4 +435,29 @@ describe("issueTimelineIndex", () => {
     expect(activityIds).toContain("trig-thread-active");
     expect(activityIds).toContain("chk-thread-active");
   });
+
+  it("never coalesces consecutive runtime_owner_changed activities by the same actor", () => {
+    const timeline: TimelineEntry[] = [
+      activity("ro-1", "runtime_owner_changed", "2026-09-07T00:01:00Z", {
+        prev_runtime_owner_user_id: null,
+        runtime_owner_user_id: "member-bob",
+      }),
+      activity("ro-2", "runtime_owner_changed", "2026-09-07T00:01:30Z", {
+        prev_runtime_owner_user_id: "member-bob",
+        runtime_owner_user_id: null,
+      }),
+    ];
+
+    const index = issueTimelineIndex(timeline, [], null);
+    expect(index.timelineView.groups).toHaveLength(1);
+    const group = index.timelineView.groups[0]!;
+    expect(group.type).toBe("activities");
+    if (group.type === "activities") {
+      expect(group.events).toHaveLength(2);
+      expect(group.events[0]?.kind === "activity" && group.events[0].entry.id).toBe("ro-1");
+      expect(group.events[0]?.kind === "activity" && group.events[0].entry.coalesced_count).toBeUndefined();
+      expect(group.events[1]?.kind === "activity" && group.events[1].entry.id).toBe("ro-2");
+      expect(group.events[1]?.kind === "activity" && group.events[1].entry.coalesced_count).toBeUndefined();
+    }
+  });
 });

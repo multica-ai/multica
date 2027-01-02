@@ -1831,6 +1831,7 @@ export function useRealtimeSync(
           priorityChanged: payload.priority_changed,
           startDateChanged: payload.start_date_changed,
           dueDateChanged: payload.due_date_changed,
+          runtimeOwnerChanged: payload.runtime_owner_changed,
           // Known only when the server sent both ends of the mark.
           duplicateMarkChanged:
             payload.duplicate_of_issue_id === undefined ||

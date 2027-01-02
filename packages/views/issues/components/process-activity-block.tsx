@@ -313,6 +313,8 @@ function ProcessEventRow({
     leadIcon = <RotateCcw className="h-4 w-4 shrink-0 text-muted-foreground" />;
   } else if (entry.action === "task_reassigned") {
     leadIcon = <ArrowLeftRight className="h-4 w-4 shrink-0 text-muted-foreground" />;
+  } else if (entry.action === "runtime_owner_changed") {
+    leadIcon = <ArrowLeftRight className="h-4 w-4 shrink-0 text-muted-foreground" />;
   } else {
     leadIcon = (
       <ActorAvatar

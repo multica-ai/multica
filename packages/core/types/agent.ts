@@ -532,6 +532,8 @@ export interface AgentTask {
   /** Run-scoped runtime identity, including machines outside the viewer's list. */
   runtime_owner_id?: string;
   runtime_provider?: string;
+  /** Resolved smart-runtime execution member stamp when distinct from originator. */
+  execution_member_user_id?: string;
   originator_user_id?: string;
   effective_model?: string;
   effective_thinking_level?: string;

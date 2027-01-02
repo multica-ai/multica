@@ -636,6 +636,7 @@ export function onIssueUpdated(
     startDateChanged?: boolean;
     dueDateChanged?: boolean;
     duplicateMarkChanged?: boolean;
+    runtimeOwnerChanged?: boolean;
   } = {},
 ) {
   // Look up the OLD parent + cached entity before mutating cache state, so we
@@ -739,7 +740,12 @@ export function onIssueUpdated(
   // cross-project private blockers and fills the rest with the writer's
   // access. Keep the cached list; a blocker change refetches it
   // (blockers_changed).
-  const { blocked_by: _broadcastBlockers, ...patch } = issue;
+  const { blocked_by: _broadcastBlockers, ...rawPatch } = issue;
+  const patch: Partial<Issue> =
+    rawPatch.runtime_owner_user_id === undefined &&
+    (meta.runtimeOwnerChanged === true || issue.creator_id !== undefined)
+      ? { ...rawPatch, runtime_owner_user_id: null }
+      : rawPatch;
   const change = applyIssueChange(qc, wsId, issue.id, patch, {
     changed,
     baseIssue: cachedIssue,
