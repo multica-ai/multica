@@ -275,9 +275,31 @@ multica issue wakeup runs MUL-123 <wakeup-id>
 
 터미널에서 멤버로 만들 때는 `--agent-id`가 필요합니다. 에이전트가 자기 실행 안에서 만들면 기본적으로 자기 자신을 깨웁니다.
 
+## 채팅 세션 관리 [#chat-sessions]
+
+현재 워크스페이스에서 에이전트와 나눈 채팅은 `multica chat session`과 `multica chat message`로 관리합니다. 결과는 JSON으로 반환됩니다. 이전 메시지를 읽으려면 직전 페이지의 `next_cursor` 객체를 JSON 형식으로 `--before`에 전달하세요. 전송을 재시도할 때는 같은 본문과 같은 `--idempotency-key` UUID를 사용하세요. 서버는 세션 소유권과 에이전트 접근 권한을 확인합니다.
+
+```bash
+multica chat session list --agent "$AGENT_ID" --search "Review"
+multica chat session create --agent "$AGENT_ID" --title "Review"
+multica chat session get "$SESSION_ID"
+multica chat message send "$SESSION_ID" --content-file ./review.md
+multica chat message list "$SESSION_ID" --limit 20
+```
+
+채팅을 보관하면 읽기 전용이 됩니다. `session list --archived`로 찾아 `session unarchive`로 복원할 수 있습니다. 보관하면 채팅 웨이크업이 종료되고 외부 채널 연결이 해제됩니다. 보관된 채팅을 영구 삭제하려면 `session delete <session-id> --dry-run`으로 대상을 확인한 뒤 `--dry-run`을 빼고 실행하여 확인하세요. `--yes`로 확인 단계를 건너뛸 수 있습니다. 삭제하면 메시지가 지워지고 진행 중인 실행이 취소됩니다.
+
+ID를 여러 개 지정하면 쓰기 전에 전체 목록을 확인합니다. 고정된 채팅, 대기 중이거나 실행 중인 작업이 있는 채팅, 현재 또는 과거에 채널과 연결된 채팅, 활성 웨이크업이 있는 채팅은 건너뜁니다. 보호에 필요한 정보를 확인할 수 없으면 아무것도 변경하지 않습니다. `--dry-run`은 로컬에서 ID만 미리 보여 줍니다.
+
+결과는 입력 순서대로 중복을 제거한 JSON 배열이며 각 ID에 `session`, `error` 또는 `skipped`와 `reason`이 포함됩니다. 개별 오류가 발생해도 계속 처리하며 오류가 있거나 보호된 채팅을 건너뛰면 0이 아닌 코드로 종료합니다. `already_archived`는 성공으로 처리합니다. ID가 하나이면 기존처럼 바로 보관합니다.
+
+```bash
+multica chat session archive "$SESSION_ID_1" "$SESSION_ID_2" --dry-run
+```
+
 ## 현재 채팅 검색 [#chat-history]
 
-에이전트는 채팅에서 실행 중일 때 해당 대화만 읽을 수 있습니다. Multica의 일대일 채팅도 포함됩니다. `chat history`로 최근 메시지를 확인합니다. Slack에서는 최상위 메시지가 표시되며 `chat thread [id]`로 스레드를 열 수 있습니다.
+에이전트는 이 명령으로 Multica의 일대일 채팅을 포함하여 현재 실행 중인 대화를 읽을 수 있습니다. `chat history`로 최근 메시지를 확인합니다. Slack에서는 최상위 메시지가 표시되며 `chat thread [id]`로 스레드를 열 수 있습니다.
 
 ```bash
 multica chat search "release checklist" --limit 5
@@ -491,7 +513,7 @@ multica autopilot trigger-update <autopilot-id> <trigger-id> --clear-event-filte
 | `view` | 저장된 뷰를 읽고 뷰에 보이는 태스크 나열 |
 | `doc` | 워크스페이스 문서와 폴더를 검색, 조회, 편집하고 문서 토론에 답글을 달며 기록을 확인하고 복원 |
 | `agent`, `skill`, `squad` | 에이전트, 스킬, 스쿼드 관리 |
-| `chat` | [현재 채팅 검색](#chat-history) |
+| `chat` | [채팅 세션 관리](#chat-sessions) · [현재 채팅 검색](#chat-history) |
 | `autopilot` | 자동화, 트리거, 실행 기록 관리 |
 | `workspace` | 워크스페이스 생성, 확인, 전환 및 멤버 초대 |
 | `repo` | 워크스페이스 저장소 관리 및 로컬 checkout |
@@ -650,6 +672,9 @@ HTTP 401, 403 또는 5xx API 오류 메시지 끝에 `(HTTP 401, request_id=…)
 | `chat` | `history` | 현재 채팅의 최근 메시지 읽기 | `--limit`, `--before`, `--around`, `--window` |
 | | `thread [id]` | 현재 Slack 채널의 스레드 읽기 | `--limit`, `--before` |
 | | `search <query>` | [현재 채팅에 저장된 메시지 검색](#chat-history) | `--limit`, `--exclude-checkins` |
+| | `session list/get/create` | 내 채팅 세션 목록 조회, 상세 조회 및 생성 | `--agent`, `--search`, `--archived`, `--title` |
+| | `session archive/unarchive/delete` | 세션 보관, 복원 또는 영구 삭제 | `--dry-run`, `--yes` |
+| | `message list/send` | 메시지를 페이지 단위로 읽거나 전송 | `--limit`, `--before`, `--content` / `--content-file` / `--content-stdin`, `--idempotency-key` |
 | | `wakeup create/list/get/update/cancel/finish/checkin` | 현재 채팅 실행의 후속 작업 관리. [채팅 웨이크업](#chat-wakeups) 참고 | `--title`, `--instruction` / `--instruction-file`, `--until-*`, `--at` / `--after`, `--every`, `--expires-in` / `--expires-at`; `checkin`: `--note`; `finish`: `--silent`, `--note` |
 | `inbox` | `list` | 읽음으로 표시하지 않고 [알림 목록 보기](/inbox). `--archived` 또는 `--snoozed`는 해당 목록을 보여 줌 | `--unread`, `--issue`, `--since` (RFC 3339 / `2h` / `1d` / `1w`), `--project`, `--type`, `--output` (`table` 또는 `json`); `--archived`는 모든 페이지를 읽음 |
 | | `count` | 이 워크스페이스와 소속된 각 워크스페이스의 읽지 않은 알림 수. 에이전트 실행에서는 해당 워크스페이스만 | `--output` |
