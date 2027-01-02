@@ -917,9 +917,13 @@ describe("handleInboxNew", () => {
     expect(await shown({ multica_v1: false }, waiting)).toBe(1);
     // The new Projects keep the classic Inbox (no Waiting tab), so banners still show.
     expect(await shown({ new_project: true, multica_v1: false }, waiting)).toBe(1);
-    // Someone who went back to the classic layout has no Waiting tab either.
+    expect(await shown({ new_layout: true }, waiting)).toBe(1);
+    expect(await shown({ multica_v1: true, new_inbox: false }, waiting)).toBe(1);
+    expect(await shown({ new_inbox: true }, waiting)).toBe(0);
+    // The local opt-out still controls the legacy trial.
     useV1LayoutOverrideStore.getState().setPreferClassic("member-1", true);
     expect(await shown({ multica_v1: true }, waiting)).toBe(1);
+    expect(await shown({ multica_v1: true, new_inbox: true }, waiting)).toBe(0);
     useV1LayoutOverrideStore.getState().setPreferClassic("member-1", false);
   });
 

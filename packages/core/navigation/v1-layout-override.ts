@@ -4,7 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { useAuthStore } from "../auth";
-import { MULTICA_V1_FLAG } from "../feature-flags";
+import { MULTICA_V1_FLAG, NEW_INBOX_FLAG, NEW_LAYOUT_FLAG } from "../feature-flags";
 import { defaultStorage } from "../platform/storage";
 
 const noopSubscribe = () => () => {};
@@ -25,7 +25,7 @@ function useOptionalAuthUserId(): string | null {
 }
 
 /**
- * Temporary per-user local override that lets members of a `multica_v1`
+ * Temporary per-user local override that lets members of a new-layout
  * workspace fall back to the classic shell layout without affecting teammates
  * or disabling workspace-level 1.0 capabilities (e.g. Project workbench).
  *
@@ -136,15 +136,30 @@ export function isWorkspaceMulticaV1Enabled(
   return workspace?.feature_flags?.[MULTICA_V1_FLAG] === true;
 }
 
-export interface V1LayoutOverrideResult {
+// Resolve each surface against the original trial, never against its sibling.
+// Only an explicitly configured Inbox ignores the old per-device opt-out.
+export function resolveWorkspaceRollout(
+  workspace: { feature_flags?: Record<string, boolean> | null } | null | undefined,
+  preferClassic: boolean,
+) {
+  const workspaceV1 = isWorkspaceMulticaV1Enabled(workspace);
+  const flags = workspace?.feature_flags;
+  const layoutAvailable = flags?.[NEW_LAYOUT_FLAG] ?? workspaceV1;
+  const trial = workspaceV1 && !preferClassic;
+  return {
+    workspaceV1,
+    layoutAvailable,
+    v1LayoutEnabled: layoutAvailable && !preferClassic,
+    v1InboxEnabled: flags?.[NEW_INBOX_FLAG] ?? trial,
+    v1AutomationEnabled: trial,
+  };
+}
+
+export interface V1LayoutOverrideResult extends ReturnType<typeof resolveWorkspaceRollout> {
   /** Signed-in user ID, or null if auth is not loaded/initialized. */
   userId: string | null;
-  /** Whether the active workspace has the `multica_v1` rollout flag enabled. */
-  workspaceV1: boolean;
   /** Whether the signed-in user has locally opted into the classic shell layout. */
   preferClassic: boolean;
-  /** Effective layout shell flag: true only when workspace has v1 and user hasn't opted out. */
-  v1LayoutEnabled: boolean;
   /** Whether the personal layout switch affordance should be shown. */
   canToggleLayout: boolean;
   setPreferClassic: (preferClassic: boolean) => void;
@@ -167,9 +182,8 @@ export function useV1LayoutOverride(
   const setStorePreferClassic = useV1LayoutOverrideStore((s) => s.setPreferClassic);
   const toggleStorePreferClassic = useV1LayoutOverrideStore((s) => s.togglePreferClassic);
 
-  const workspaceV1 = isWorkspaceMulticaV1Enabled(workspace);
-  const v1LayoutEnabled = workspaceV1 && !preferClassic;
-  const canToggleLayout = workspaceV1 && Boolean(userId);
+  const rollout = resolveWorkspaceRollout(workspace, preferClassic);
+  const canToggleLayout = rollout.layoutAvailable && Boolean(userId);
 
   const setPreferClassic = useCallback(
     (prefer: boolean) => {
@@ -186,9 +200,8 @@ export function useV1LayoutOverride(
 
   return {
     userId,
-    workspaceV1,
+    ...rollout,
     preferClassic,
-    v1LayoutEnabled,
     canToggleLayout,
     setPreferClassic,
     toggleLayout,

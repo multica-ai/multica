@@ -106,7 +106,7 @@ import {
   scheduleInboxRefresh,
 } from "../inbox/ws-updaters";
 import { noteInboxAutoArchive } from "../inbox/auto-archive";
-import { isWorkspaceMulticaV1Enabled, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
+import { resolveWorkspaceRollout, useV1LayoutOverrideStore } from "../navigation/v1-layout-override";
 import {
   notificationPreferenceOptions,
   notificationPreferenceKeys,
@@ -659,12 +659,13 @@ export async function resolveInboxSourceSlug(
   }
 }
 
-/** Whether the recipient sees the item's workspace in the Multica 1.0 layout. */
+/** Whether the source workspace routes this notification to Waiting. */
 async function showsV1Inbox(qc: QueryClient, item: InboxItem): Promise<boolean> {
-  if (useV1LayoutOverrideStore.getState().classicByUserId[item.recipient_id]) return false;
   try {
     const workspaces = await qc.ensureQueryData(workspaceListOptions());
-    return isWorkspaceMulticaV1Enabled(workspaces?.find((w) => w.id === item.workspace_id));
+    const workspace = workspaces?.find((w) => w.id === item.workspace_id);
+    const classic = useV1LayoutOverrideStore.getState().classicByUserId[item.recipient_id] === true;
+    return resolveWorkspaceRollout(workspace, classic).v1InboxEnabled;
   } catch {
     return false;
   }

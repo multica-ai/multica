@@ -10,7 +10,7 @@ import {
   useV1LayoutOverrideStore,
 } from "./v1-layout-override";
 
-const V1_WORKSPACE = { feature_flags: { [MULTICA_V1_FLAG]: true } };
+const V1_WORKSPACE: { feature_flags: Record<string, boolean> } = { feature_flags: { [MULTICA_V1_FLAG]: true } };
 const CLASSIC_WORKSPACE = { feature_flags: { [MULTICA_V1_FLAG]: false } };
 const NEW_PROJECT_ONLY_WORKSPACE = {
   feature_flags: { [NEW_PROJECT_FLAG]: true, [MULTICA_V1_FLAG]: false },
@@ -134,6 +134,36 @@ describe("v1-layout-override", () => {
       JSON.parse(localStorage.getItem(V1_LAYOUT_OVERRIDE_STORAGE_KEY)!).state
         .classicByUserId,
     ).toEqual({});
+  });
+
+  it.each([
+    [{}, false, false, false],
+    [{ new_layout: true }, true, false, false],
+    [{ new_inbox: true }, false, true, false],
+    [{ new_layout: true, new_inbox: true }, true, true, false],
+    [{ multica_v1: true, new_layout: false }, false, true, true],
+    [{ multica_v1: true, new_inbox: false }, true, false, true],
+  ] as const)("resolves independent workspace choices %j", (flags, layout, inbox, automation) => {
+    const { result } = renderHook(() => useV1LayoutOverride({ feature_flags: flags }));
+    expect(result.current).toMatchObject({
+      canToggleLayout: layout, v1LayoutEnabled: layout, v1InboxEnabled: inbox, v1AutomationEnabled: automation,
+    });
+  });
+
+  it("keeps the classic choice across workspaces and rehydration without overriding an explicit Inbox", async () => {
+    const { result, rerender } = renderHook(
+      (workspace: { feature_flags: Record<string, boolean> }) => useV1LayoutOverride(workspace),
+      { initialProps: V1_WORKSPACE },
+    );
+    act(() => result.current.toggleLayout());
+    expect(result.current).toMatchObject({ v1LayoutEnabled: false, v1InboxEnabled: false, v1AutomationEnabled: false });
+    rerender({ feature_flags: { new_layout: false, new_inbox: true } });
+    expect(result.current).toMatchObject({ canToggleLayout: false, v1InboxEnabled: true });
+    await act(() => useV1LayoutOverrideStore.persist.rehydrate());
+    rerender({ feature_flags: { new_layout: true, new_inbox: true } });
+    expect(result.current).toMatchObject({ canToggleLayout: true, v1LayoutEnabled: false, v1InboxEnabled: true });
+    rerender(V1_WORKSPACE);
+    expect(result.current).toMatchObject({ preferClassic: true, v1InboxEnabled: false });
   });
 
   it("isolates preferences per signed-in user on the same browser", () => {
