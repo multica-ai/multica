@@ -566,4 +566,47 @@ func TestFailTaskAntigravityTransient404RetryAndSystemComment(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("missing model catalog precheck classifies model_not_found_or_unavailable and does not retry", func(t *testing.T) {
+		const precheckErr = `antigravity model "missing-model" not found in ` + "`agy models`" + `; pick one of: gemini-4-neon-high`
+		issue := fx.Issue(t, "agy-missing-model-precheck")
+		parentID := fx.Task(t, agentID, testutil.Cols{
+			"runtime_id":   runtimeID,
+			"issue_id":     issue,
+			"status":       "running",
+			"attempt":      1,
+			"max_attempts": 2,
+			"session_id":   "src-session",
+			"work_dir":     "/tmp/src-workdir",
+		})
+		t.Cleanup(func() {
+			fx.Exec(t, `DELETE FROM comment WHERE issue_id = $1`, issue)
+			fx.Exec(t, `DELETE FROM agent_task_queue WHERE parent_task_id = $1 OR id = $1`, parentID)
+		})
+
+		failed, _, err := svc.FailTaskWithTransition(ctx, util.MustParseUUID(parentID), protocol.TaskFailRequest{
+			Error:     precheckErr,
+			SessionID: "src-session",
+		})
+		if err != nil {
+			t.Fatalf("FailTaskWithTransition: %v", err)
+		}
+		if failed.Status != "failed" || failed.FailureReason.String != string(taskfailure.ReasonAgentModelNotFoundOrUnavailable) {
+			t.Fatalf("parent = %s / %s, want failed / agent_error.model_not_found_or_unavailable", failed.Status, failed.FailureReason.String)
+		}
+		if n := fx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE parent_task_id = $1`, parentID); n != 0 {
+			t.Fatalf("expected 0 retry children for missing model precheck, got %d", n)
+		}
+		var commentType, commentContent string
+		var commentCount int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(type),''), coalesce(max(content),'')
+			FROM comment WHERE issue_id = $1
+		`, issue).Scan(&commentCount, &commentType, &commentContent); err != nil {
+			t.Fatalf("query failure comment: %v", err)
+		}
+		if commentCount != 1 || commentType != "system" || !strings.Contains(commentContent, precheckErr) {
+			t.Fatalf("comment = count:%d type:%q content:%q, want 1 system comment with precheck error", commentCount, commentType, commentContent)
+		}
+	})
 }
