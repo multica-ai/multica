@@ -374,7 +374,7 @@ func (d *Daemon) collectQuotaCandidates(ctx context.Context, root string, rc *gc
 			if d.isActiveEnvRoot(taskDir) || d.environments.servesFrom(taskDir) {
 				continue
 			}
-			if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil {
+			if _, ownerErr := d.gcTaskDirOwner(taskDir); ownerErr != nil || execenv.QuotaHoldActive(taskDir) {
 				continue
 			}
 			meta, _ := execenv.ReadGCMeta(taskDir)
@@ -407,11 +407,11 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 	if !inspectTaskWorkdir(ctx, taskDir, ask).allCleanAndPushed() {
 		return 0, false
 	}
+	size, err := dirSizeContext(ctx, taskDir)
+	if err != nil || execenv.QuotaHoldActive(taskDir) {
+		return 0, false
+	}
 	if rc.dryRun {
-		size, err := dirSizeContext(ctx, taskDir)
-		if err != nil {
-			return 0, false
-		}
 		if prior := rc.dryRunBytesUnder(taskDir); prior > 0 {
 			size -= prior
 			if size < 0 {
@@ -427,8 +427,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 		return size, true
 	}
 
-	bytes, removed := d.cleanTaskDirIf(taskDir, func() bool {
-		return inspectTaskWorkdir(ctx, taskDir, known).allCleanAndPushed()
+	bytes, removed := d.cleanMeasuredTaskDirIf(taskDir, size, func() bool {
+		return inspectTaskWorkdir(ctx, taskDir, known).allCleanAndPushed() && !execenv.QuotaHoldActive(taskDir)
 	})
 	if !removed {
 		return 0, false
@@ -463,6 +463,9 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 		}
 	}
 
+	if execenv.QuotaHoldActive(taskDir) {
+		return 0
+	}
 	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun)
 	if removed == 0 {
 		return 0
@@ -540,7 +543,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 			continue
 		}
 		size, sizeErr := dirSizeContext(ctx, absCheckout)
-		if sizeErr != nil {
+		if sizeErr != nil || execenv.QuotaHoldActive(taskDir) {
 			continue
 		}
 		if rc.dryRun {
@@ -555,7 +558,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 			if c.State = inspectCheckoutGitState(ctx, absCheckout, known); !match(c.State) {
 				continue
 			}
-			if !d.stillOwnsTaskDir(taskDir) {
+			if execenv.QuotaHoldActive(taskDir) || !d.stillOwnsTaskDir(taskDir) {
 				break
 			}
 			if rmErr := d.removeDirAsyncOrSync(absCheckout); rmErr != nil {

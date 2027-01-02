@@ -1539,12 +1539,15 @@ func (d *Daemon) cleanTaskDir(taskDir string) (bytes int64, removed bool) {
 // stillSafe repeats the check of the local work once the directory has been
 // measured, so that files saved in the meantime are kept.
 func (d *Daemon) cleanTaskDirIf(taskDir string, stillSafe func() bool) (bytes int64, removed bool) {
+	return d.cleanMeasuredTaskDirIf(taskDir, dirSize(taskDir), stillSafe)
+}
+
+func (d *Daemon) cleanMeasuredTaskDirIf(taskDir string, bytes int64, stillSafe func() bool) (int64, bool) {
 	// Measure and inspect first, prove ownership last. Both walk the entire
 	// tree, which on a large task directory takes long enough for the validated
 	// directory to be replaced underneath us — checking before them would hand
 	// RemoveAll a path last proven ours tens of seconds earlier. This is the
 	// defense-in-depth check, so it sits immediately before the removal.
-	bytes = dirSize(taskDir)
 	if stillSafe != nil && !stillSafe() {
 		return 0, false
 	}
