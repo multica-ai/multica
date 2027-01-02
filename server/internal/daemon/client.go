@@ -384,6 +384,19 @@ func isBatchClaimUnsupported(err error) bool {
 	return reqErr.StatusCode == http.StatusNotFound
 }
 
+// isBatchClaimTransient reports a server-side failure from the batch claim
+// route. The batch handler can fail before returning a task list when one of
+// its machine-wide database passes is unavailable. The legacy per-runtime
+// route has a smaller failure surface and lets healthy runtimes keep making
+// progress while the batch route recovers.
+func isBatchClaimTransient(err error) bool {
+	var reqErr *requestError
+	if !errors.As(err, &reqErr) {
+		return false
+	}
+	return reqErr.StatusCode >= http.StatusInternalServerError && reqErr.StatusCode < 600
+}
+
 // claimTasksLegacy is the pre-batch compatibility fallback (MUL-4257): claim per
 // runtime via the legacy POST /api/daemon/runtimes/{id}/tasks/claim so a new
 // daemon still works against a server that has no batch route. Returns up to

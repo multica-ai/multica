@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // TestClaimTasksWSFirst_LegacyFallbackWhenBatchRouteMissing pins the MUL-4257
@@ -70,6 +73,83 @@ func TestClaimTasksWSFirst_LegacyFallbackWhenBatchRouteMissing(t *testing.T) {
 	}
 	if batchCalls.Load() != 1 {
 		t.Fatalf("batch route retried after being marked unsupported; calls=%d", batchCalls.Load())
+	}
+}
+
+func TestClaimTasksWSFirst_LegacyFallbackOnTransientBatchError(t *testing.T) {
+	var batchCalls, legacyCalls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/api/daemon/tasks/claim"):
+			batchCalls.Add(1)
+			http.Error(w, "failed to claim tasks", http.StatusBadGateway)
+		case strings.HasSuffix(path, "/runtimes/rt1/tasks/claim"):
+			legacyCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"task":{"id":"t1","runtime_id":"rt1","agent":{"name":"a"}}}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{}`))
+		}
+	}))
+	defer srv.Close()
+
+	d := New(Config{ServerBaseURL: srv.URL, MaxConcurrentTasks: 1}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	tasks, _, err := d.ClaimTasksWSFirst(context.Background(), "daemon-x", []string{"rt1"}, 1)
+	if err != nil {
+		t.Fatalf("ClaimTasksWSFirst: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].RuntimeID != "rt1" {
+		t.Fatalf("legacy fallback returned %#v, want one task for rt1", tasks)
+	}
+	if batchCalls.Load() != 1 || legacyCalls.Load() != 1 {
+		t.Fatalf("batch calls = %d, legacy calls = %d, want one each", batchCalls.Load(), legacyCalls.Load())
+	}
+}
+
+func TestClaimTasksWSFirst_TargetedEmptyWSResultFallsBackPerRuntime(t *testing.T) {
+	var legacyCalls atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/runtimes/rt1/tasks/claim") {
+			legacyCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"task":{"id":"t1","runtime_id":"rt1","agent":{"name":"a"}}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	d := New(Config{ServerBaseURL: srv.URL, MaxConcurrentTasks: 1}, slog.New(slog.NewTextHandler(noopWriter{}, nil)))
+	generation := d.wsRPC.attach(func(frame []byte) (*wsOutbound, error) {
+		var msg protocol.Message
+		if err := json.Unmarshal(frame, &msg); err != nil {
+			return nil, err
+		}
+		var req protocol.RPCRequestPayload
+		if err := json.Unmarshal(msg.Payload, &req); err != nil {
+			return nil, err
+		}
+		go d.wsRPC.deliver(protocol.RPCResponsePayload{
+			RequestID: req.RequestID,
+			Status:    http.StatusOK,
+			Body:      json.RawMessage(`{"tasks":[],"force_rechecked_runtime_ids":["rt1"]}`),
+		})
+		return &wsOutbound{data: frame}, nil
+	})
+	d.wsRPC.markRPCV1Supported(generation)
+
+	tasks, _, err := d.ClaimTasksWSFirst(context.Background(), "daemon-x", []string{"rt1"}, 1, "rt1")
+	if err != nil {
+		t.Fatalf("ClaimTasksWSFirst: %v", err)
+	}
+	if len(tasks) != 1 || tasks[0].ID != "t1" {
+		t.Fatalf("tasks = %#v, want one task recovered by the legacy claim", tasks)
+	}
+	if legacyCalls.Load() != 1 {
+		t.Fatalf("legacy calls = %d, want 1", legacyCalls.Load())
 	}
 }
 
