@@ -3,6 +3,7 @@
     "title": "聊天"
   },
   "composer": {
+    "sends_after_upload": "上传完成后发送",
     "no_agent": "未选择智能体",
     "revoked": "你已无法运行该智能体",
     "no_agents": "该工作区没有智能体",

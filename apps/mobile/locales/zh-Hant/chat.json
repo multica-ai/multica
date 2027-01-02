@@ -3,6 +3,7 @@
     "title": "聊天"
   },
   "composer": {
+    "sends_after_upload": "上傳完成後傳送",
     "no_agent": "未選擇 AI 代理",
     "revoked": "你已無法執行該 AI 代理",
     "no_agents": "該工作區沒有 AI 代理",

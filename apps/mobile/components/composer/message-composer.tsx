@@ -181,6 +181,14 @@ export function MessageComposer({
   const [internalText, setInternalText] = useState("");
   const [attachments, setAttachments] = useState<ComposerAttachmentItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const [queuedSend, setQueuedSend] = useState<{
+    queue: boolean;
+    sessionId: string | undefined;
+  } | null>(null);
+  const sessionId = uploadContext?.chatSessionId;
+  if (queuedSend && queuedSend.sessionId !== sessionId) setQueuedSend(null);
+  const uploading = attachments.some((a) => a.status === "uploading");
+  const uploadFailed = attachments.some((a) => a.status === "failed");
 
   // Hybrid controlled / uncontrolled pattern (React-canonical). Chat
   // passes `value`/`onChangeText` for cross-session draft persistence;
@@ -236,7 +244,7 @@ export function MessageComposer({
     hasStop: !!renderStop,
     hasQueueAction: !!queueAction,
     hasContent: text.trim().length > 0 || mentions.length > 0,
-    hasInFlightUpload: attachments.some((a) => a.status === "uploading"),
+    hasInFlightUpload: uploading,
     submitting,
     disabled,
   });
@@ -254,6 +262,11 @@ export function MessageComposer({
 
   const handleSubmit = useCallback(async (queue: boolean) => {
     if (!canSend) return;
+    if (uploading) {
+      setQueuedSend({ queue, sessionId });
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      return;
+    }
     const textSnap = text;
     const mentionsSnap = mentions;
     const attachmentsSnap = attachments;
@@ -310,7 +323,23 @@ export function MessageComposer({
     setText,
     clearMentions,
     onSubmit,
+    uploading,
+    sessionId,
   ]);
+
+  const submitRef = useRef(handleSubmit);
+  useEffect(() => {
+    submitRef.current = handleSubmit;
+  }, [handleSubmit]);
+
+  useEffect(() => {
+    if (!queuedSend || uploading) return;
+    const timer = setTimeout(() => {
+      setQueuedSend(null);
+      if (!uploadFailed) void submitRef.current(queuedSend.queue);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [queuedSend, uploading, uploadFailed]);
 
   // Send's long-press: this one message in the other mode. A native action
   // sheet rather than a second button, so the composer looks the same as
@@ -445,6 +474,7 @@ export function MessageComposer({
   }, [startUpload, t]);
 
   const onRemoveAttachment = useCallback((localId: string) => {
+    setQueuedSend(null);
     setAttachments((prev) => prev.filter((it) => it.localId !== localId));
   }, [setAttachments]);
 
@@ -600,10 +630,35 @@ export function MessageComposer({
           placeholder={resolvedPlaceholder}
           placeholderTextColor={theme.mutedForeground}
           multiline
-          editable={!disabled}
+          editable={!disabled && !queuedSend}
           className="px-4 pt-3 pb-1 text-base text-foreground"
           style={{ minHeight: 28, maxHeight: 140, textAlignVertical: "top" }}
         />
+
+        {queuedSend ? (
+          <View className="flex-row items-center gap-2 px-4 pt-1">
+            <Ionicons
+              name="time-outline"
+              size={14}
+              color={theme.mutedForeground}
+            />
+            <Text
+              className="flex-1 text-xs text-muted-foreground"
+              accessibilityLiveRegion="polite"
+            >
+              {t("composer.sends_after_upload")}
+            </Text>
+            <Pressable
+              onPress={() => setQueuedSend(null)}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
+              <Text className="text-xs font-medium">
+                {t("common:actions.cancel")}
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         <View className="flex-row items-center px-2 pb-2 pt-1">
           {/* @ leads the toolbar — highest-signal attachment (only one
@@ -642,7 +697,7 @@ export function MessageComposer({
               variant="default"
               onPress={() => void handleSubmit(primaryQueues)}
               onLongPress={offersAlternate ? showAlternate : undefined}
-              disabled={!canSend}
+              disabled={!canSend || !!queuedSend}
               hitSlop={12}
               className="h-8 w-8 rounded-full"
               accessibilityLabel={
@@ -652,7 +707,7 @@ export function MessageComposer({
                     ? queueAction.steerAccessibilityLabel
                     : t("composer.send")
               }
-              accessibilityState={{ disabled: !canSend }}
+              accessibilityState={{ disabled: !canSend || !!queuedSend }}
               accessibilityActions={
                 offersAlternate && queueAction
                   ? [{

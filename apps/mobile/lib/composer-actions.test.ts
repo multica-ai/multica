@@ -102,7 +102,7 @@ describe("composerActions", () => {
 
   it("keeps Stop reachable while an attachment uploads", () => {
     expect(composerActions({ ...chatDuringReply, hasInFlightUpload: true })).toEqual({
-      canSend: false,
+      canSend: true,
       showStop: true,
       offersAlternate: false,
       primaryQueues: false,
