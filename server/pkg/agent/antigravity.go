@@ -996,7 +996,8 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	prompt += mcpRun.promptNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
-	args := buildAntigravityArgs(logPath, timeout, opts, allowSettings, b.cfg.Logger)
+	catalogModels := lastDiscoveredModels(discoveryCacheKey("antigravity", agyCmd))
+	args := buildAntigravityArgsWithCatalog(logPath, timeout, opts, allowSettings, catalogModels, b.cfg.Logger)
 
 	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
 	hideAgentWindow(cmd)
@@ -1384,7 +1385,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			// next run. Runs that produced output skip this, so back-to-back
 			// tasks do not overlap an extra agy process.
 			refreshExpiredModelCache(ctx, discoveryCacheKey("antigravity", agyCmd), func(callCtx context.Context) (Catalog, error) {
-				return discovered(discoverAntigravityModels(callCtx, agyCmd))
+				return discoverAntigravityCatalog(callCtx, agyCmd)
 			})
 		}
 
@@ -1834,13 +1835,30 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 // by the time we build argv the value is either empty or known-good. When
 // opts.Model is empty we omit the flag and agy resolves its own default.
 func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, logger *slog.Logger) []string {
+	return buildAntigravityArgsWithCatalog(logPath, timeout, opts, allowSettings, nil, logger)
+}
+
+func buildAntigravityArgsWithCatalog(logPath string, timeout time.Duration, opts ExecOptions, allowSettings bool, catalog []Model, logger *slog.Logger) []string {
 	args := []string{
 		"--input-format", "stream-json",
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 	}
-	if opts.Model != "" {
-		args = append(args, "--model", opts.Model)
+	model := opts.Model
+	if opts.ThinkingLevel != "" && model != "" {
+		// agy rejects `--model <base>-<level> --effort <other>` as a conflict.
+		// Strip the trailing effort suffix only when the discovered catalog
+		// confirms `<base>` advertises `<level>`, so real model IDs or
+		// unverified selectors are never mutated.
+		if matched, suffix, ok := matchAntigravityCatalogModel(model, catalog); ok && suffix != "" {
+			model = matched.ID
+		}
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if opts.ThinkingLevel != "" {
+		args = append(args, "--effort", opts.ThinkingLevel)
 	}
 	// agy's --print-timeout has NO "disabled" value and DEFAULTS TO 5m when the
 	// flag is omitted, so "no cap" cannot be expressed by dropping it — that
@@ -1861,10 +1879,17 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 		// agy loads .agents/mcp_config.json from every --add-dir directory.
 		args = append(args, "--add-dir", opts.antigravityMcpDir)
 	}
-	args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)
-	customBlocked := antigravityBlockedArgs
+	extraBlocked := antigravityBlockedArgs
+	if opts.ThinkingLevel != "" {
+		// Block --effort only when Multica is supplying it via ThinkingLevel;
+		// when ThinkingLevel is unset, preserve user-configured custom_args.
+		extraBlocked = maps.Clone(antigravityBlockedArgs)
+		extraBlocked["--effort"] = blockedWithValue
+	}
+	args = append(args, filterCustomArgs(opts.ExtraArgs, extraBlocked, logger)...)
+	customBlocked := extraBlocked
 	if allowSettings {
-		customBlocked = maps.Clone(antigravityBlockedArgs)
+		customBlocked = maps.Clone(extraBlocked)
 		delete(customBlocked, "--settings")
 	}
 	args = append(args, filterCustomArgs(opts.CustomArgs, customBlocked, logger)...)
@@ -1880,16 +1905,23 @@ func buildAntigravityArgs(logPath string, timeout time.Duration, opts ExecOption
 // rejected; with no catalog at all validation fails OPEN and agy resolves the
 // value itself.
 func validateAntigravityModel(ctx context.Context, cmd Command, model string) error {
-	last := lastDiscoveredModels(discoveryCacheKey("antigravity", cmd))
+	cacheKey := discoveryCacheKey("antigravity", cmd)
+	last := lastDiscoveredModels(cacheKey)
 	if len(last) > 0 && antigravityModelError(model, last) == nil {
 		return nil
 	}
 	catalog, _ := ListModels(ctx, "antigravity", cmd)
-	if len(last) > 0 && len(catalog.Models) == 0 {
-		return fmt.Errorf(
-			"antigravity model %q is not in the last model list from `agy models`, and refreshing that list failed; if the model is new, try again later",
-			model,
-		)
+	if !catalog.Verified() {
+		if latest := lastDiscoveredModels(cacheKey); len(latest) > 0 {
+			if antigravityModelError(model, latest) == nil {
+				return nil
+			}
+			return fmt.Errorf(
+				"antigravity model %q is not in the last model list from `agy models`, and refreshing that list failed; if the model is new, try again later",
+				model,
+			)
+		}
+		return nil
 	}
 	return antigravityModelError(model, catalog.Models)
 }
@@ -1906,11 +1938,11 @@ func antigravityModelError(model string, available []Model) error {
 	if model == "" || len(available) == 0 {
 		return nil
 	}
+	if _, _, ok := matchAntigravityCatalogModel(model, available); ok {
+		return nil
+	}
 	ids := make([]string, 0, len(available))
 	for _, m := range available {
-		if m.ID == model {
-			return nil
-		}
 		ids = append(ids, m.ID)
 	}
 	return fmt.Errorf(

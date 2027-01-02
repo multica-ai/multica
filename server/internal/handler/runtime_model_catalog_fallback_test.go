@@ -330,3 +330,138 @@ func TestReportModelListResult_PartialHermesReportProvidesConfirmedEffort(t *tes
 	}
 
 }
+
+func TestReportModelListResult_AntigravityFailedHelpWithAndWithoutServerCache(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("cold fallback with server cache serves cached catalog labelled cached", func(t *testing.T) {
+		cache := withModelListStores(t)
+		seedReq, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := reportModelList(t, seedReq.ID, map[string]any{
+			"status":    "completed",
+			"supported": true,
+			"models": []ModelEntry{{
+				ID:       "gemini-4-neon",
+				Label:    "Gemini 4 Neon",
+				Thinking: &ModelThinking{SupportedLevels: []ThinkingLevel{{Value: "low", Label: "Low"}, {Value: "high", Label: "High"}}},
+			}},
+		}); w.Code != http.StatusOK {
+			t.Fatalf("seed catalog: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		seeded, err := cache.Get(ctx, testRuntimeID)
+		if err != nil || seeded == nil {
+			t.Fatalf("expected cached catalog, got %v err=%v", seeded, err)
+		}
+
+		// Cold daemon reports ungrouped models with fallback=true and
+		// effort_discovery_incomplete=false.
+		req, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := reportModelList(t, req.ID, map[string]any{
+			"status":                      "completed",
+			"supported":                   true,
+			"fallback":                    true,
+			"effort_discovery_incomplete": false,
+			"models": []ModelEntry{
+				{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+				{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+			},
+		}); w.Code != http.StatusOK {
+			t.Fatalf("cold fallback: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+
+		stored, err := testHandler.ModelListStore.Get(ctx, req.ID)
+		if err != nil || stored == nil {
+			t.Fatalf("get request: %v %v", stored, err)
+		}
+		if stored.Status != ModelListCompleted || !stored.Cached || stored.CachedAt == nil || !stored.CachedAt.Equal(seeded.StoredAt) {
+			t.Fatalf("expected cached catalog substitution, got status=%s cached=%v cached_at=%v want %v",
+				stored.Status, stored.Cached, stored.CachedAt, seeded.StoredAt)
+		}
+		if len(stored.Models) != 1 || stored.Models[0].ID != "gemini-4-neon" || stored.Models[0].Thinking == nil {
+			t.Fatalf("expected grouped cached catalog, got %+v", stored.Models)
+		}
+	})
+
+	t.Run("cold fallback without server cache returns ungrouped list without caching", func(t *testing.T) {
+		cache := withModelListStores(t)
+		req, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := reportModelList(t, req.ID, map[string]any{
+			"status":                      "completed",
+			"supported":                   true,
+			"fallback":                    true,
+			"effort_discovery_incomplete": false,
+			"models": []ModelEntry{
+				{ID: "gemini-4-neon-low", Label: "Gemini 4 Neon (Low)"},
+				{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"},
+			},
+		}); w.Code != http.StatusOK {
+			t.Fatalf("cold fallback: expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		stored, err := testHandler.ModelListStore.Get(ctx, req.ID)
+		if err != nil || stored == nil {
+			t.Fatalf("get request: %v %v", stored, err)
+		}
+		if stored.Status != ModelListCompleted || stored.Cached || len(stored.Models) != 2 {
+			t.Fatalf("cold fallback without cache: got status=%s cached=%v models=%+v", stored.Status, stored.Cached, stored.Models)
+		}
+		if snap, err := cache.Get(ctx, testRuntimeID); err != nil || snap != nil {
+			t.Fatalf("cold fallback must not seed server cache: snap=%v err=%v", snap, err)
+		}
+	})
+
+	t.Run("warm failed refresh keeps server cache and reports failure with or without cache", func(t *testing.T) {
+		for _, seedCache := range []bool{true, false} {
+			cache := withModelListStores(t)
+			if seedCache {
+				seedReq, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if w := reportModelList(t, seedReq.ID, map[string]any{
+					"status":    "completed",
+					"supported": true,
+					"models":    []ModelEntry{{ID: "gemini-4-neon", Label: "Gemini 4 Neon"}},
+				}); w.Code != http.StatusOK {
+					t.Fatalf("seed catalog: %d %s", w.Code, w.Body.String())
+				}
+			}
+
+			req, err := testHandler.ModelListStore.Create(ctx, testRuntimeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if w := reportModelList(t, req.ID, map[string]any{
+				"status": "failed",
+				"error":  "antigravity `--help` probe failed; keeping previous model catalog",
+			}); w.Code != http.StatusOK {
+				t.Fatalf("failed refresh (seedCache=%v): expected 200, got %d: %s", seedCache, w.Code, w.Body.String())
+			}
+			stored, err := testHandler.ModelListStore.Get(ctx, req.ID)
+			if err != nil || stored == nil {
+				t.Fatalf("get request: %v %v", stored, err)
+			}
+			if stored.Status != ModelListFailed || stored.Error == "" || len(stored.Models) != 0 {
+				t.Fatalf("warm failed refresh (seedCache=%v) must fail cleanly: got %+v", seedCache, stored)
+			}
+			snap, err := cache.Get(ctx, testRuntimeID)
+			if err != nil {
+				t.Fatalf("cache get: %v", err)
+			}
+			if seedCache && (snap == nil || len(snap.Models) != 1 || snap.Models[0].ID != "gemini-4-neon") {
+				t.Fatalf("warm failed refresh must preserve existing server cache, got %+v", snap)
+			}
+			if !seedCache && snap != nil {
+				t.Fatalf("warm failed refresh without cache must keep cache empty, got %+v", snap)
+			}
+		}
+	})
+}

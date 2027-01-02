@@ -216,51 +216,51 @@ func TestAntigravitySubprocessesDisableAutoUpdate(t *testing.T) {
 	tests := []struct {
 		name           string
 		explicit       string // AGY_CLI_DISABLE_AUTO_UPDATE in the agent's environment; "" for none
-		wantFirstArg   string
+		wantFirstArgs  []string
 		wantAutoUpdate []string
 		launch         func(t *testing.T, record string)
 	}{
 		{
 			name:           "Execute",
-			wantFirstArg:   "--input-format",
+			wantFirstArgs:  []string{"--input-format"},
 			wantAutoUpdate: []string{"true"},
 			launch:         launchFakeAntigravityExecute,
 		},
 		{
 			name:           "Execute keeps an explicit false",
 			explicit:       "false",
-			wantFirstArg:   "--input-format",
+			wantFirstArgs:  []string{"--input-format"},
 			wantAutoUpdate: []string{"false"},
 			launch:         launchFakeAntigravityExecute,
 		},
 		{
 			name:           "discoverAntigravityModels",
-			wantFirstArg:   "models",
+			wantFirstArgs:  []string{"models", "--help"},
 			wantAutoUpdate: []string{"true"},
 			launch:         launchFakeAntigravityModels,
 		},
 		{
 			name:           "antigravityHelp",
-			wantFirstArg:   "--help",
+			wantFirstArgs:  []string{"--help"},
 			wantAutoUpdate: []string{"true"},
 			launch:         launchFakeAntigravityHelp,
 		},
 		{
 			name:           "DetectVersion",
-			wantFirstArg:   "--version",
+			wantFirstArgs:  []string{"--version"},
 			wantAutoUpdate: []string{"true"},
 			launch:         launchFakeAntigravityVersionProbe,
 		},
 		{
 			name:           "DetectVersion keeps an explicit false",
 			explicit:       "false",
-			wantFirstArg:   "--version",
+			wantFirstArgs:  []string{"--version"},
 			wantAutoUpdate: []string{"false"},
 			launch:         launchFakeAntigravityVersionProbe,
 		},
 		{
 			name:           "DetectVersion for another provider's command adds nothing",
-			wantFirstArg:   "--version",
+			wantFirstArgs:  []string{"--version"},
 			wantAutoUpdate: nil,
 			launch: func(t *testing.T, record string) {
 				launchFakeAntigravityDetectVersion(t, NewCommand(os.Args[0], nil))
@@ -280,15 +280,16 @@ func TestAntigravitySubprocessesDisableAutoUpdate(t *testing.T) {
 			tt.launch(t, record)
 
 			invocations := readFakeAntigravityInvocations(t, record)
-			if len(invocations) != 1 {
-				t.Fatalf("fake agy recorded %d invocations (%+v), want 1", len(invocations), invocations)
+			if len(invocations) != len(tt.wantFirstArgs) {
+				t.Fatalf("fake agy recorded %d invocations (%+v), want %d", len(invocations), invocations, len(tt.wantFirstArgs))
 			}
-			got := invocations[0]
-			if len(got.Args) == 0 || got.Args[0] != tt.wantFirstArg {
-				t.Errorf("fake agy argv = %q, want it to start with %q", got.Args, tt.wantFirstArg)
-			}
-			if !slices.Equal(got.AutoUpdate, tt.wantAutoUpdate) {
-				t.Errorf("fake agy saw AGY_CLI_DISABLE_AUTO_UPDATE=%q, want %q", got.AutoUpdate, tt.wantAutoUpdate)
+			for i, got := range invocations {
+				if len(got.Args) == 0 || got.Args[0] != tt.wantFirstArgs[i] {
+					t.Errorf("fake agy invocation %d argv = %q, want it to start with %q", i, got.Args, tt.wantFirstArgs[i])
+				}
+				if !slices.Equal(got.AutoUpdate, tt.wantAutoUpdate) {
+					t.Errorf("fake agy invocation %d saw AGY_CLI_DISABLE_AUTO_UPDATE=%q, want %q", i, got.AutoUpdate, tt.wantAutoUpdate)
+				}
 			}
 		})
 	}

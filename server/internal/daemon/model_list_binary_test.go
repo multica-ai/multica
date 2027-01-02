@@ -413,3 +413,83 @@ exit 2
 		t.Fatalf("failed probes must report a reason: %+v", report)
 	}
 }
+
+func TestHandleModelList_AntigravityFailedHelpColdAndWarm(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	fx := newModelListFixture(t)
+	d := fx.daemon
+
+	dir := t.TempDir()
+	failHelpFlag := filepath.Join(dir, "fail-help")
+	bin := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  if [ -f "` + failHelpFlag + `" ]; then
+    echo "transient help failure" >&2
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.Agents = map[string]AgentEntry{"antigravity": {Path: bin}}
+	rt := Runtime{ID: "rt-agy", Provider: "antigravity"}
+	d.runtimeIndex[rt.ID] = rt
+
+	origListModels := listModels
+	listModels = agent.ListModels
+	t.Cleanup(func() { listModels = origListModels })
+
+	// 1. Cold start with failing --help: reports completed + fallback=true and
+	// effort_discovery_incomplete=false so the server's normal fallback branch
+	// applies.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.handleModelList(context.Background(), rt, "req-cold")
+	_, _, _, report := fx.snapshot()
+	if report["status"] != "completed" || report["fallback"] != true || report["effort_discovery_incomplete"] != false {
+		t.Fatalf("cold failed --help report = %+v, want completed fallback=true effort_discovery_incomplete=false", report)
+	}
+	models, _ := report["models"].([]any)
+	if len(models) != 2 {
+		t.Fatalf("cold failed --help models = %+v, want 2 ungrouped rows", models)
+	}
+
+	// 2. Healthy refresh populates the daemon's verified grouped catalog.
+	if err := os.Remove(failHelpFlag); err != nil {
+		t.Fatal(err)
+	}
+	d.handleModelList(context.Background(), rt, "req-warm")
+	_, _, _, report = fx.snapshot()
+	if report["status"] != "completed" || report["fallback"] != false {
+		t.Fatalf("healthy report = %+v, want completed fallback=false", report)
+	}
+	models, _ = report["models"].([]any)
+	if len(models) != 1 || models[0].(map[string]any)["id"] != "gemini-4-neon" {
+		t.Fatalf("healthy models = %+v, want grouped gemini-4-neon", models)
+	}
+
+	// 3. Subsequent failed --help while daemon holds a previous catalog must
+	// report status=failed rather than returning the previous list as a live
+	// refresh.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.handleModelList(context.Background(), rt, "req-degraded")
+	_, _, _, report = fx.snapshot()
+	if report["status"] != "failed" || report["error"] == "" {
+		t.Fatalf("warm failed --help report = %+v, want status=failed with error", report)
+	}
+}

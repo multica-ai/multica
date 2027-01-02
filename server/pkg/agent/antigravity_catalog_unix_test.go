@@ -38,6 +38,9 @@ if [ "$1" = models ]; then
   cat "$0.catalog"
   exit 0
 fi
+if [ "$1" = --help ]; then
+  exit 0
+fi
 echo run >> "$0.calls"
 `+onRun+"\n"))
 	cfg := Config{ExecutablePath: path, Logger: quietAntigravityLogger()}

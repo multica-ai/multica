@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -181,10 +182,11 @@ var errACPEffortDiscoveryIncomplete = errors.New("ACP per-model effort discovery
 // kicks off at most one background refresh per cache key so task startup
 // latency never stalls on a cold discovery subprocess.
 type modelCacheEntry struct {
-	models      []Model
-	unavailable []UnavailableModel
-	freshUntil  time.Time
-	staleUntil  time.Time
+	models            []Model
+	unavailable       []UnavailableModel
+	cliThinkingLevels []string
+	freshUntil        time.Time
+	staleUntil        time.Time
 	// started orders discovery runs: a run may replace the entry only when it
 	// started after the run that wrote it, whichever finished first.
 	started uint64
@@ -250,10 +252,10 @@ func ListModels(ctx context.Context, providerType string, runtimeCmd Command) (C
 		})
 	case "antigravity":
 		// agy 1.0.6 added a `--model` flag plus an `agy models` catalog
-		// command (MUL-3125). Enumerate it on demand like the other
-		// dynamic-discovery backends.
+		// command (MUL-3125); agy 1.2.11+ also exposes `--effort`. Enumerate
+		// both on demand like the other dynamic-discovery backends.
 		return cachedDiscoveryWithContext(ctx, discoveryCacheKey(providerType, runtimeCmd), func(callCtx context.Context) (Catalog, error) {
-			return discovered(discoverAntigravityModels(callCtx, runtimeCmd))
+			return discoverAntigravityCatalog(callCtx, runtimeCmd)
 		})
 	case "traecli":
 		// Official TRAE CLI is ACP-native: it returns its model catalog from
@@ -558,16 +560,45 @@ func ModelKnownIncompatibleWithProvider(providerType, model string) bool {
 // effort catalog only when the modifier is syntactically a context size.
 var claudeContextWindowTagRe = regexp.MustCompile(`\[[1-9][0-9]*[km]\]$`)
 
+// matchAntigravityCatalogModel matches an Antigravity model selector against a
+// discovered catalog. Exact catalog IDs win first (base models, single-variant
+// models, and legacy ungrouped catalogs); otherwise a legacy effort-suffixed
+// selector matches only when it equals `<base.ID>-<level.Value>` for an effort
+// level explicitly advertised on that catalog entry.
+func matchAntigravityCatalogModel(model string, catalog []Model) (matched Model, suffix string, ok bool) {
+	if model == "" || len(catalog) == 0 {
+		return Model{}, "", false
+	}
+	for _, m := range catalog {
+		if m.ID == model {
+			return m, "", true
+		}
+	}
+	for _, m := range catalog {
+		if m.Thinking == nil {
+			continue
+		}
+		for _, lvl := range m.Thinking.SupportedLevels {
+			if m.ID+"-"+lvl.Value == model {
+				return m, lvl.Value, true
+			}
+		}
+	}
+	return Model{}, "", false
+}
+
 // modelIDForCapabilityLookup returns the catalog identity for a runtime-native
 // model string. It never changes the value persisted on the agent or passed to
 // the provider CLI. Claude context-window variants share their base model's
 // capabilities; every other provider and malformed/unknown modifier retains
-// exact-match behavior.
+// exact-match behavior. (Antigravity legacy effort-suffixed slugs use a
+// stricter exact-first + supported-level-checked lookup in
+// findCatalogModelForThinking so invalid slugs stay fail-closed.)
 func modelIDForCapabilityLookup(providerType, model string) string {
-	if providerType != "claude" {
-		return model
+	if providerType == "claude" {
+		return claudeContextWindowTagRe.ReplaceAllString(model, "")
 	}
-	return claudeContextWindowTagRe.ReplaceAllString(model, "")
+	return model
 }
 
 func isRuntimeSpecificModelID(model string) bool {
@@ -602,19 +633,19 @@ func cachedDiscoveryWithContext(ctx context.Context, key string, fn func(context
 	if live, _ := ctx.Value(liveModelDiscoveryKey{}).(bool); live {
 		return liveDiscovery(ctx, key, fn)
 	}
-	now := modelCacheNow()
 	modelCacheMu.Lock()
+	now := modelCacheNow()
 	if entry, ok := modelCache[key]; ok {
 		if now.Before(entry.freshUntil) {
-			out, unavailable := entry.models, entry.unavailable
+			out, unavailable, cliLevels := entry.models, entry.unavailable, slices.Clone(entry.cliThinkingLevels)
 			modelCacheMu.Unlock()
-			return Catalog{Models: out, Unavailable: unavailable}, nil
+			return Catalog{Models: out, Unavailable: unavailable, CLIThinkingLevels: cliLevels}, nil
 		}
 		if now.Before(entry.staleUntil) {
-			out, unavailable := entry.models, entry.unavailable
+			out, unavailable, cliLevels := entry.models, entry.unavailable, slices.Clone(entry.cliThinkingLevels)
 			modelCacheMu.Unlock()
 			refreshExpiredModelCache(ctx, key, fn)
-			return Catalog{Models: out, Unavailable: unavailable}, nil
+			return Catalog{Models: out, Unavailable: unavailable, CLIThinkingLevels: cliLevels}, nil
 		}
 	}
 	started := nextModelDiscoveryLocked()
@@ -712,33 +743,81 @@ func refreshExpiredModelCache(ctx context.Context, key string, fn func(context.C
 	}()
 }
 
+// lastDiscoveredCatalog returns the last verified catalog stored under key,
+// however old it is, without starting discovery or scheduling a background
+// refresh.
+func lastDiscoveredCatalog(key string) (Catalog, bool) {
+	modelCacheMu.Lock()
+	defer modelCacheMu.Unlock()
+	entry, ok := modelCache[key]
+	if !ok || len(entry.models) == 0 {
+		return Catalog{}, false
+	}
+	return Catalog{
+		Models:            entry.models,
+		Unavailable:       entry.unavailable,
+		CLIThinkingLevels: slices.Clone(entry.cliThinkingLevels),
+	}, true
+}
+
 // lastDiscoveredModels returns the last verified catalog stored under key,
 // however old it is, without starting discovery.
 func lastDiscoveredModels(key string) []Model {
+	cat, _ := lastDiscoveredCatalog(key)
+	return cat.Models
+}
+
+// LastDiscoveredAntigravityCatalog returns the last verified Antigravity
+// catalog without spawning `agy models` or `agy --help` (and without
+// triggering a stale-while-revalidate background refresh) whenever that
+// catalog already recognises model. This preserves the #8051 invariant that
+// launching a known Antigravity model never starts a pre-launch `agy` probe,
+// even after the 15m/30m cache windows elapse.
+func LastDiscoveredAntigravityCatalog(runtimeCmd Command, model string) (Catalog, bool) {
+	if model == "" {
+		return Catalog{}, false
+	}
+	cat, ok := lastDiscoveredCatalog(discoveryCacheKey("antigravity", runtimeCmd))
+	if !ok || antigravityModelError(model, cat.Models) != nil {
+		return Catalog{}, false
+	}
+	return cat, true
+}
+
+// SetModelCacheNowForTest overrides the clock used by the model discovery
+// cache and returns a restore function. For tests only.
+func SetModelCacheNowForTest(fn func() time.Time) func() {
 	modelCacheMu.Lock()
-	defer modelCacheMu.Unlock()
-	return modelCache[key].models
+	prev := modelCacheNow
+	modelCacheNow = fn
+	modelCacheMu.Unlock()
+	return func() {
+		modelCacheMu.Lock()
+		modelCacheNow = prev
+		modelCacheMu.Unlock()
+	}
 }
 
 // storeModelCacheEntry memoizes catalog unless the entry already holds the
 // result of a run that started later.
 func storeModelCacheEntry(key string, started uint64, catalog Catalog) {
-	now := modelCacheNow()
 	staleTTL := modelCacheStaleTTL
 	if staleTTL < modelCacheTTL {
 		staleTTL = modelCacheTTL
 	}
 	modelCacheMu.Lock()
 	defer modelCacheMu.Unlock()
+	now := modelCacheNow()
 	if entry, ok := modelCache[key]; ok && entry.started > started {
 		return
 	}
 	modelCache[key] = modelCacheEntry{
-		models:      catalog.Models,
-		unavailable: catalog.Unavailable,
-		freshUntil:  now.Add(modelCacheTTL),
-		staleUntil:  now.Add(staleTTL),
-		started:     started,
+		models:            catalog.Models,
+		unavailable:       catalog.Unavailable,
+		cliThinkingLevels: slices.Clone(catalog.CLIThinkingLevels),
+		freshUntil:        now.Add(modelCacheTTL),
+		staleUntil:        now.Add(staleTTL),
+		started:           started,
 	}
 }
 
@@ -2803,12 +2882,58 @@ func acpModelLabel(name, modelID string) string {
 // default. cachedDiscovery never caches empty results, so this retries on
 // the next request once the cause clears.
 func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model, error) {
+	catalog, err := discoverAntigravityCatalog(ctx, runtimeCmd)
+	return catalog.Models, err
+}
+
+func discoverAntigravityCatalog(ctx context.Context, runtimeCmd Command) (Catalog, error) {
+	cacheKey := discoveryCacheKey("antigravity", runtimeCmd)
 	if runtimeCmd.Path == "" {
 		runtimeCmd.Path = "agy"
 	}
 	if _, err := exec.LookPath(runtimeCmd.Path); err != nil {
-		return nil, nil
+		return Catalog{}, nil
 	}
+	raw, err := runAntigravityModelsCmd(ctx, runtimeCmd)
+	if err != nil && len(raw) == 0 {
+		return Catalog{}, nil
+	}
+	models := parseAntigravityModels(string(raw))
+	if len(models) == 0 {
+		return Catalog{}, nil
+	}
+	effortHelp := readAntigravityEffortHelp(ctx, runtimeCmd)
+	if effortHelp.failed {
+		// Preserve the last complete catalog when `agy --help` fails or times
+		// out: returning an error keeps the prior cached entry in place without
+		// reporting it as a successful live refresh if the server has no cached
+		// catalog of its own.
+		if _, ok := lastDiscoveredCatalog(cacheKey); ok {
+			return Catalog{}, errors.New("antigravity `--help` probe failed; keeping previous model catalog")
+		}
+		// On a cold start with no prior daemon catalog, return the ungrouped
+		// rows as a regular Fallback (leaving EffortDiscoveryIncomplete unset)
+		// so the server substitutes its own cached catalog (labelled cached)
+		// when present, or serves the ungrouped list without caching it.
+		return Catalog{
+			Models:   models,
+			Fallback: true,
+		}, nil
+	}
+	if effortHelp.supported {
+		allowed := effortHelp.flag
+		if len(allowed) == 0 {
+			allowed = antigravityDefaultEffortLevels
+		}
+		models = groupAntigravityModels(models, allowed)
+	}
+	return Catalog{
+		Models:            models,
+		CLIThinkingLevels: effortHelp.flag,
+	}, nil
+}
+
+func runAntigravityModelsCmd(ctx context.Context, runtimeCmd Command) ([]byte, error) {
 	// `agy models` is a local enumeration (no network round-trip), so a
 	// short cap is plenty; keep it generous enough to absorb cold starts.
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -2818,11 +2943,225 @@ func discoverAntigravityModels(ctx context.Context, runtimeCmd Command) ([]Model
 	// Discovery runs with the daemon's environment (no agent custom_env here),
 	// so the auto-update guard has to be injected explicitly.
 	cmd.Env = antigravityEnv(cmd.Environ())
-	out, err := outputOwned(cmd, runtimeCmd.logger)
-	if err != nil && len(out) == 0 {
-		return nil, nil
+	return outputOwned(cmd, runtimeCmd.logger)
+}
+
+var (
+	antigravityEffortFlagRe        = regexp.MustCompile(`(?m)^\s*--effort(?:[ =\t]|$)`)
+	antigravityEffortValuesRe      = regexp.MustCompile(`(?m)--effort\b[^\n(]*\(([^)\n]+)\)`)
+	antigravityDefaultEffortLevels = []string{"none", "low", "medium", "high", "xhigh", "max"}
+	antigravityEffortOrder         = map[string]int{
+		"none":   0,
+		"low":    1,
+		"medium": 2,
+		"high":   3,
+		"xhigh":  4,
+		"max":    5,
 	}
-	return parseAntigravityModels(string(out)), nil
+	antigravityEffortLabel = map[string]string{
+		"none":   "None",
+		"low":    "Low",
+		"medium": "Medium",
+		"high":   "High",
+		"xhigh":  "Extra high",
+		"max":    "Max",
+	}
+)
+
+type antigravityEffortHelp struct {
+	// flag is the binary's own `--effort` vocabulary surfaced as
+	// Catalog.CLIThinkingLevels: nil when unknown, empty non-nil slice when
+	// the binary predates `--effort`.
+	flag      []string
+	supported bool
+	failed    bool
+}
+
+func readAntigravityEffortHelp(ctx context.Context, runtimeCmd Command) antigravityEffortHelp {
+	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := runtimeCmd.exec(runCtx, "--help")
+	hideAgentWindow(cmd)
+	cmd.Env = antigravityEnv(cmd.Environ())
+	// `agy --help` writes usage to stderr, so capture combined output.
+	out, err := combinedOutputOwned(cmd, runtimeCmd.logger)
+	if err != nil {
+		// Some binaries exit non-zero on --help while still printing full
+		// usage; only parse a failed run if it actually advertises --effort.
+		if !antigravityEffortFlagRe.MatchString(string(out)) {
+			return antigravityEffortHelp{failed: true}
+		}
+	}
+	return parseAntigravityEffortHelp(string(out))
+}
+
+func parseAntigravityEffortHelp(helpText string) antigravityEffortHelp {
+	if match := antigravityEffortValuesRe.FindStringSubmatch(helpText); len(match) >= 2 {
+		parts := strings.FieldsFunc(match[1], func(r rune) bool {
+			return r == '|' || r == ','
+		})
+		var values []string
+		seen := map[string]bool{}
+		for _, raw := range parts {
+			tok := strings.ToLower(strings.TrimSpace(raw))
+			if tok == "" || seen[tok] || !isValidDynamicThinkingValue(tok) {
+				continue
+			}
+			seen[tok] = true
+			values = append(values, tok)
+		}
+		if len(values) > 0 {
+			return antigravityEffortHelp{flag: values, supported: true}
+		}
+	}
+	if antigravityEffortFlagRe.MatchString(helpText) {
+		return antigravityEffortHelp{supported: true}
+	}
+	return antigravityEffortHelp{flag: []string{}, supported: false}
+}
+
+func antigravityEffortMatchesLabel(level, labelSuffix string) bool {
+	norm := strings.ToLower(strings.TrimSpace(labelSuffix))
+	if norm == level {
+		return true
+	}
+	if disp, ok := antigravityEffortLabel[level]; ok && strings.EqualFold(norm, disp) {
+		return true
+	}
+	return false
+}
+
+func splitAntigravityEffortVariant(m Model, allowed map[string]bool) (baseID, baseLabel, level string, ok bool) {
+	dash := strings.LastIndexByte(m.ID, '-')
+	if dash <= 0 || dash == len(m.ID)-1 {
+		return "", "", "", false
+	}
+	candBaseID := m.ID[:dash]
+	candLevel := m.ID[dash+1:]
+	if !allowed[candLevel] {
+		return "", "", "", false
+	}
+	candBaseLabel := candBaseID
+	if m.Label != m.ID {
+		openParen := strings.LastIndex(m.Label, " (")
+		if openParen <= 0 || !strings.HasSuffix(m.Label, ")") {
+			return "", "", "", false
+		}
+		labelSuffix := m.Label[openParen+2 : len(m.Label)-1]
+		if !antigravityEffortMatchesLabel(candLevel, labelSuffix) {
+			return "", "", "", false
+		}
+		candBaseLabel = strings.TrimSpace(m.Label[:openParen])
+		if candBaseLabel == "" {
+			candBaseLabel = candBaseID
+		}
+	}
+	return candBaseID, candBaseLabel, candLevel, true
+}
+
+func antigravityThinkingLevels(values []string) []ThinkingLevel {
+	ordered := make([]string, len(values))
+	copy(ordered, values)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		oi, oki := antigravityEffortOrder[ordered[i]]
+		oj, okj := antigravityEffortOrder[ordered[j]]
+		switch {
+		case oki && okj:
+			return oi < oj
+		case oki:
+			return true
+		case okj:
+			return false
+		default:
+			return false
+		}
+	})
+	out := make([]ThinkingLevel, 0, len(ordered))
+	for _, value := range ordered {
+		label, ok := antigravityEffortLabel[value]
+		if !ok {
+			label = strings.Title(value) //nolint:staticcheck
+		}
+		out = append(out, ThinkingLevel{Value: value, Label: label})
+	}
+	return out
+}
+
+// groupAntigravityModels collapses effort-suffixed `agy models` rows (for
+// example `gemini-4-neon-high`, `gemini-4-neon-xhigh`, `gemini-4-neon-medium`,
+// `gemini-4-neon-low`) into one base model entry carrying per-model
+// Thinking.SupportedLevels. Only families with 2+ distinct effort variants are
+// collapsed so single-variant and non-effort models (such as
+// `claude-opus-4-6-thinking`) remain verbatim.
+func groupAntigravityModels(models []Model, allowedLevels []string) []Model {
+	if len(models) == 0 || len(allowedLevels) == 0 {
+		return models
+	}
+	allowed := make(map[string]bool, len(allowedLevels))
+	for _, l := range allowedLevels {
+		allowed[l] = true
+	}
+
+	type family struct {
+		baseID    string
+		baseLabel string
+		levels    []string
+		seenLevel map[string]bool
+	}
+	families := map[string]*family{}
+	rowFamily := make([]string, len(models))
+
+	for i, m := range models {
+		baseID, baseLabel, level, ok := splitAntigravityEffortVariant(m, allowed)
+		if !ok {
+			continue
+		}
+		f, exists := families[baseID]
+		if !exists {
+			f = &family{
+				baseID:    baseID,
+				baseLabel: baseLabel,
+				seenLevel: map[string]bool{},
+			}
+			families[baseID] = f
+		}
+		if !f.seenLevel[level] {
+			f.seenLevel[level] = true
+			f.levels = append(f.levels, level)
+		}
+		rowFamily[i] = baseID
+	}
+
+	emitted := map[string]bool{}
+	out := make([]Model, 0, len(models))
+	for i, m := range models {
+		baseID := rowFamily[i]
+		if baseID == "" {
+			if f, ok := families[m.ID]; ok && len(f.levels) >= 2 {
+				baseID = m.ID
+			}
+		}
+		if baseID != "" {
+			f := families[baseID]
+			if len(f.levels) >= 2 {
+				if emitted[baseID] {
+					continue
+				}
+				emitted[baseID] = true
+				out = append(out, Model{
+					ID:       f.baseID,
+					Label:    f.baseLabel,
+					Provider: "antigravity",
+					Thinking: &ModelThinking{
+						SupportedLevels: antigravityThinkingLevels(f.levels),
+					},
+				})
+				continue
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // parseAntigravityModels turns `agy models` output into Model entries. agy

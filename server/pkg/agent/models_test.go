@@ -1740,6 +1740,268 @@ func TestParseAntigravityModelsEmpty(t *testing.T) {
 	}
 }
 
+func TestParseAntigravityEffortHelp(t *testing.T) {
+	t.Parallel()
+
+	help := `Usage of agy:
+  --effort                        Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)
+  --model                         Model for the current CLI session
+`
+	got := parseAntigravityEffortHelp(help)
+	wantFlag := []string{"none", "low", "medium", "high", "xhigh", "max"}
+	if !got.supported || !reflect.DeepEqual(got.flag, wantFlag) {
+		t.Fatalf("parseAntigravityEffortHelp = %+v, want supported=true flag=%v", got, wantFlag)
+	}
+
+	drifted := parseAntigravityEffortHelp("Usage of agy:\n  --effort   Reasoning effort\n")
+	if !drifted.supported || drifted.flag != nil {
+		t.Fatalf("drifted help = %+v, want supported=true flag=nil", drifted)
+	}
+
+	legacy := parseAntigravityEffortHelp("Usage of agy:\n  --model   Model\n")
+	if legacy.supported || legacy.flag == nil || len(legacy.flag) != 0 {
+		t.Fatalf("legacy help = %+v, want supported=false flag=[]", legacy)
+	}
+}
+
+func TestGroupAntigravityModels(t *testing.T) {
+	t.Parallel()
+
+	raw := parseAntigravityModels(strings.Join([]string{
+		"gemini-4-neon-high\tGemini 4 Neon (High)",
+		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
+		"gemini-4-neon-medium\tGemini 4 Neon (Medium)",
+		"gemini-4-neon-low\tGemini 4 Neon (Low)",
+		"gemini-3.1-pro-high\tGemini 3.1 Pro (High)",
+		"gemini-3.1-pro-low\tGemini 3.1 Pro (Low)",
+		"gemini-3.6-flash-high\tGemini 3.6 Flash (High)",
+		"claude-opus-4-6-thinking\tClaude Opus 4.6 (Thinking)",
+	}, "\n"))
+
+	got := groupAntigravityModels(raw, []string{"none", "low", "medium", "high", "xhigh", "max"})
+	want := []Model{
+		{
+			ID:       "gemini-4-neon",
+			Label:    "Gemini 4 Neon",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "medium", Label: "Medium"},
+					{Value: "high", Label: "High"},
+					{Value: "xhigh", Label: "Extra high"},
+				},
+			},
+		},
+		{
+			ID:       "gemini-3.1-pro",
+			Label:    "Gemini 3.1 Pro",
+			Provider: "antigravity",
+			Thinking: &ModelThinking{
+				SupportedLevels: []ThinkingLevel{
+					{Value: "low", Label: "Low"},
+					{Value: "high", Label: "High"},
+				},
+			},
+		},
+		// Single-variant effort entry and non-effort entry stay verbatim.
+		{ID: "gemini-3.6-flash-high", Label: "Gemini 3.6 Flash (High)", Provider: "antigravity"},
+		{ID: "claude-opus-4-6-thinking", Label: "Claude Opus 4.6 (Thinking)", Provider: "antigravity"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("groupAntigravityModels =\n%#v\nwant:\n%#v", got, want)
+	}
+}
+
+func TestDiscoverAntigravityCatalogGroupsEfforts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	fakeAgy := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo '  --effort   Reasoning effort for the current CLI session (none|low|medium|high|xhigh|max)' >&2
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog, err := discoverAntigravityCatalog(context.Background(), NewCommand(fakeAgy, nil))
+	if err != nil {
+		t.Fatalf("discoverAntigravityCatalog error: %v", err)
+	}
+	if catalog.Fallback || catalog.EffortDiscoveryIncomplete {
+		t.Fatalf("expected verified complete catalog, got Fallback=%v EffortDiscoveryIncomplete=%v", catalog.Fallback, catalog.EffortDiscoveryIncomplete)
+	}
+	if len(catalog.Models) != 1 || catalog.Models[0].ID != "gemini-4-neon" {
+		t.Fatalf("unexpected catalog models: %+v", catalog.Models)
+	}
+	wantLevels := []ThinkingLevel{
+		{Value: "low", Label: "Low"},
+		{Value: "high", Label: "High"},
+		{Value: "xhigh", Label: "Extra high"},
+	}
+	if catalog.Models[0].Thinking == nil || !reflect.DeepEqual(catalog.Models[0].Thinking.SupportedLevels, wantLevels) {
+		t.Fatalf("unexpected thinking levels: %+v", catalog.Models[0].Thinking)
+	}
+	wantCLI := []string{"none", "low", "medium", "high", "xhigh", "max"}
+	if !reflect.DeepEqual(catalog.CLIThinkingLevels, wantCLI) {
+		t.Fatalf("CLIThinkingLevels = %v, want %v", catalog.CLIThinkingLevels, wantCLI)
+	}
+}
+
+func TestDiscoverAntigravityCatalogLegacyWithoutEffort(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	fakeAgy := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  echo '  --model   Model for the current CLI session' >&2
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := NewCommand(fakeAgy, nil)
+	catalog, err := ListModels(context.Background(), "antigravity", cmd)
+	if err != nil {
+		t.Fatalf("ListModels error: %v", err)
+	}
+	if catalog.Fallback || catalog.EffortDiscoveryIncomplete {
+		t.Fatalf("legacy CLI with clean --help should produce a complete catalog, got Fallback=%v EffortDiscoveryIncomplete=%v", catalog.Fallback, catalog.EffortDiscoveryIncomplete)
+	}
+	if len(catalog.Models) != 2 || catalog.Models[0].ID != "gemini-4-neon-high" || catalog.Models[0].Thinking != nil {
+		t.Fatalf("legacy CLI should keep ungrouped models without Thinking: %+v", catalog.Models)
+	}
+	if catalog.CLIThinkingLevels == nil || len(catalog.CLIThinkingLevels) != 0 {
+		t.Fatalf("legacy CLI should report empty non-nil CLIThinkingLevels, got %#v", catalog.CLIThinkingLevels)
+	}
+	// Cached hit and LastDiscoveredAntigravityCatalog must preserve the non-nil
+	// empty CLIThinkingLevels slice so legacy CLIs keep rejecting --effort.
+	cached, ok := LastDiscoveredAntigravityCatalog(cmd, "gemini-4-neon-high")
+	if !ok {
+		t.Fatalf("expected LastDiscoveredAntigravityCatalog hit for legacy model")
+	}
+	if cached.CLIThinkingLevels == nil || len(cached.CLIThinkingLevels) != 0 {
+		t.Fatalf("cached legacy CLIThinkingLevels = %#v, want empty non-nil slice", cached.CLIThinkingLevels)
+	}
+}
+
+func TestDiscoverAntigravityCatalogFailedHelpPreservesCachedCatalog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script fake binary requires a POSIX shell")
+	}
+
+	dir := t.TempDir()
+	failHelpFlag := filepath.Join(dir, "fail-help")
+	fakeAgy := filepath.Join(dir, "agy")
+	script := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "models" ]; then
+  printf 'gemini-4-neon-high\tGemini 4 Neon (High)\n'
+  printf 'gemini-4-neon-low\tGemini 4 Neon (Low)\n'
+  exit 0
+fi
+if [ "$1" = "--help" ]; then
+  if [ -f %q ]; then
+    echo "transient error" >&2
+    exit 1
+  fi
+  echo '  --effort   Reasoning effort (low|high)' >&2
+  exit 0
+fi
+exit 1
+`, failHelpFlag)
+	if err := os.WriteFile(fakeAgy, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := NewCommand(fakeAgy, nil)
+	key := discoveryCacheKey("antigravity", cmd)
+	t.Cleanup(func() {
+		modelCacheMu.Lock()
+		delete(modelCache, key)
+		modelCacheMu.Unlock()
+	})
+
+	// 1. Cold start with failing --help: returns ungrouped models marked
+	// Fallback (leaving EffortDiscoveryIncomplete unset so server-side fallback
+	// substitution still applies) and must NOT populate modelCache.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cold, err := ListModels(context.Background(), "antigravity", cmd)
+	if err != nil {
+		t.Fatalf("cold ListModels error: %v", err)
+	}
+	if !cold.Fallback || cold.EffortDiscoveryIncomplete {
+		t.Fatalf("cold failed --help should be marked Fallback only (EffortDiscoveryIncomplete=false), got %+v", cold)
+	}
+	if len(cold.Models) != 2 || cold.Models[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("cold failed --help should return ungrouped models, got %+v", cold.Models)
+	}
+	if _, cached := lastDiscoveredCatalog(key); cached {
+		t.Fatalf("cold failed --help must not be cached")
+	}
+
+	// 2. Subsequent healthy discovery populates the complete grouped catalog.
+	if err := os.Remove(failHelpFlag); err != nil {
+		t.Fatal(err)
+	}
+	healthy, err := ListModels(context.Background(), "antigravity", cmd)
+	if err != nil {
+		t.Fatalf("healthy ListModels error: %v", err)
+	}
+	if healthy.Fallback || len(healthy.Models) != 1 || healthy.Models[0].ID != "gemini-4-neon" {
+		t.Fatalf("expected grouped verified catalog, got %+v", healthy)
+	}
+
+	// 3. When --help later fails again while a previous catalog exists,
+	// discoverAntigravityCatalog returns an error so the old list is never
+	// reported as a successful live refresh, while leaving the cached grouped
+	// catalog intact.
+	if err := os.WriteFile(failHelpFlag, []byte("1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := discoverAntigravityCatalog(context.Background(), cmd); err == nil {
+		t.Fatalf("warm failed --help should return an error when a previous catalog exists")
+	}
+	cached, ok := lastDiscoveredCatalog(key)
+	if !ok {
+		t.Fatalf("warm failed --help must keep prior cached catalog intact")
+	}
+	if len(cached.Models) != 1 || cached.Models[0].ID != "gemini-4-neon" || cached.Models[0].Thinking == nil {
+		t.Fatalf("warm failed --help corrupted prior grouped catalog: %+v", cached)
+	}
+	wantCLI := []string{"low", "high"}
+	if !reflect.DeepEqual(cached.CLIThinkingLevels, wantCLI) {
+		t.Fatalf("warm failed --help CLIThinkingLevels = %v, want %v", cached.CLIThinkingLevels, wantCLI)
+	}
+}
+
 func TestCachedDiscovery(t *testing.T) {
 	calls := 0
 	fn := func() (Catalog, error) {

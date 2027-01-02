@@ -9451,6 +9451,16 @@ func resolveTaskModelSelection(
 	loadCatalog := func() (agent.Catalog, error) {
 		if !read {
 			read = true
+			if provider == "antigravity" && sel.Model != "" {
+				// Preserve the #8051 invariant: launching a known Antigravity
+				// model must not spawn `agy models` / `agy --help` (including
+				// a background stale-while-revalidate refresh) right before the
+				// turn, even after the 15m/30m cache windows elapse.
+				if cached, ok := agent.LastDiscoveredAntigravityCatalog(runtimeCmd, sel.Model); ok {
+					catalog = cached
+					return catalog, nil
+				}
+			}
 			catalog, catalogErr = listModels(ctx, provider, runtimeCmd)
 		}
 		return catalog, catalogErr

@@ -844,16 +844,7 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 			}
 		}
 	}
-	for _, m := range models {
-		// Normalise the catalog side too, not just the requested model. Claude
-		// discovery reports what the CLI would really run, and that includes
-		// the context-window tag (`claude-opus-5[1m]`), while target has
-		// already had it stripped. Comparing raw IDs would miss every tagged
-		// entry and fail the level closed, silently dropping the user's
-		// --effort (MUL-6961).
-		if modelIDForCapabilityLookup(providerType, m.ID) != target {
-			continue
-		}
+	if m, found := findCatalogModelForThinking(providerType, target, models); found {
 		if m.Thinking == nil {
 			return ThinkingLevelCheck{Reason: fmt.Sprintf("model %q does not advertise thinking-level control", target)}, nil
 		}
@@ -879,6 +870,32 @@ func CheckThinkingLevelWith(loadCatalog func() (Catalog, error), providerType, m
 	return ThinkingLevelCheck{Reason: fmt.Sprintf("model %q was not found in the runtime catalog", target)}, nil
 }
 
+// findCatalogModelForThinking matches target against the discovered catalog.
+// Antigravity prefers an exact catalog ID match first (base models,
+// single-variant models, and legacy ungrouped catalogs) and only falls back to
+// a grouped base model when the trailing effort suffix is explicitly advertised
+// in that model's SupportedLevels — keeping invalid manual slugs like
+// gemini-3.1-pro-xhigh fail-closed in lockstep with antigravityModelError and
+// the frontend findModelCapabilityEntry.
+func findCatalogModelForThinking(providerType, target string, models []Model) (Model, bool) {
+	if providerType == "antigravity" {
+		m, _, ok := matchAntigravityCatalogModel(target, models)
+		return m, ok
+	}
+	for _, m := range models {
+		// Normalise the catalog side too, not just the requested model. Claude
+		// discovery reports what the CLI would really run, and that includes
+		// the context-window tag (`claude-opus-5[1m]`), while target has
+		// already had it stripped. Comparing raw IDs would miss every tagged
+		// entry and fail the level closed, silently dropping the user's
+		// --effort (MUL-6961).
+		if modelIDForCapabilityLookup(providerType, m.ID) == target {
+			return m, true
+		}
+	}
+	return Model{}, false
+}
+
 // errUnverifiedCatalog means the catalog cannot establish the capability,
 // either because discovery failed or because a Claude or Codex catalog omitted
 // the explicit model. The daemon passes the saved value through on this error.
@@ -897,11 +914,15 @@ var errUnverifiedCatalog = errors.New("model discovery could not verify the capa
 //     THAT model supports, so a level validated against any other entry is not
 //     the level that runs (MUL-7412).
 //
-// Both are checked before any catalog read, so discovery failing cannot turn
+//   - antigravity: when model is empty agy falls back to ~/.gemini/antigravity-cli/settings.json
+//     (which may pin any model, including ones with narrower effort sets such as
+//     gemini-3.1-pro), and `agy models` marks no default.
+//
+// All are checked before any catalog read, so discovery failing cannot turn
 // into "pass the level through".
 func ThinkingRequiresExplicitModel(providerType string) bool {
 	switch providerType {
-	case "codex", "omp":
+	case "codex", "omp", "antigravity":
 		return true
 	}
 	return false
@@ -915,11 +936,11 @@ func ThinkingRequiresExplicitModel(providerType string) bool {
 // execution constraint but predates this check: agents out there already hold an
 // effort alongside an empty model, and 400ing that combination would block
 // unrelated edits to them, so codex stays grandfathered and the daemon keeps
-// dropping the level. omp has no such history — persisting an effort at all was
-// impossible before MUL-7412 — so it is strict from the start and the invalid
-// combination never reaches storage.
+// dropping the level. omp and antigravity have no such history — persisting an
+// effort was impossible before their respective thinking-level PRs — so both
+// are strict from the start and the invalid combination never reaches storage.
 func ThinkingLevelRejectedWithoutModel(providerType string) bool {
-	return providerType == "omp"
+	return providerType == "omp" || providerType == "antigravity"
 }
 
 // ValidateServiceTier reports whether value is advertised by the current
@@ -1070,7 +1091,11 @@ var providerThinkingEnums = map[string]map[string]bool{
 // server accepts any well-formed token for them and lets the daemon's
 // per-model check decide before execution.
 var thinkingDynamicCatalogProviders = map[string]bool{
-	"codex": true,
+	// Antigravity advertises per-model effort variants in `agy models` and CLI
+	// `--effort` levels in `agy --help`; the daemon validates per model and
+	// passes `--effort`.
+	"antigravity": true,
+	"codex":       true,
 	"dsh":   true,
 	// Grok advertises each model's effort catalog through session/new, so the
 	// server does not maintain a provider-wide fixed enum. The daemon applies
