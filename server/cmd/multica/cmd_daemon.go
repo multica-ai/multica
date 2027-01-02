@@ -1115,6 +1115,15 @@ func buildDaemonStartArgs(cmd *cobra.Command) []string {
 	return args
 }
 
+// A direct restart must inherit only the launcher settings. LoadConfig exports
+// OpenClaw profile values for this process, which would otherwise shadow edits
+// made before the next upgrade or manual restart.
+func loadForegroundDaemonConfig(overrides daemon.Overrides) (daemon.Config, []string, error) {
+	env := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
+	cfg, err := daemon.LoadConfig(overrides)
+	return cfg, env, err
+}
+
 func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 	consoleUnshared := util.EnsureHiddenConsole()
 	toTerminal, toFile := daemonForegroundLogSinks(logger_pkg.StderrIsTerminal(), consoleUnshared)
@@ -1303,7 +1312,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 		overrides.AutoUpdateCheckInterval = autoUpdateOverride
 	}
 
-	cfg, err := daemon.LoadConfig(overrides)
+	cfg, handoffEnv, err := loadForegroundDaemonConfig(overrides)
 	if err != nil {
 		return err
 	}
@@ -1382,12 +1391,9 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 		logger.Info("restarting daemon", "path", restartBin)
 
 		args := buildDaemonStartArgs(cmd)
-		// The successor re-reads disable_tls_mlkem, so a change made while
-		// this daemon ran takes effect across the update.
-		env := append(httptransport.EnvWithoutInjectedMLKEM(os.Environ()), "MULTICA_DAEMON_HANDOFF=1")
 
 		if runtime.GOOS == "linux" {
-			return replaceDaemonInPlace(ctx, stop, restartBin, args, env)
+			return replaceDaemonInPlace(ctx, stop, restartBin, args, handoffEnv)
 		}
 
 		// The successor will open daemon.log through its own rotating writer,
@@ -1414,7 +1420,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 		}
 
 		child := exec.Command(restartBin, args...)
-		child.Env = env
+		child.Env = handoffEnv
 
 		// The successor is a fresh foreground daemon that will open daemon.log
 		// through its own rotating writer; hand it the raw-stderr sink so its
@@ -1440,7 +1446,7 @@ func runDaemonForeground(cmd *cobra.Command) (retErr error) {
 			// duplicate cleanup here.
 			if isAccessDeniedSpawnErr(err) {
 				child = exec.Command(restartBin, args...)
-				child.Env = env
+				child.Env = handoffEnv
 				child.Stdout = logFile
 				child.Stderr = logFile
 				child.SysProcAttr = daemonSysProcAttr(false)

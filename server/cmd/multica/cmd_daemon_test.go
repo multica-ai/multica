@@ -21,6 +21,76 @@ import (
 	"github.com/multica-ai/multica/server/internal/daemon"
 )
 
+// Exercise a real profile in two processes. The successor sees a changed
+// state directory, a removed timeout and an explicit launcher path.
+func TestDaemonHandoffReloadsProfile(t *testing.T) {
+	const profile = "handoff"
+	const successorHome = "MULTICA_TEST_HANDOFF_SUCCESSOR_HOME"
+	overrides := daemon.Overrides{Profile: profile, AllowNoAgents: true}
+	if home := os.Getenv(successorHome); home != "" {
+		redirectTestHome(t, home)
+		if os.Getenv("MULTICA_DAEMON_HANDOFF") != "1" {
+			t.Fatal("missing daemon handoff marker")
+		}
+		if _, err := daemon.LoadConfig(overrides); err != nil {
+			t.Fatal(err)
+		}
+		if got := os.Getenv("OPENCLAW_STATE_DIR"); got != filepath.Join(home, "new") {
+			t.Errorf("successor state directory = %q, want updated profile value", got)
+		}
+		if _, set := os.LookupEnv("MULTICA_OPENCLAW_CLI_TIMEOUT"); set {
+			t.Error("successor inherited the removed profile timeout")
+		}
+		if os.Getenv("MULTICA_OPENCLAW_PATH") != filepath.Join(home, "pinned") {
+			t.Error("successor lost the launcher override")
+		}
+		return
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.CommandContext(t.Context(), exe, "-test.run=^TestDaemonHandoffReloadsProfile$")
+	home := t.TempDir()
+	if os.Getenv("MULTICA_TEST_HANDOFF_LAUNCHER") == "" {
+		// Isolate discovery from the host's shell, PATH and desktop bundles.
+		missing := filepath.Join(home, "missing")
+		child.Env = []string{
+			"MULTICA_TEST_HANDOFF_LAUNCHER=1", "GORACE=" + os.Getenv("GORACE"),
+			"TMP=" + home, "TEMP=" + home, "TMPDIR=" + home, "PATH=" + home,
+			"MULTICA_CODEX_PATH=" + missing, "MULTICA_DSH_PATH=" + missing, "MULTICA_ZCODE_PATH=" + missing,
+		}
+	} else {
+		redirectTestHome(t, home)
+		t.Setenv("MULTICA_OPENCLAW_PATH", filepath.Join(home, "pinned"))
+		oc := &cli.OpenClawOverride{
+			BinaryPath: filepath.Join(home, "from-profile"),
+			StateDir:   filepath.Join(home, "old"),
+			CLITimeout: "45s",
+		}
+		cfg := cli.CLIConfig{Backends: &cli.BackendOverrides{OpenClaw: oc}}
+		if err := cli.SaveCLIConfigForProfile(cfg, profile); err != nil {
+			t.Fatal(err)
+		}
+		_, env, err := loadForegroundDaemonConfig(overrides)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if os.Getenv("OPENCLAW_STATE_DIR") != oc.StateDir || os.Getenv("MULTICA_OPENCLAW_CLI_TIMEOUT") != oc.CLITimeout {
+			t.Fatal("first daemon did not export the original profile values")
+		}
+		oc.StateDir, oc.CLITimeout = filepath.Join(home, "new"), ""
+		if err := cli.SaveCLIConfigForProfile(cfg, profile); err != nil {
+			t.Fatal(err)
+		}
+		child.Env = append(env, successorHome+"="+home)
+	}
+	if out, err := child.CombinedOutput(); err != nil {
+		t.Fatalf("daemon handoff: %v\n%s", err, out)
+	}
+}
+
 // TestDaemonAlive locks in the liveness predicate the lifecycle commands rely
 // on: both a ready ("running") and a still-booting ("starting") daemon count as
 // alive, so `daemon start` won't double-spawn over a starting daemon and
