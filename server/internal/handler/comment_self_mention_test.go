@@ -64,7 +64,7 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 				// must determine whose run authored the comment.
 				req.Header.Set("X-Agent-ID", "forged-agent")
 				req.Header.Set("X-Task-ID", "forged-task")
-				protected := middleware.Auth(testHandler.Queries, nil,nil)(
+				protected := middleware.Auth(testHandler.Queries, nil, nil)(
 					middleware.RequireWorkspaceMember(testHandler.Queries)(handle),
 				)
 				return testutil.Call(t, protected.ServeHTTP, req)
@@ -99,7 +99,7 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 			if outcome.Status != wantStatus || outcome.ReasonCode != wantReason {
 				t.Errorf("outcome = %+v, want %s/%s", outcome, wantStatus, wantReason)
 			}
-			if got := countQueuedOrDispatched(t, agentID, targetIssue); got != wantQueued {
+			if got := pendingTaskCountForAgentIssue(t, targetIssue, agentID); got != wantQueued {
 				t.Errorf("queued tasks = %d, want %d", got, wantQueued)
 			}
 			if other := findCommentOutcome(t, comment.TriggerOutcomes, otherAgentID); other.Status != DispatchQueued {
@@ -122,12 +122,12 @@ func TestCommentSelfMention_SourceIssueAndThread(t *testing.T) {
 			if edited := findCommentOutcome(t, comment.TriggerOutcomes, agentID); edited.Status != wantStatus || edited.ReasonCode != wantReason {
 				t.Errorf("edit outcome = %+v, want %s/%s", edited, wantStatus, wantReason)
 			}
-			if got := countQueuedOrDispatched(t, agentID, targetIssue); got != wantQueued {
+			if got := pendingTaskCountForAgentIssue(t, targetIssue, agentID); got != wantQueued {
 				t.Errorf("queued tasks after edit = %d, want %d", got, wantQueued)
 			}
 			if mode == "same thread" {
 				completeWorkerReplyRun(t, taskID)
-				if got := countQueuedOrDispatched(t, agentID, issueID); got != 0 {
+				if got := pendingTaskCountForAgentIssue(t, issueID, agentID); got != 0 {
 					t.Errorf("completion replay queued %d self-triggered tasks, want 0", got)
 				}
 			}

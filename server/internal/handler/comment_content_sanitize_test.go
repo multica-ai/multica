@@ -95,7 +95,7 @@ func TestCommentTriggers_NullByteHiddenMention_PreviewMatchesEnqueue(t *testing.
 		t.Fatalf("create preview targets = %v, want exactly {%s}", ids, createTarget)
 	}
 	postCommentForTriggerPreviewTest(t, issueID, map[string]any{"content": createContent})
-	if got := countQueuedCommentTriggerTasks(t, issueID, createTarget); got != 1 {
+	if got := queuedTaskCountForAgentIssue(t, issueID, createTarget); got != 1 {
 		t.Fatalf("create enqueued %d tasks for the mentioned agent, want 1 (parity with preview)", got)
 	}
 
@@ -110,7 +110,7 @@ func TestCommentTriggers_NullByteHiddenMention_PreviewMatchesEnqueue(t *testing.
 		t.Fatalf("edit preview targets = %v, want exactly {%s}", ids, editTarget)
 	}
 	updateCommentForTriggerPreviewTest(t, plainID, map[string]any{"content": editContent})
-	if got := countQueuedCommentTriggerTasks(t, issueID, editTarget); got != 1 {
+	if got := queuedTaskCountForAgentIssue(t, issueID, editTarget); got != 1 {
 		t.Fatalf("edit enqueued %d tasks for the mentioned agent, want 1 (parity with preview)", got)
 	}
 }

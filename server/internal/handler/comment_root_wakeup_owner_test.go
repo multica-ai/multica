@@ -106,7 +106,7 @@ func TestCommentTriggers_PlainReplyAfterWakeupRerunRoutesOnlyLeader(t *testing.T
 	issueID := createCommentTriggerPreviewIssue(t, "wakeup rerun routing #11890", "squad", squadID)
 
 	rootID := postCommentForTriggerPreviewTest(t, issueID, map[string]any{"content": "please look into this"})
-	if got := countQueuedCommentTriggerTasks(t, issueID, leaderID); got != 1 {
+	if got := queuedTaskCountForAgentIssue(t, issueID, leaderID); got != 1 {
 		t.Fatalf("root queued leader tasks = %d, want 1", got)
 	}
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed', completed_at=now() WHERE issue_id=$1 AND agent_id=$2`, issueID, leaderID)
@@ -130,10 +130,10 @@ func TestCommentTriggers_PlainReplyAfterWakeupRerunRoutesOnlyLeader(t *testing.T
 	requirePreviewAgents(t, preview, leaderID)
 
 	postCommentForTriggerPreviewTest(t, issueID, map[string]any{"content": "any update?", "parent_id": rootID})
-	if got := countQueuedCommentTriggerTasks(t, issueID, leaderID); got != 1 {
+	if got := queuedTaskCountForAgentIssue(t, issueID, leaderID); got != 1 {
 		t.Fatalf("plain reply queued leader tasks = %d, want 1", got)
 	}
-	if got := countQueuedCommentTriggerTasks(t, issueID, workerID); got != 0 {
+	if got := queuedTaskCountForAgentIssue(t, issueID, workerID); got != 0 {
 		t.Fatalf("plain reply queued worker tasks = %d, want 0", got)
 	}
 }

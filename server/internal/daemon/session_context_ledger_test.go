@@ -19,6 +19,22 @@ import (
 	"github.com/multica-ai/multica/server/pkg/agent"
 )
 
+// requireContextCleared checks that a resumed turn announces each section that
+// no longer applies, without the values of the earlier turns.
+func requireContextCleared(t *testing.T, prompt string, stale ...string) {
+	t.Helper()
+	for _, section := range []string{"## On Behalf Of", "## Managed Git Identity", "## Connected Apps"} {
+		if !strings.Contains(prompt, section) {
+			t.Errorf("prompt does not clear %q:\n%s", section, prompt)
+		}
+	}
+	for _, value := range stale {
+		if strings.Contains(prompt, value) {
+			t.Errorf("cleared prompt still has %q:\n%s", value, prompt)
+		}
+	}
+}
+
 func TestSessionContextDeduplication_UnchangedResumedTurnEmitsZeroBytes(t *testing.T) {
 	t.Parallel()
 
@@ -109,15 +125,7 @@ func TestSessionContextDeduplication_UnchangedResumedTurnEmitsZeroBytes(t *testi
 	turn5.AgentGitIdentityMode = ""
 	turn5.ConnectedApps = nil
 	p5 := BuildPrompt(turn5, "claude", WithPriorContextSnapshot(&snap1))
-	for _, want := range []string{
-		"no specific triggering user",
-		"Managed Bot Git identity is no longer active",
-		"no external apps are attached to this run",
-	} {
-		if !strings.Contains(p5, want) {
-			t.Errorf("cleared-context resumed turn missing %q:\n---\n%s", want, p5)
-		}
-	}
+	requireContextCleared(t, p5, "Alex Chen", "alexchen", "feishu", "Discord")
 
 	// Turn 6 (Feishu stays connected, incremental scope/domain grant updates PolicyDigest & CLIDomains):
 	// snapshot must detect the change and emit a concise permission-updated delta.
@@ -126,7 +134,7 @@ func TestSessionContextDeduplication_UnchangedResumedTurnEmitsZeroBytes(t *testi
 	turn6.ConnectedApps[2].PolicyDigest = "feishu-v2-scopes"
 	turn6.ConnectedApps[2].CLIDomains = []string{"im", "docs", "calendar"}
 	p6 := BuildPrompt(turn6, "claude", WithPriorContextSnapshot(&snap1))
-	if !strings.Contains(p6, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`, permissions updated: calendar, docs, im).") {
+	if !strings.Contains(p6, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`, permissions updated: calendar, docs, im)") {
 		t.Errorf("incremental Feishu scope grant must emit permissions-updated delta:\n---\n%s", p6)
 	}
 	if strings.Contains(p6, "## On Behalf Of") || strings.Contains(p6, "Discord") {
@@ -512,16 +520,7 @@ done
 	if err != nil {
 		t.Fatalf("read turn-3.json: %v", err)
 	}
-	p3 := string(raw3)
-	for _, want := range []string{
-		"no specific triggering user",
-		"Managed Bot Git identity is no longer active",
-		"no external apps are attached to this run",
-	} {
-		if !strings.Contains(p3, want) {
-			t.Fatalf("turn 3 after failed turn + cleared fields missing %q:\n%s", want, p3)
-		}
-	}
+	requireContextCleared(t, string(raw3), "Alice", "Bob", "alice", "bob", "feishu")
 }
 
 // Regression for context compaction invalidation (Claude compact_boundary):
