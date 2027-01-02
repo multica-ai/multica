@@ -69,6 +69,10 @@ var httpForbiddenCodeRe = regexp.MustCompile(`(^|[^0-9a-z])403([^0-9a-z]|$)`)
 // reason: content_filter" (GH #11978).
 var providerContentFilterRe = regexp.MustCompile(`(?:^|[^a-z0-9_])(?:finish_reason|reason|code)["']?\s*[:=]\s*(?:"content_filter"|'content_filter'|content_filter(?:$|[\s"')},;\]]))`)
 
+// Codex can return the provider verdict directly or after a process exit.
+// Anchor both forms so a tool quoting the message is not a refusal.
+var codexContentFilterRe = regexp.MustCompile(`^(?:codex exited with error: exit status [0-9]+; )?this content was flagged for possible cybersecurity risk(?:[.]|$)`)
+
 // agentContentFilterPrefixes are errors our own ACP backends write when the
 // agent identified a provider content filter (GH #13909). A bare refusal counts
 // only for OpenCode, which returns it for nothing else. ACP lets an agent refuse
@@ -84,7 +88,8 @@ var agentContentFilterPrefixes = []string{
 // isProviderContentFilter is shared by Classify and NormalizeDaemonReason so
 // new and old daemons land on the same reason.
 func isProviderContentFilter(lower string) bool {
-	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...)
+	return providerContentFilterRe.MatchString(lower) || hasAnyPrefix(lower, agentContentFilterPrefixes...) ||
+		codexContentFilterRe.MatchString(strings.TrimSpace(lower))
 }
 
 // Trae wraps both access denials and unrelated provider failures in the same

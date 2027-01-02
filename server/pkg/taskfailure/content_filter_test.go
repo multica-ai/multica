@@ -6,6 +6,8 @@ func TestClassifyProviderContentFilter(t *testing.T) {
 	t.Parallel()
 	want := ReasonAgentProviderContentFilter
 	for _, message := range []string{
+		"This content was flagged for possible cybersecurity risk. Try rephrasing your request.",
+		"codex exited with error: exit status 1; THIS CONTENT WAS FLAGGED FOR POSSIBLE CYBERSECURITY RISK.",
 		// GH #11978, verbatim from Codex on Azure OpenAI.
 		"stream disconnected before completion: Incomplete response returned, reason: content_filter",
 		"codex exited with error: exit status 1; Incomplete response returned, reason: CONTENT_FILTER",
@@ -31,6 +33,8 @@ func TestClassifyProviderContentFilter(t *testing.T) {
 		"stream disconnected before completion",
 		"stream disconnected before completion: Incomplete response returned, reason: max_output_tokens",
 		"exit status 1: test failed in content_filter.go",
+		"tool output: This content was flagged for possible cybersecurity risk.",
+		"cybersecurity risk assessment failed",
 		"read /tmp/content_filter/config.json: no such file",
 		"failed to read content filter settings",
 		"content_filter",
@@ -47,6 +51,19 @@ func TestClassifyProviderContentFilter(t *testing.T) {
 				t.Errorf("Classify(%q) should not classify an unrelated token as content filtering", message)
 			}
 		})
+	}
+}
+
+func TestCodexContentFilterLegacyReasons(t *testing.T) {
+	t.Parallel()
+	const message = "codex exited with error: exit status 1; This content was flagged for possible cybersecurity risk."
+	for _, reason := range []Reason{ReasonAgentProcessFailure, ReasonAgentUnknown, Reason("agent_error")} {
+		if got := NormalizeDaemonReason(reason.String(), message); got != ReasonAgentProviderContentFilter {
+			t.Errorf("NormalizeDaemonReason(%q) = %q", reason, got)
+		}
+	}
+	if got := NormalizeDaemonReason(ReasonTimeout.String(), message); got != ReasonTimeout {
+		t.Errorf("specific reason changed to %q", got)
 	}
 }
 
