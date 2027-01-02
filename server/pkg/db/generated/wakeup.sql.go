@@ -1035,14 +1035,14 @@ SELECT w.id,w.workspace_id,w.issue_id,w.agent_id,w.created_by,w.source_task_id,w
  w.condition,w.max_fires,w.fire_count,w.paused_reason,
  (w.source_task_id IS NOT NULL)::bool AS created_by_agent,creator.name AS created_by_name,
  (CASE WHEN creator_agent.id IS NOT NULL THEN creator_agent.id END)::uuid AS source_agent_id,creator_agent.name AS source_agent_name
-FROM issue_wakeup w JOIN agent a ON a.id=w.agent_id AND a.workspace_id=w.workspace_id
+FROM issue_wakeup w JOIN agent a ON a.id=w.agent_id AND a.workspace_id IS NOT DISTINCT FROM w.workspace_id
 LEFT JOIN "user" creator ON creator.id=w.created_by
 LEFT JOIN agent_task_queue creator_task ON creator_task.id=w.source_task_id
 LEFT JOIN agent creator_agent ON creator_agent.id=creator_task.agent_id AND creator_agent.workspace_id=w.workspace_id AND creator_agent.id=ANY($1::uuid[])
-LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id=w.workspace_id AND actor_agent.id=ANY($1::uuid[])
-LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id=w.workspace_id
+LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_actor_id=ANY($1::uuid[])
+LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id IS NOT DISTINCT FROM w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
-LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.workspace_id AND source.id=ANY($1::uuid[])
+LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_agent_id=ANY($1::uuid[])
 LEFT JOIN agent_task_queue t ON t.id=w.last_task_id AND t.issue_id IS NOT DISTINCT FROM w.issue_id AND t.agent_id IS NOT DISTINCT FROM w.agent_id
 WHERE w.workspace_id= $2 AND w.issue_id= $3 ORDER BY w.created_at,w.id
 `
@@ -1102,6 +1102,10 @@ type ListIssueWakeupsRow struct {
 // issue and agent checks from matching an index: with =, the planner can pick
 // (agent_id, issue_id) and read every task the agent ran on the issue. Both
 // wakeup columns are NOT NULL, so the rows are the same.
+// Agents and members are looked up by id for the same reason: with = on
+// workspace_id, or ANY on the joined agent's id, a generic plan can read every
+// agent and member of the workspace for each wakeup. agent_ids still hides the
+// agents the caller cannot see; it is checked on the wakeup's own column.
 func (q *Queries) ListIssueWakeups(ctx context.Context, arg ListIssueWakeupsParams) ([]ListIssueWakeupsRow, error) {
 	rows, err := q.db.Query(ctx, listIssueWakeups, arg.AgentIds, arg.WorkspaceID, arg.IssueID)
 	if err != nil {
@@ -1606,11 +1610,11 @@ WITH candidates AS (
     FROM issue_wakeup w
     JOIN workspace ws ON ws.id = w.workspace_id
     JOIN issue i ON i.id = w.issue_id AND i.workspace_id = w.workspace_id
-    JOIN agent a ON a.id = w.agent_id AND a.workspace_id = w.workspace_id
-    LEFT JOIN agent actor_agent ON w.filter_actor_type = 'agent' AND actor_agent.id = w.filter_actor_id AND actor_agent.workspace_id = w.workspace_id AND actor_agent.id = ANY($1::uuid[])
-    LEFT JOIN member actor_member ON w.filter_actor_type = 'member' AND actor_member.user_id = w.filter_actor_id AND actor_member.workspace_id = w.workspace_id
+    JOIN agent a ON a.id = w.agent_id AND a.workspace_id IS NOT DISTINCT FROM w.workspace_id
+    LEFT JOIN agent actor_agent ON w.filter_actor_type = 'agent' AND actor_agent.id = w.filter_actor_id AND actor_agent.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_actor_id = ANY($1::uuid[])
+    LEFT JOIN member actor_member ON w.filter_actor_type = 'member' AND actor_member.user_id = w.filter_actor_id AND actor_member.workspace_id IS NOT DISTINCT FROM w.workspace_id
     LEFT JOIN "user" actor_user ON actor_user.id = actor_member.user_id
-    LEFT JOIN agent source ON source.id = w.filter_agent_id AND source.workspace_id = w.workspace_id AND source.id = ANY($1::uuid[])
+    LEFT JOIN agent source ON source.id = w.filter_agent_id AND source.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_agent_id = ANY($1::uuid[])
     WHERE w.workspace_id = $2
       AND w.enabled
       AND w.system_rule IS NULL
@@ -1690,6 +1694,7 @@ type ListWorkspaceSelfWaitingSummaryRowsRow struct {
 // waiting_until covers all of the issue's active continuation wakeups: the
 // latest deadline, or null when one of them has none.
 // Respects hidden_project_ids and redacts private agent/task filters.
+// Agents and members are looked up by id, as in ListIssueWakeups.
 func (q *Queries) ListWorkspaceSelfWaitingSummaryRows(ctx context.Context, arg ListWorkspaceSelfWaitingSummaryRowsParams) ([]ListWorkspaceSelfWaitingSummaryRowsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkspaceSelfWaitingSummaryRows, arg.AgentIds, arg.WorkspaceID, arg.HiddenProjectIds)
 	if err != nil {
@@ -1836,11 +1841,11 @@ WITH ranked AS (
   row_number() OVER(PARTITION BY w.issue_id ORDER BY w.next_fire_at NULLS LAST,w.created_at,w.id) AS rank
  FROM issue_wakeup w
  JOIN issue i ON i.id=w.issue_id AND i.workspace_id=w.workspace_id
- JOIN agent a ON a.id=w.agent_id AND a.workspace_id=w.workspace_id
- LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id=w.workspace_id AND actor_agent.id=ANY($1::uuid[])
-LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id=w.workspace_id
+ JOIN agent a ON a.id=w.agent_id AND a.workspace_id IS NOT DISTINCT FROM w.workspace_id
+ LEFT JOIN agent actor_agent ON w.filter_actor_type='agent' AND actor_agent.id=w.filter_actor_id AND actor_agent.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_actor_id=ANY($1::uuid[])
+LEFT JOIN member actor_member ON w.filter_actor_type='member' AND actor_member.user_id=w.filter_actor_id AND actor_member.workspace_id IS NOT DISTINCT FROM w.workspace_id
 LEFT JOIN "user" actor_user ON actor_user.id=actor_member.user_id
-LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id=w.workspace_id AND source.id=ANY($1::uuid[])
+LEFT JOIN agent source ON source.id=w.filter_agent_id AND source.workspace_id IS NOT DISTINCT FROM w.workspace_id AND w.filter_agent_id=ANY($1::uuid[])
  WHERE w.workspace_id= $2 AND w.enabled
   -- MUL-8472: private projects the caller cannot see.
   AND ($3::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($3::uuid[])))
@@ -1883,6 +1888,7 @@ type ListWorkspaceWakeupSummaryRowsRow struct {
 }
 
 // No prompts/history; at most three previews per issue plus exact counts.
+// Agents and members are looked up by id, as in ListIssueWakeups.
 func (q *Queries) ListWorkspaceWakeupSummaryRows(ctx context.Context, arg ListWorkspaceWakeupSummaryRowsParams) ([]ListWorkspaceWakeupSummaryRowsRow, error) {
 	rows, err := q.db.Query(ctx, listWorkspaceWakeupSummaryRows, arg.AgentIds, arg.WorkspaceID, arg.HiddenProjectIds)
 	if err != nil {
