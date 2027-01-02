@@ -2140,6 +2140,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -3182,10 +3191,10 @@ func (q *Queries) CreateAgentBuilder(ctx context.Context, arg CreateAgentBuilder
 
 const createAgentTask = `-- name: CreateAgentTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $36::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $38::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $36::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $38::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -3220,9 +3229,15 @@ SELECT
         WHEN $15::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', $15::bigint)
         ELSE '{}'::jsonb
-    END || COALESCE($16::jsonb, '{}'::jsonb), '{}'::jsonb),
-    $17,
-    $18,
+    END || CASE
+        WHEN $16::uuid IS NOT NULL
+        THEN jsonb_build_object('execution_member_user_id', $16::uuid)
+        ELSE '{}'::jsonb
+    END || CASE
+        WHEN $17::uuid IS NOT NULL
+        THEN jsonb_build_object('runtime_override_user_id', $17::uuid)
+        ELSE '{}'::jsonb
+    END || COALESCE($18::jsonb, '{}'::jsonb), '{}'::jsonb),
     $19,
     $20,
     $21,
@@ -3238,10 +3253,12 @@ SELECT
     $31,
     $32,
     $33,
+    $34,
+    $35,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
-    COALESCE($34::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
+    COALESCE($36::text, (SELECT i.status FROM issue i WHERE i.id = $2)),
     $3,
-    COALESCE($35::uuid, gen_random_uuid())
+    COALESCE($37::uuid, gen_random_uuid())
 FROM enqueue_agent
 WHERE $5::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -3270,6 +3287,8 @@ type CreateAgentTaskParams struct {
 	HeadSha                     pgtype.Text        `json:"head_sha"`
 	FreshRerun                  pgtype.Bool        `json:"fresh_rerun"`
 	WorkflowHandoffRevision     pgtype.Int8        `json:"workflow_handoff_revision"`
+	ExecutionMemberUserID       pgtype.UUID        `json:"execution_member_user_id"`
+	RuntimeOverrideUserID       pgtype.UUID        `json:"runtime_override_user_id"`
 	StickyInheritance           []byte             `json:"sticky_inheritance"`
 	OriginatorUserID            pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID           pgtype.UUID        `json:"accountable_user_id"`
@@ -3339,6 +3358,8 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 		arg.HeadSha,
 		arg.FreshRerun,
 		arg.WorkflowHandoffRevision,
+		arg.ExecutionMemberUserID,
+		arg.RuntimeOverrideUserID,
 		arg.StickyInheritance,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
@@ -3443,10 +3464,10 @@ func (q *Queries) CreateAgentTask(ctx context.Context, arg CreateAgentTaskParams
 
 const createDeferredChannelIssueTask = `-- name: CreateDeferredChannelIssueTask :one
 WITH enqueue_agent AS MATERIALIZED (
-    SELECT a.id, COALESCE(a.runtime_id, $32::uuid) AS runtime_id
+    SELECT a.id, COALESCE(a.runtime_id, $34::uuid) AS runtime_id
     FROM agent a
     WHERE a.id = $1
-      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $32::uuid))
+      AND lock_task_owner_rows(a.id, $2, COALESCE(a.runtime_id, $34::uuid))
     FOR KEY SHARE OF a
 )
 INSERT INTO agent_task_queue (
@@ -3470,10 +3491,10 @@ SELECT
     $11,
     jsonb_strip_nulls(jsonb_build_object(
         'head_sha', NULLIF(COALESCE($12::text, ''), ''),
-        'channel_issue_media_pending', TRUE
+        'channel_issue_media_pending', TRUE,
+        'execution_member_user_id', $13::uuid,
+        'runtime_override_user_id', $14::uuid
     )),
-    $13,
-    $14,
     $15,
     $16,
     $17,
@@ -3490,9 +3511,11 @@ SELECT
     $28,
     $29,
     $30,
+    $31,
+    $32,
     -- The issue's status as this task is queued: the workflow step it works on (MUL-7420).
     (SELECT i.status FROM issue i WHERE i.id = $2),
-    COALESCE($31::uuid, gen_random_uuid())
+    COALESCE($33::uuid, gen_random_uuid())
 FROM enqueue_agent
 WHERE $4::uuid IS NULL OR EXISTS (
     SELECT 1 FROM comment
@@ -3518,6 +3541,8 @@ type CreateDeferredChannelIssueTaskParams struct {
 	SquadID                     pgtype.UUID        `json:"squad_id"`
 	UsageSquadID                pgtype.UUID        `json:"usage_squad_id"`
 	HeadSha                     pgtype.Text        `json:"head_sha"`
+	ExecutionMemberUserID       pgtype.UUID        `json:"execution_member_user_id"`
+	RuntimeOverrideUserID       pgtype.UUID        `json:"runtime_override_user_id"`
 	OriginatorUserID            pgtype.UUID        `json:"originator_user_id"`
 	AccountableUserID           pgtype.UUID        `json:"accountable_user_id"`
 	RuntimeMcpOverlay           []byte             `json:"runtime_mcp_overlay"`
@@ -3568,6 +3593,8 @@ func (q *Queries) CreateDeferredChannelIssueTask(ctx context.Context, arg Create
 		arg.SquadID,
 		arg.UsageSquadID,
 		arg.HeadSha,
+		arg.ExecutionMemberUserID,
+		arg.RuntimeOverrideUserID,
 		arg.OriginatorUserID,
 		arg.AccountableUserID,
 		arg.RuntimeMcpOverlay,
@@ -6279,6 +6306,8 @@ func (q *Queries) GetLatestIssueTaskOriginator(ctx context.Context, issueID pgty
 
 const getLatestIssueTaskRuntimeOriginator = `-- name: GetLatestIssueTaskRuntimeOriginator :one
 SELECT (CASE
+    WHEN NULLIF(atq.context->>'execution_member_user_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      THEN (atq.context->>'execution_member_user_id')::uuid
     WHEN atq.runtime_config_source IS NULL
       OR atq.runtime_config_source = 'shared'
       THEN atq.originator_user_id
@@ -6288,6 +6317,8 @@ FROM agent_task_queue atq
 LEFT JOIN agent_runtime ar ON ar.id = atq.runtime_id
 WHERE atq.issue_id = $1
   AND CASE
+    WHEN NULLIF(atq.context->>'execution_member_user_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      THEN (atq.context->>'execution_member_user_id')::uuid
     WHEN atq.runtime_config_source IS NULL
       OR atq.runtime_config_source = 'shared'
       THEN atq.originator_user_id
@@ -6297,10 +6328,12 @@ ORDER BY atq.created_at DESC, atq.id DESC
 LIMIT 1
 `
 
-// Attribution for the "executed on" display: a shared (fixed) task belongs to
-// the human who initiated it, while a personal task's machine owner is the
-// effective runtime originator. NULL predates the runtime_config_source stamp
-// and preserves the legacy task-originator behavior.
+// Attribution for the "executed on" display: prefer an explicit
+// execution_member_user_id context stamp when present so collaborator-triggered
+// runs on the issue owner's smart runtime preserve that owner; otherwise a
+// shared (fixed) task belongs to the human who initiated it, while a personal
+// task's machine owner is the effective runtime originator. NULL predates the
+// runtime_config_source stamp and preserves the legacy task-originator behavior.
 func (q *Queries) GetLatestIssueTaskRuntimeOriginator(ctx context.Context, issueID pgtype.UUID) (pgtype.UUID, error) {
 	row := q.db.QueryRow(ctx, getLatestIssueTaskRuntimeOriginator, issueID)
 	var runtime_originator_user_id pgtype.UUID
@@ -6310,6 +6343,7 @@ func (q *Queries) GetLatestIssueTaskRuntimeOriginator(ctx context.Context, issue
 
 const getLatestIssueTaskStickyRuntime = `-- name: GetLatestIssueTaskStickyRuntime :one
 SELECT atq.id AS source_task_id, atq.runtime_id, COALESCE(ar.name, '') AS runtime_name,
+       ar.owner_id AS runtime_owner_id, atq.context,
        atq.effective_model, atq.effective_thinking_level,
        atq.effective_service_tier, atq.effective_runtime_config,
        atq.effective_max_concurrent_tasks, atq.runtime_config_source
@@ -6320,19 +6354,27 @@ WHERE atq.issue_id = $1
   AND atq.runtime_id IS NOT NULL
   AND atq.runtime_config_source IS NOT NULL
   AND atq.runtime_config_source <> 'shared'
+  AND (
+      $3::uuid IS NULL
+      OR ar.owner_id = $3::uuid
+      OR atq.context->>'execution_member_user_id' = $3::text
+  )
 ORDER BY COALESCE(atq.started_at, atq.dispatched_at, atq.completed_at, atq.created_at) DESC, atq.id DESC
 LIMIT 1
 `
 
 type GetLatestIssueTaskStickyRuntimeParams struct {
-	IssueID pgtype.UUID `json:"issue_id"`
-	AgentID pgtype.UUID `json:"agent_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	AgentID     pgtype.UUID `json:"agent_id"`
+	OwnerUserID pgtype.UUID `json:"owner_user_id"`
 }
 
 type GetLatestIssueTaskStickyRuntimeRow struct {
 	SourceTaskID                pgtype.UUID `json:"source_task_id"`
 	RuntimeID                   pgtype.UUID `json:"runtime_id"`
 	RuntimeName                 string      `json:"runtime_name"`
+	RuntimeOwnerID              pgtype.UUID `json:"runtime_owner_id"`
+	Context                     []byte      `json:"context"`
 	EffectiveModel              pgtype.Text `json:"effective_model"`
 	EffectiveThinkingLevel      pgtype.Text `json:"effective_thinking_level"`
 	EffectiveServiceTier        pgtype.Text `json:"effective_service_tier"`
@@ -6353,12 +6395,14 @@ type GetLatestIssueTaskStickyRuntimeRow struct {
 // run — started_at ranks a late-claimed run above an earlier-claimed one even
 // when the latter was enqueued later.
 func (q *Queries) GetLatestIssueTaskStickyRuntime(ctx context.Context, arg GetLatestIssueTaskStickyRuntimeParams) (GetLatestIssueTaskStickyRuntimeRow, error) {
-	row := q.db.QueryRow(ctx, getLatestIssueTaskStickyRuntime, arg.IssueID, arg.AgentID)
+	row := q.db.QueryRow(ctx, getLatestIssueTaskStickyRuntime, arg.IssueID, arg.AgentID, arg.OwnerUserID)
 	var i GetLatestIssueTaskStickyRuntimeRow
 	err := row.Scan(
 		&i.SourceTaskID,
 		&i.RuntimeID,
 		&i.RuntimeName,
+		&i.RuntimeOwnerID,
+		&i.Context,
 		&i.EffectiveModel,
 		&i.EffectiveThinkingLevel,
 		&i.EffectiveServiceTier,
@@ -6458,6 +6502,7 @@ func (q *Queries) GetQueuedFollowUpTaskForAgent(ctx context.Context, arg GetQueu
 
 const getStickyContinuationSourceTask = `-- name: GetStickyContinuationSourceTask :one
 SELECT atq.id AS source_task_id, atq.runtime_id, COALESCE(ar.name, '') AS runtime_name,
+       ar.owner_id AS runtime_owner_id, atq.context,
        atq.effective_model, atq.effective_thinking_level,
        atq.effective_service_tier, atq.effective_runtime_config,
        atq.effective_max_concurrent_tasks, atq.runtime_config_source
@@ -6482,6 +6527,8 @@ type GetStickyContinuationSourceTaskRow struct {
 	SourceTaskID                pgtype.UUID `json:"source_task_id"`
 	RuntimeID                   pgtype.UUID `json:"runtime_id"`
 	RuntimeName                 string      `json:"runtime_name"`
+	RuntimeOwnerID              pgtype.UUID `json:"runtime_owner_id"`
+	Context                     []byte      `json:"context"`
 	EffectiveModel              pgtype.Text `json:"effective_model"`
 	EffectiveThinkingLevel      pgtype.Text `json:"effective_thinking_level"`
 	EffectiveServiceTier        pgtype.Text `json:"effective_service_tier"`
@@ -6502,6 +6549,8 @@ func (q *Queries) GetStickyContinuationSourceTask(ctx context.Context, arg GetSt
 		&i.SourceTaskID,
 		&i.RuntimeID,
 		&i.RuntimeName,
+		&i.RuntimeOwnerID,
+		&i.Context,
 		&i.EffectiveModel,
 		&i.EffectiveThinkingLevel,
 		&i.EffectiveServiceTier,
@@ -6827,6 +6876,38 @@ func (q *Queries) HasActiveTaskForIssueAndAgentInThread(ctx context.Context, arg
 	var has_active bool
 	err := row.Scan(&has_active)
 	return has_active, err
+}
+
+const hasIssueTaskForRuntimeUser = `-- name: HasIssueTaskForRuntimeUser :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue atq
+    LEFT JOIN agent_runtime ar ON ar.id = atq.runtime_id
+    WHERE atq.issue_id = $1::uuid
+      AND ($2::uuid IS NULL OR atq.agent_id = $2::uuid)
+      AND (
+          (atq.runtime_config_source IS DISTINCT FROM 'shared' AND ar.owner_id = $3::uuid)
+          OR atq.context->>'execution_member_user_id' = $3::text
+          OR atq.context->>'runtime_override_user_id' = $3::text
+      )
+)::boolean AS exists
+`
+
+type HasIssueTaskForRuntimeUserParams struct {
+	IssueID pgtype.UUID `json:"issue_id"`
+	AgentID pgtype.UUID `json:"agent_id"`
+	UserID  pgtype.UUID `json:"user_id"`
+}
+
+// Reports whether any task on the issue ran under user_id's smart runtime
+// (matching personal-runtime owner or explicit execution/override stamps).
+// Shared/fixed-runtime owner runs are excluded so a fixed agent's machine
+// owner is not treated as an issue runtime participant.
+func (q *Queries) HasIssueTaskForRuntimeUser(ctx context.Context, arg HasIssueTaskForRuntimeUserParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasIssueTaskForRuntimeUser, arg.IssueID, arg.AgentID, arg.UserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const hasPendingTaskForIssueAndAgent = `-- name: HasPendingTaskForIssueAndAgent :one
@@ -8379,6 +8460,15 @@ JOIN LATERAL (
                         AND c.runtime_id = atq.runtime_id
                   )
                   OR r.owner_id = atq.originator_user_id
+                  OR (
+                      atq.context->>'execution_member_user_id' = r.owner_id::text
+                      AND EXISTS (
+                          SELECT 1
+                          FROM member m
+                          WHERE m.workspace_id = a.workspace_id
+                            AND m.user_id = r.owner_id
+                      )
+                  )
                   OR r.owner_id = a.owner_id
               )
           )
@@ -8423,6 +8513,15 @@ LEFT JOIN LATERAL (
                         AND c.runtime_id = atq.runtime_id
                   )
                   OR r.owner_id = atq.originator_user_id
+                  OR (
+                      atq.context->>'execution_member_user_id' = r.owner_id::text
+                      AND EXISTS (
+                          SELECT 1
+                          FROM member m
+                          WHERE m.workspace_id = a.workspace_id
+                            AND m.user_id = r.owner_id
+                      )
+                  )
                   OR r.owner_id = a.owner_id
               )
           )
@@ -11209,27 +11308,51 @@ SET runtime_id = COALESCE($1::uuid, runtime_id),
     -- run showing B accountable while still pointing at A's stale source / evidence /
     -- level. accountable comes from the resolved Result (finalizeAttribution already
     -- guaranteed originator ⟹ accountable == originator; the cross-column CHECK backs it).
-    originator_user_id = CASE WHEN $12::boolean THEN originator_user_id ELSE $13::uuid END,
-    accountable_user_id = CASE WHEN $12::boolean THEN accountable_user_id ELSE $14::uuid END,
-    originator_source = CASE WHEN $12::boolean THEN originator_source ELSE $15 END,
-    delegated_from_task_id = CASE WHEN $12::boolean THEN delegated_from_task_id ELSE $16::uuid END,
-    rule_version_id = CASE WHEN $12::boolean THEN rule_version_id ELSE $17::uuid END,
-    trigger_evidence_kind = CASE WHEN $12::boolean THEN trigger_evidence_kind ELSE $18 END,
-    trigger_evidence_ref_id = CASE WHEN $12::boolean THEN trigger_evidence_ref_id ELSE $19::uuid END,
-    runtime_mcp_overlay = CASE WHEN $12::boolean THEN runtime_mcp_overlay ELSE $20 END,
-    runtime_connected_apps = CASE WHEN $12::boolean THEN runtime_connected_apps ELSE $21 END
+    context = CASE
+        WHEN $12::boolean THEN context
+        ELSE NULLIF(
+            COALESCE(context - ARRAY[
+                'sticky_runtime_inherited',
+                'sticky_runtime_inherited_runtime_id',
+                'sticky_runtime_inherited_task_id',
+                'sticky_runtime_source_task_id',
+                'execution_member_user_id',
+                'runtime_override_user_id'
+            ], '{}'::jsonb)
+            || CASE
+                WHEN $13::uuid IS NOT NULL
+                    THEN jsonb_build_object('execution_member_user_id', $13::uuid)
+                ELSE '{}'::jsonb
+            END
+            || CASE
+                WHEN $14::uuid IS NOT NULL
+                    THEN jsonb_build_object('runtime_override_user_id', $14::uuid)
+                ELSE '{}'::jsonb
+            END,
+            '{}'::jsonb
+        )
+    END,
+    originator_user_id = CASE WHEN $12::boolean THEN originator_user_id ELSE $15::uuid END,
+    accountable_user_id = CASE WHEN $12::boolean THEN accountable_user_id ELSE $16::uuid END,
+    originator_source = CASE WHEN $12::boolean THEN originator_source ELSE $17 END,
+    delegated_from_task_id = CASE WHEN $12::boolean THEN delegated_from_task_id ELSE $18::uuid END,
+    rule_version_id = CASE WHEN $12::boolean THEN rule_version_id ELSE $19::uuid END,
+    trigger_evidence_kind = CASE WHEN $12::boolean THEN trigger_evidence_kind ELSE $20 END,
+    trigger_evidence_ref_id = CASE WHEN $12::boolean THEN trigger_evidence_ref_id ELSE $21::uuid END,
+    runtime_mcp_overlay = CASE WHEN $12::boolean THEN runtime_mcp_overlay ELSE $22 END,
+    runtime_connected_apps = CASE WHEN $12::boolean THEN runtime_connected_apps ELSE $23 END
 WHERE EXISTS (
     SELECT 1 FROM comment WHERE comment.id = $9::uuid FOR KEY SHARE
 )
   AND id = (
     SELECT t.id FROM agent_task_queue t
-    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $22
-      AND t.agent_id = $23
+    WHERE t.context->>'wakeup_id' IS NULL AND t.issue_id = $24
+      AND t.agent_id = $25
       AND ($1::uuid IS NULL OR lock_task_owner_rows(t.agent_id, t.issue_id, $1::uuid))
       AND (
-          $24::uuid IS NULL
+          $26::uuid IS NULL
           OR (
-              t.runtime_id = $24::uuid
+              t.runtime_id = $26::uuid
               AND t.runtime_config_source IS NOT NULL
               AND t.runtime_config_source <> 'shared'
           )
@@ -11245,16 +11368,16 @@ WHERE EXISTS (
       AND (
           t.status = 'queued'
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
-          OR (t.status = 'deferred' AND $25::text = 'held')
+          OR (t.status = 'deferred' AND $27::text = 'held')
       )
       -- On a machine that asks for two-step verification, a comment joins only
       -- a run of the same person in the same state: a comment its author
       -- verified ('released') never releases a run that is waiting, and one
       -- that was not ('held') never rides along with a released run.
       AND (
-          $25::text IS NULL
-          OR (t.originator_user_id = $13::uuid
-              AND CASE $25::text
+          $27::text IS NULL
+          OR (t.originator_user_id = $15::uuid
+              AND CASE $27::text
                   WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
                   ELSE t.context->>'two_factor_hold' IS NOT NULL
               END)
@@ -11265,8 +11388,8 @@ WHERE EXISTS (
       -- into it would give a new-HEAD comment old-HEAD review coverage. Empty/
       -- absent head_sha (no linked PR) matches any task, preserving coalescing.
       AND (
-          COALESCE($26::text, '') = ''
-          OR t.context->>'head_sha' = $26::text
+          COALESCE($28::text, '') = ''
+          OR t.context->>'head_sha' = $28::text
       )
     ORDER BY t.created_at DESC
     LIMIT 1
@@ -11288,6 +11411,8 @@ type MergeCommentIntoPendingTaskParams struct {
 	NewLeaderSquadID            pgtype.UUID `json:"new_leader_squad_id"`
 	NewTriggerSummary           pgtype.Text `json:"new_trigger_summary"`
 	KeepExecutionSnapshot       bool        `json:"keep_execution_snapshot"`
+	NewExecutionMemberUserID    pgtype.UUID `json:"new_execution_member_user_id"`
+	NewRuntimeOverrideUserID    pgtype.UUID `json:"new_runtime_override_user_id"`
 	NewOriginatorUserID         pgtype.UUID `json:"new_originator_user_id"`
 	NewAccountableUserID        pgtype.UUID `json:"new_accountable_user_id"`
 	NewOriginatorSource         pgtype.Text `json:"new_originator_source"`
@@ -11362,6 +11487,8 @@ func (q *Queries) MergeCommentIntoPendingTask(ctx context.Context, arg MergeComm
 		arg.NewLeaderSquadID,
 		arg.NewTriggerSummary,
 		arg.KeepExecutionSnapshot,
+		arg.NewExecutionMemberUserID,
+		arg.NewRuntimeOverrideUserID,
 		arg.NewOriginatorUserID,
 		arg.NewAccountableUserID,
 		arg.NewOriginatorSource,
@@ -12601,6 +12728,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -12637,6 +12773,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -12803,6 +12948,15 @@ WITH candidates AS MATERIALIZED (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -12839,6 +12993,15 @@ WITH candidates AS MATERIALIZED (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )

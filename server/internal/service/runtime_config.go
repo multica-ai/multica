@@ -265,7 +265,11 @@ func ResolveClaimModelSelection(ctx context.Context, queries *db.Queries, task d
 // heartbeat-lag offline verdict is tolerated exactly the way the enqueue's
 // offline policy tolerates it.
 func resolveClaimSelectionFromOriginator(ctx context.Context, queries *db.Queries, task db.AgentTaskQueue, agent db.Agent, catalog LiveRuntimeModels) (ClaimModelSelection, error) {
-	effective, err := ResolveEffectiveRuntimeConfig(ctx, queries, agent, task.OriginatorUserID, catalog)
+	subject := TaskContextExecutionMember(task)
+	if !subject.Valid {
+		subject = task.OriginatorUserID
+	}
+	effective, err := ResolveEffectiveRuntimeConfig(ctx, queries, agent, subject, catalog)
 	if err != nil {
 		status, _, resolution := RuntimeConfigResolutionFromError(err)
 		if !resolution || status != RuntimeConfigResolutionRuntimeOffline || !effective.RuntimeID.Valid {
@@ -330,6 +334,19 @@ func resolveEffectiveRuntimeConfig(ctx context.Context, queries *db.Queries, age
 			ResolutionStatus:  RuntimeConfigResolutionNoUserRuntime,
 			ResolutionMessage: runtimeConfigResolutionMessage(RuntimeConfigResolutionNoUserRuntime),
 		}, newRuntimeConfigResolutionError(RuntimeConfigResolutionNoUserRuntime, nil)
+	}
+	if _, memberErr := queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      originatorUserID,
+		WorkspaceID: agent.WorkspaceID,
+	}); memberErr != nil {
+		if errors.Is(memberErr, pgx.ErrNoRows) {
+			return EffectiveRuntimeConfig{
+				Source:            RuntimeConfigSourceMissingUserRuntime,
+				ResolutionStatus:  RuntimeConfigResolutionNoUserRuntime,
+				ResolutionMessage: runtimeConfigResolutionMessage(RuntimeConfigResolutionNoUserRuntime),
+			}, newRuntimeConfigResolutionError(RuntimeConfigResolutionNoUserRuntime, nil)
+		}
+		return EffectiveRuntimeConfig{}, fmt.Errorf("verify runtime owner workspace membership: %w", memberErr)
 	}
 
 	cfg, cfgErr := queries.GetAgentUserRuntimeConfig(ctx, db.GetAgentUserRuntimeConfigParams{

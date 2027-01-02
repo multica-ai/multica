@@ -459,12 +459,13 @@ type AgentTaskResponse struct {
 	ReassignedToAgentID      string                 `json:"reassigned_to_agent_id,omitempty"`
 	CancelledBy              *TaskCancellationActor `json:"cancelled_by,omitempty"`
 
-	ID                string                     `json:"id"`
-	AgentID           string                     `json:"agent_id"`
-	RuntimeID         string                     `json:"runtime_id"`
-	RuntimeOwnerID    string                     `json:"runtime_owner_id,omitempty"`
-	RuntimeProvider   string                     `json:"runtime_provider,omitempty"`
-	EffectiveModel    string                     `json:"effective_model,omitempty"`
+	ID                    string                     `json:"id"`
+	AgentID               string                     `json:"agent_id"`
+	RuntimeID             string                     `json:"runtime_id"`
+	RuntimeOwnerID        string                     `json:"runtime_owner_id,omitempty"`
+	RuntimeProvider       string                     `json:"runtime_provider,omitempty"`
+	ExecutionMemberUserID string                     `json:"execution_member_user_id,omitempty"`
+	EffectiveModel        string                     `json:"effective_model,omitempty"`
 	RuntimeConfigHint *service.RuntimeConfigHint `json:"runtime_config_hint,omitempty"`
 
 	IssueID              string                 `json:"issue_id"`
@@ -1087,6 +1088,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		ID:                     uuidToString(t.ID),
 		AgentID:                uuidToString(t.AgentID),
 		RuntimeID:              uuidToString(t.RuntimeID),
+		ExecutionMemberUserID:  uuidToString(service.TaskContextExecutionMember(t)),
 		EffectiveModel:         t.EffectiveModel.String,
 		RuntimeConfigHint:      service.DecodeRuntimeConfigHint(t.RuntimeConfigHint),
 		IssueID:                uuidToString(t.IssueID),

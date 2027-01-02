@@ -600,11 +600,15 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: GetLatestIssueTaskRuntimeOriginator :one
--- Attribution for the "executed on" display: a shared (fixed) task belongs to
--- the human who initiated it, while a personal task's machine owner is the
--- effective runtime originator. NULL predates the runtime_config_source stamp
--- and preserves the legacy task-originator behavior.
+-- Attribution for the "executed on" display: prefer an explicit
+-- execution_member_user_id context stamp when present so collaborator-triggered
+-- runs on the issue owner's smart runtime preserve that owner; otherwise a
+-- shared (fixed) task belongs to the human who initiated it, while a personal
+-- task's machine owner is the effective runtime originator. NULL predates the
+-- runtime_config_source stamp and preserves the legacy task-originator behavior.
 SELECT (CASE
+    WHEN NULLIF(atq.context->>'execution_member_user_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      THEN (atq.context->>'execution_member_user_id')::uuid
     WHEN atq.runtime_config_source IS NULL
       OR atq.runtime_config_source = 'shared'
       THEN atq.originator_user_id
@@ -614,6 +618,8 @@ FROM agent_task_queue atq
 LEFT JOIN agent_runtime ar ON ar.id = atq.runtime_id
 WHERE atq.issue_id = $1
   AND CASE
+    WHEN NULLIF(atq.context->>'execution_member_user_id', '') ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      THEN (atq.context->>'execution_member_user_id')::uuid
     WHEN atq.runtime_config_source IS NULL
       OR atq.runtime_config_source = 'shared'
       THEN atq.originator_user_id
@@ -621,6 +627,24 @@ WHERE atq.issue_id = $1
   END IS NOT NULL
 ORDER BY atq.created_at DESC, atq.id DESC
 LIMIT 1;
+
+-- name: HasIssueTaskForRuntimeUser :one
+-- Reports whether any task on the issue ran under user_id's smart runtime
+-- (matching personal-runtime owner or explicit execution/override stamps).
+-- Shared/fixed-runtime owner runs are excluded so a fixed agent's machine
+-- owner is not treated as an issue runtime participant.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_task_queue atq
+    LEFT JOIN agent_runtime ar ON ar.id = atq.runtime_id
+    WHERE atq.issue_id = @issue_id::uuid
+      AND (sqlc.narg('agent_id')::uuid IS NULL OR atq.agent_id = sqlc.narg('agent_id')::uuid)
+      AND (
+          (atq.runtime_config_source IS DISTINCT FROM 'shared' AND ar.owner_id = @user_id::uuid)
+          OR atq.context->>'execution_member_user_id' = @user_id::text
+          OR atq.context->>'runtime_override_user_id' = @user_id::text
+      )
+)::boolean AS exists;
 
 -- name: CreateAgentTask :one
 -- Fenced against workspace teardown: lock_task_owner_rows (migration 284)
@@ -690,6 +714,14 @@ SELECT
     END || CASE
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
         THEN jsonb_build_object('workflow_handoff_revision', sqlc.narg(workflow_handoff_revision)::bigint)
+        ELSE '{}'::jsonb
+    END || CASE
+        WHEN sqlc.narg(execution_member_user_id)::uuid IS NOT NULL
+        THEN jsonb_build_object('execution_member_user_id', sqlc.narg(execution_member_user_id)::uuid)
+        ELSE '{}'::jsonb
+    END || CASE
+        WHEN sqlc.narg(runtime_override_user_id)::uuid IS NOT NULL
+        THEN jsonb_build_object('runtime_override_user_id', sqlc.narg(runtime_override_user_id)::uuid)
         ELSE '{}'::jsonb
     END || COALESCE(sqlc.narg('sticky_inheritance')::jsonb, '{}'::jsonb), '{}'::jsonb),
     sqlc.narg(originator_user_id),
@@ -767,7 +799,9 @@ SELECT
     sqlc.narg(usage_squad_id),
     jsonb_strip_nulls(jsonb_build_object(
         'head_sha', NULLIF(COALESCE(sqlc.narg('head_sha')::text, ''), ''),
-        'channel_issue_media_pending', TRUE
+        'channel_issue_media_pending', TRUE,
+        'execution_member_user_id', sqlc.narg(execution_member_user_id)::uuid,
+        'runtime_override_user_id', sqlc.narg(runtime_override_user_id)::uuid
     )),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
@@ -1796,6 +1830,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -2026,6 +2069,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -2062,6 +2114,15 @@ WHERE id = (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -2137,6 +2198,15 @@ WITH candidates AS MATERIALIZED (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -2173,6 +2243,15 @@ WITH candidates AS MATERIALIZED (
                               AND c.runtime_id = atq.runtime_id
                         )
                         OR r.owner_id = atq.originator_user_id
+                        OR (
+                            atq.context->>'execution_member_user_id' = r.owner_id::text
+                            AND EXISTS (
+                                SELECT 1
+                                FROM member m
+                                WHERE m.workspace_id = a.workspace_id
+                                  AND m.user_id = r.owner_id
+                            )
+                        )
                         OR r.owner_id = a.owner_id
                     )
                 )
@@ -3249,6 +3328,30 @@ SET runtime_id = COALESCE(sqlc.narg('new_runtime_id')::uuid, runtime_id),
     -- run showing B accountable while still pointing at A's stale source / evidence /
     -- level. accountable comes from the resolved Result (finalizeAttribution already
     -- guaranteed originator ⟹ accountable == originator; the cross-column CHECK backs it).
+    context = CASE
+        WHEN @keep_execution_snapshot::boolean THEN context
+        ELSE NULLIF(
+            COALESCE(context - ARRAY[
+                'sticky_runtime_inherited',
+                'sticky_runtime_inherited_runtime_id',
+                'sticky_runtime_inherited_task_id',
+                'sticky_runtime_source_task_id',
+                'execution_member_user_id',
+                'runtime_override_user_id'
+            ], '{}'::jsonb)
+            || CASE
+                WHEN sqlc.narg('new_execution_member_user_id')::uuid IS NOT NULL
+                    THEN jsonb_build_object('execution_member_user_id', sqlc.narg('new_execution_member_user_id')::uuid)
+                ELSE '{}'::jsonb
+            END
+            || CASE
+                WHEN sqlc.narg('new_runtime_override_user_id')::uuid IS NOT NULL
+                    THEN jsonb_build_object('runtime_override_user_id', sqlc.narg('new_runtime_override_user_id')::uuid)
+                ELSE '{}'::jsonb
+            END,
+            '{}'::jsonb
+        )
+    END,
     originator_user_id = CASE WHEN @keep_execution_snapshot::boolean THEN originator_user_id ELSE sqlc.narg('new_originator_user_id')::uuid END,
     accountable_user_id = CASE WHEN @keep_execution_snapshot::boolean THEN accountable_user_id ELSE sqlc.narg('new_accountable_user_id')::uuid END,
     originator_source = CASE WHEN @keep_execution_snapshot::boolean THEN originator_source ELSE sqlc.narg('new_originator_source') END,
@@ -3430,6 +3533,7 @@ LIMIT 1;
 -- heartbeated last, and a personal configuration saved after the run would
 -- swap the model under a machine that never reported it.
 SELECT atq.id AS source_task_id, atq.runtime_id, COALESCE(ar.name, '') AS runtime_name,
+       ar.owner_id AS runtime_owner_id, atq.context,
        atq.effective_model, atq.effective_thinking_level,
        atq.effective_service_tier, atq.effective_runtime_config,
        atq.effective_max_concurrent_tasks, atq.runtime_config_source
@@ -3440,6 +3544,11 @@ WHERE atq.issue_id = $1
   AND atq.runtime_id IS NOT NULL
   AND atq.runtime_config_source IS NOT NULL
   AND atq.runtime_config_source <> 'shared'
+  AND (
+      sqlc.narg('owner_user_id')::uuid IS NULL
+      OR ar.owner_id = sqlc.narg('owner_user_id')::uuid
+      OR atq.context->>'execution_member_user_id' = sqlc.narg('owner_user_id')::text
+  )
 -- Sort by the same key the mention popover uses (agentTaskSortTime:
 -- started_at ?? dispatched_at ?? completed_at ?? created_at), so the server's
 -- snapshot and the row the member picked in the popover are always the same
@@ -3455,6 +3564,7 @@ LIMIT 1;
 -- or never dispatched); the caller refuses with an explainable error instead
 -- of silently continuing on the latest run.
 SELECT atq.id AS source_task_id, atq.runtime_id, COALESCE(ar.name, '') AS runtime_name,
+       ar.owner_id AS runtime_owner_id, atq.context,
        atq.effective_model, atq.effective_thinking_level,
        atq.effective_service_tier, atq.effective_runtime_config,
        atq.effective_max_concurrent_tasks, atq.runtime_config_source
@@ -3944,6 +4054,15 @@ JOIN LATERAL (
                         AND c.runtime_id = atq.runtime_id
                   )
                   OR r.owner_id = atq.originator_user_id
+                  OR (
+                      atq.context->>'execution_member_user_id' = r.owner_id::text
+                      AND EXISTS (
+                          SELECT 1
+                          FROM member m
+                          WHERE m.workspace_id = a.workspace_id
+                            AND m.user_id = r.owner_id
+                      )
+                  )
                   OR r.owner_id = a.owner_id
               )
           )
@@ -3988,6 +4107,15 @@ LEFT JOIN LATERAL (
                         AND c.runtime_id = atq.runtime_id
                   )
                   OR r.owner_id = atq.originator_user_id
+                  OR (
+                      atq.context->>'execution_member_user_id' = r.owner_id::text
+                      AND EXISTS (
+                          SELECT 1
+                          FROM member m
+                          WHERE m.workspace_id = a.workspace_id
+                            AND m.user_id = r.owner_id
+                      )
+                  )
                   OR r.owner_id = a.owner_id
               )
           )

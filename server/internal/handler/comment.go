@@ -2404,8 +2404,11 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, req.RuntimeSourceTaskIDs, authorType)
+	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, r, req.RuntimeSourceTaskIDs, authorType)
 	if !ok {
+		return
+	}
+	if !h.validateCommentRuntimeSourceTasks(w, r, issue, sourceTasks) {
 		return
 	}
 	// Picks are per-agent: a comment may pin one agent's continuation to its
@@ -2787,6 +2790,35 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 		enqueued[agentID] = result
 	}
 	outcomes := commentTriggerOutcomes(targets, enqueued)
+	if len(triggers) > 0 {
+		coveredAgents := make(map[string]struct{}, len(targets))
+		for _, t := range targets {
+			if t.ExecAgentID != "" {
+				coveredAgents[t.ExecAgentID] = struct{}{}
+			}
+		}
+		for _, trigger := range triggers {
+			agentID := uuidToString(trigger.Agent.ID)
+			if _, ok := coveredAgents[agentID]; ok {
+				continue
+			}
+			res, ok := enqueued[agentID]
+			if !ok || res.status != DispatchBlocked {
+				continue
+			}
+			switch res.reason {
+			case ReasonAgentRuntimeRequired, ReasonRuntimeUnusable, ReasonRuntimeProfileMissing, ReasonRuntimeAccessDenied:
+				coveredAgents[agentID] = struct{}{}
+				outcomes = append(outcomes, CommentTriggerOutcome{
+					TargetType: "agent",
+					TargetID:   agentID,
+					Status:     res.status,
+					ReasonCode: res.reason,
+					Source:     trigger.Source,
+				})
+			}
+		}
+	}
 	// An agent has nobody watching the blocked-mention response, so a hand-off
 	// whose every named target was refused — at resolution (a mistyped id, an
 	// archived agent) or at enqueue (no project access) — would otherwise wake
@@ -3444,6 +3476,9 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 					if srcErr != nil {
 						return srcErr
 					}
+					if _, ownerErr := service.ValidateStickyContinuationSourceOwner(ctx, q, issue, fresh); ownerErr != nil {
+						return ownerErr
+					}
 					if fresh.RuntimeID != requiredRuntimeID {
 						return service.ErrCommentDeliveryChanged
 					}
@@ -3481,6 +3516,13 @@ func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issu
 		effective, resolveErr := resolveRequesterRuntime(h.Queries)
 		if resolveErr != nil {
 			return commentMergeFailureResult(resolveErr)
+		}
+		var defaultOwner pgtype.UUID
+		if h.TaskService != nil {
+			defaultOwner = h.TaskService.ResolveIssueDefaultRuntimeOwner(ctx, issue)
+		}
+		if !defaultOwner.Valid || requester != defaultOwner {
+			params.NewRuntimeOverrideUserID = requester
 		}
 		params.NewRuntimeID = effective.RuntimeID
 		params.EffectiveModel = service.TaskEffectiveModel(effective)
@@ -4592,9 +4634,22 @@ func (h *Handler) UpdateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, req.RuntimeSourceTaskIDs, actorType)
+	sourceTasks, ok := parseRuntimeSourceTaskIDs(w, r, req.RuntimeSourceTaskIDs, actorType)
 	if !ok {
 		return
+	}
+	if len(sourceTasks) > 0 {
+		issue, err := h.Queries.GetIssueInWorkspace(r.Context(), db.GetIssueInWorkspaceParams{
+			ID:          existing.IssueID,
+			WorkspaceID: wsUUID,
+		})
+		if err != nil {
+			writeError(w, http.StatusNotFound, "issue not found")
+			return
+		}
+		if !h.validateCommentRuntimeSourceTasks(w, r, issue, sourceTasks) {
+			return
+		}
 	}
 	// Picks are per-agent: a comment may pin one agent's continuation to its
 	// current task while routing another agent through the member's own
@@ -5808,11 +5863,11 @@ type commentRuntimeRouting struct {
 
 // parseRuntimeSourceTaskIDs validates the pick map: every key and value must
 // be a UUID, and human members only — machine credentials have no popover.
-func parseRuntimeSourceTaskIDs(w http.ResponseWriter, raw map[string]string, actorType string) (map[pgtype.UUID]pgtype.UUID, bool) {
+func parseRuntimeSourceTaskIDs(w http.ResponseWriter, r *http.Request, raw map[string]string, actorType string) (map[pgtype.UUID]pgtype.UUID, bool) {
 	if len(raw) == 0 {
 		return nil, true
 	}
-	if actorType != "member" {
+	if actorType != "member" || isMachineCredentialActor(r) {
 		writeError(w, http.StatusForbidden, "runtime_source_task_ids requires a human member")
 		return nil, false
 	}
@@ -5829,6 +5884,38 @@ func parseRuntimeSourceTaskIDs(w http.ResponseWriter, raw map[string]string, act
 		out[agentID] = taskID
 	}
 	return out, true
+}
+
+// validateCommentRuntimeSourceTasks checks that the owner behind each picked
+// source task (when the task still exists) remains an active non-guest member
+// who can see the issue's project. Missing/stale tasks pass through so the
+// existing stale-pick outcome handles them consistently.
+func (h *Handler) validateCommentRuntimeSourceTasks(w http.ResponseWriter, r *http.Request, issue db.Issue, sourceTasks map[pgtype.UUID]pgtype.UUID) bool {
+	for agentID, taskID := range sourceTasks {
+		src, err := service.StickyRuntimeForExplicitSource(r.Context(), h.Queries, issue.ID, agentID, taskID)
+		if err != nil {
+			if errors.Is(err, service.ErrStickySourceUnavailable) {
+				continue
+			}
+			slog.Warn("validate runtime_source_task_ids failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to validate runtime source task")
+			return false
+		}
+		if _, err := service.ValidateStickyContinuationSourceOwner(r.Context(), h.Queries, issue, src); err != nil {
+			if errors.Is(err, service.ErrProjectAccessDenied) {
+				writeError(w, http.StatusForbidden, "selected runtime owner cannot access this issue's project")
+				return false
+			}
+			if reason, ok := service.RuntimeConfigDispatchReason(err); ok {
+				h.writeDispatchBlocked(w, http.StatusConflict, reason)
+				return false
+			}
+			slog.Warn("validate runtime_source_task_ids owner failed", append(logger.RequestAttrs(r), "error", err)...)
+			writeError(w, http.StatusInternalServerError, "failed to validate runtime source owner")
+			return false
+		}
+	}
+	return true
 }
 
 func parseCommentRuntimeRouting(w http.ResponseWriter, r *http.Request, mode string, rawIDs []string, actorType, actorID string) (commentRuntimeRouting, bool) {

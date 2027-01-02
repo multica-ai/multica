@@ -80,10 +80,11 @@ type IssueResponse struct {
 	Priority      string                 `json:"priority"`
 	AssigneeType  *string                `json:"assignee_type"`
 	AssigneeID    *string                `json:"assignee_id"`
-	CreatorType   string                 `json:"creator_type"`
-	CreatorID     string                 `json:"creator_id"`
-	RequesterID   *string                `json:"requester_id"`
-	ParentIssueID *string                `json:"parent_issue_id"`
+	CreatorType        string                 `json:"creator_type"`
+	CreatorID          string                 `json:"creator_id"`
+	RequesterID        *string                `json:"requester_id"`
+	RuntimeOwnerUserID *string                `json:"runtime_owner_user_id,omitempty"`
+	ParentIssueID      *string                `json:"parent_issue_id"`
 	BlockedBy     []IssueBlockerResponse `json:"blocked_by"`
 	BlockedCount  int                    `json:"blocked_count"`
 	// Blocking lists the issues that wait on this one. Only the detail read
@@ -609,6 +610,7 @@ func issueToResponse(i db.Issue, issuePrefix string) IssueResponse {
 		CreatorType:         i.CreatorType,
 		CreatorID:           uuidToString(i.CreatorID),
 		RequesterID:         uuidToPtr(i.RequesterUserID),
+		RuntimeOwnerUserID:  uuidToPtr(i.RuntimeOwnerUserID),
 		ParentIssueID:       uuidToPtr(i.ParentIssueID),
 		BlockedBy:           []IssueBlockerResponse{},
 		duplicateOfIssueID:  duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
@@ -651,6 +653,7 @@ func issueListRowToResponse(i db.ListIssuesRow, issuePrefix string) IssueRespons
 		CreatorType:        i.CreatorType,
 		CreatorID:          uuidToString(i.CreatorID),
 		RequesterID:        uuidToPtr(i.RequesterUserID),
+		RuntimeOwnerUserID: uuidToPtr(i.RuntimeOwnerUserID),
 		ParentIssueID:      uuidToPtr(i.ParentIssueID),
 		BlockedBy:          []IssueBlockerResponse{},
 		duplicateOfIssueID: duplicateOfPointer(i.Status, i.DuplicateOfIssueID),
@@ -2097,7 +2100,7 @@ func (h *Handler) ListIssues(w http.ResponseWriter, r *http.Request) {
 	query := fmt.Sprintf(`SELECT i.id, i.workspace_id, i.title, NULL::text AS description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-	   i.revision, i.duplicate_of_issue_id
+	   i.revision, i.duplicate_of_issue_id, i.runtime_owner_user_id
 FROM issue i
 WHERE %s
 ORDER BY %s
@@ -2194,6 +2197,7 @@ func readIssueListPage(ctx context.Context, q db.DBTX, query string, args []any,
 			&row.Properties,
 			&row.Revision,
 			&row.DuplicateOfIssueID,
+			&row.RuntimeOwnerUserID,
 		); err != nil {
 			return page, fmt.Errorf("scan: %w", err)
 		}
@@ -2705,7 +2709,7 @@ WITH ranked AS (
 		i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
 		i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
 		i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at,
-		i.number, i.project_id, i.metadata, i.stage, i.properties, i.revision, i.duplicate_of_issue_id,
+		i.number, i.project_id, i.metadata, i.stage, i.properties, i.revision, i.duplicate_of_issue_id, i.runtime_owner_user_id,
 		COUNT(*) OVER (PARTITION BY i.assignee_type, i.assignee_id) AS group_total,
 		ROW_NUMBER() OVER (
 			PARTITION BY i.assignee_type, i.assignee_id
@@ -2718,7 +2722,7 @@ SELECT
 	id, workspace_id, title, description, status, priority,
 	assignee_type, assignee_id, creator_type, creator_id, requester_user_id,
 	parent_issue_id, position, start_date, due_date, created_at, updated_at, last_activity_at,
-	number, project_id, metadata, stage, properties, revision, duplicate_of_issue_id, group_total
+	number, project_id, metadata, stage, properties, revision, duplicate_of_issue_id, runtime_owner_user_id, group_total
 FROM ranked
 WHERE rn > %s AND rn <= %s + %s
 ORDER BY
@@ -2769,6 +2773,7 @@ ORDER BY
 			&row.Properties,
 			&row.Revision,
 			&row.DuplicateOfIssueID,
+			&row.RuntimeOwnerUserID,
 			&row.GroupTotal,
 		); err != nil {
 			slog.Warn("ListGroupedIssues scan failed", "error", err)
@@ -4248,6 +4253,10 @@ type UpdateIssueRequest struct {
 	// editor's preview Eye keeps working past a refresh. Existing bindings
 	// are idempotent — re-sending the same id is a no-op.
 	AttachmentIDs []string `json:"attachment_ids"`
+	// RuntimeOwnerUserID switches the issue's persistent default smart-runtime
+	// owner. Accepts "me", a workspace member UUID, or null / "" / "default" /
+	// "creator" to restore the issue creator.
+	RuntimeOwnerUserID *string `json:"runtime_owner_user_id"`
 	// SuppressRun, when true, applies the assignee/status change as usual but
 	// skips starting the agent run this write would otherwise trigger
 	// ("暂时不启动" — MUL-3375). It is not an undo: the change takes effect and
@@ -4794,7 +4803,7 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	// workflow, and hand the issue off when it enters a step with a handler.
 	// A handoff assignee passes the same gate as a hand-picked one.
 	// An agent's run may only move the issue from the step it works on.
-	callerType, _ := h.resolveActor(r, userID, workspaceID)
+	callerType, callerID := h.resolveActor(r, userID, workspaceID)
 	callerRun := h.agentRunOnIssue(r, callerType, prevIssue)
 	handoff, err := h.applyIssueWorkflow(r.Context(), prevIssue, &params, req.Status != nil, touchedType || touchedID, req.EnterWorkflowStep, callerRun)
 	if err != nil {
@@ -4817,6 +4826,11 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, projectTouched := rawFields["project_id"]; touchedType || touchedID || handoff != nil || projectTouched {
 		if !h.requireAssigneeCanAccessProject(w, r, prevIssue.WorkspaceID, params.AssigneeType, params.AssigneeID, params.ProjectID) {
+			return
+		}
+	}
+	if _, runtimeOwnerTouched := rawFields["runtime_owner_user_id"]; runtimeOwnerTouched {
+		if !h.applyRuntimeOwnerUpdate(w, r, prevIssue, req.RuntimeOwnerUserID, callerType, callerID, &params) {
 			return
 		}
 	}
@@ -5022,6 +5036,9 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	// The other end of each edge lists this issue under blocking, so clients
 	// refresh more than this issue when its blockers change.
+	runtimeOwnerChanged := prevIssue.RuntimeOwnerUserID != issue.RuntimeOwnerUserID
+	updatedPayload["runtime_owner_changed"] = runtimeOwnerChanged
+	updatedPayload["prev_runtime_owner_user_id"] = uuidToPtr(prevIssue.RuntimeOwnerUserID)
 	updatedPayload["blockers_changed"] = blockers.changes()
 	if len(blockers.appliedAdded) > 0 {
 		updatedPayload["blockers_added"] = blockers.appliedAdded
@@ -5031,6 +5048,12 @@ func (h *Handler) UpdateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	if handoff != nil {
 		updatedPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
+	}
+	if runtimeOwnerChanged {
+		h.recordIssueActivity(r.Context(), issue.WorkspaceID, issue.ID, actorType, actorID, "runtime_owner_changed", map[string]any{
+			"prev_runtime_owner_user_id": uuidToPtr(prevIssue.RuntimeOwnerUserID),
+			"runtime_owner_user_id":      uuidToPtr(issue.RuntimeOwnerUserID),
+		})
 	}
 	h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, updatedPayload)
 	if attachmentsChanged {

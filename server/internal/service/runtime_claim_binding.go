@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -59,8 +60,10 @@ func RuntimeBindingAllowsClaim(ctx context.Context, q *db.Queries, agent db.Agen
 	// The template owner's own machine stays a current binding for smart
 	// agents, matching the claim SQL: a sticky follow-up keeps the run's
 	// machine even though the joining member triggered the enqueue.
-	return agent.OwnerID.Valid && runtime.OwnerID == agent.OwnerID ||
-		taskOriginatorOwnsRuntime(runtime, task), nil
+	if agent.OwnerID.Valid && runtime.OwnerID == agent.OwnerID || taskOriginatorOwnsRuntime(runtime, task) {
+		return true, nil
+	}
+	return taskExecutionMemberOwnsRuntime(ctx, q, agent.WorkspaceID, runtime, task)
 }
 
 // PrivateRuntimePermitsAgent is the Go-side copy of ClaimAgentTask's private
@@ -104,12 +107,74 @@ func PrivateRuntimePermitsAgent(ctx context.Context, q *db.Queries, agent db.Age
 		if bound {
 			return true, nil
 		}
-		return taskOriginatorOwnsRuntime(runtime, task), nil
+		if taskOriginatorOwnsRuntime(runtime, task) {
+			return true, nil
+		}
+		return taskExecutionMemberOwnsRuntime(ctx, q, agent.WorkspaceID, runtime, task)
 	}
 	// A fixed agent on a foreign private runtime stays a denial the handler
 	// settles before delivery; the claim SQL's retention marker handles the
 	// batch-migration shape.
 	return false, nil
+}
+
+// TaskContextExecutionMember extracts the execution_member_user_id stamp from a
+// task's context — the enqueue-time smart-runtime execution subject when it
+// differs from the task's attribution originator (for example, a collaborator
+// replying on an issue owned by its creator). Fixed agents ignore it.
+func TaskContextExecutionMember(task db.AgentTaskQueue) pgtype.UUID {
+	return taskContextUUID(task.Context, "execution_member_user_id")
+}
+
+// TaskContextRuntimeOverride extracts the runtime_override_user_id stamp from a
+// task's context — an explicit one-shot manual @ runtime override that
+// propagates only across same-issue agent->agent replies until superseded by an
+// explicit issue.runtime_owner_user_id update.
+func TaskContextRuntimeOverride(task db.AgentTaskQueue) pgtype.UUID {
+	return taskContextUUID(task.Context, "runtime_override_user_id")
+}
+
+func taskContextUUID(raw []byte, key string) pgtype.UUID {
+	if len(raw) == 0 {
+		return pgtype.UUID{}
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(raw, &payload) != nil {
+		return pgtype.UUID{}
+	}
+	field, ok := payload[key]
+	if !ok || len(field) == 0 {
+		return pgtype.UUID{}
+	}
+	var value string
+	if json.Unmarshal(field, &value) != nil || value == "" {
+		return pgtype.UUID{}
+	}
+	id, err := util.ParseUUID(value)
+	if err != nil {
+		return pgtype.UUID{}
+	}
+	return id
+}
+
+func taskExecutionMemberOwnsRuntime(ctx context.Context, q *db.Queries, workspaceID pgtype.UUID, runtime db.AgentRuntime, task db.AgentTaskQueue) (bool, error) {
+	if !runtime.OwnerID.Valid {
+		return false, nil
+	}
+	execMember := TaskContextExecutionMember(task)
+	if !execMember.Valid || execMember != runtime.OwnerID {
+		return false, nil
+	}
+	if _, err := q.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{
+		UserID:      execMember,
+		WorkspaceID: workspaceID,
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // taskOriginatorOwnsRuntime is the Go copy of ClaimAgentTask's originator-owned

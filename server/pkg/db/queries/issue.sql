@@ -8,7 +8,7 @@
 SELECT i.id, i.workspace_id, i.title, i.description, i.status, i.priority,
        i.assignee_type, i.assignee_id, i.creator_type, i.creator_id, i.requester_user_id,
        i.parent_issue_id, i.position, i.start_date, i.due_date, i.created_at, i.updated_at, i.last_activity_at, i.number, i.project_id, i.metadata, i.stage, i.properties,
-       i.revision, i.duplicate_of_issue_id
+       i.revision, i.duplicate_of_issue_id, i.runtime_owner_user_id
 FROM issue i
 WHERE i.workspace_id = $1
   AND (sqlc.narg('status')::text IS NULL OR i.status = sqlc.narg('status'))
@@ -82,7 +82,8 @@ SELECT id, workspace_id, title, NULL::text AS description, status, priority,
        acceptance_criteria, context_refs, position, due_date, created_at,
        updated_at, number, project_id, origin_type, origin_id, first_executed_at,
        start_date, metadata, stage, properties, revision, last_activity_at,
-       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision,
+       runtime_owner_user_id, runtime_owner_updated_at
 FROM issue
 WHERE id = $1 AND workspace_id = $2;
 
@@ -221,7 +222,8 @@ SELECT id, workspace_id, title, NULL::text AS description, status, priority,
        acceptance_criteria, context_refs, position, due_date, created_at,
        updated_at, number, project_id, origin_type, origin_id, first_executed_at,
        start_date, metadata, stage, properties, revision, last_activity_at,
-       triage_state, duplicate_of_issue_id, requester_user_id, description_revision
+       triage_state, duplicate_of_issue_id, requester_user_id, description_revision,
+       runtime_owner_user_id, runtime_owner_updated_at
 FROM issue
 WHERE workspace_id = $1 AND number = $2;
 
@@ -286,7 +288,17 @@ WITH wakeup_source AS MATERIALIZED (SELECT set_config('multica.source_task_id', 
             WHEN i.status = 'cancelled' AND COALESCE(sqlc.narg('status')::text, i.status) = 'cancelled'
                 THEN i.duplicate_of_issue_id
             ELSE NULL
-        END AS next_duplicate_of_issue_id
+        END AS next_duplicate_of_issue_id,
+        CASE
+            WHEN COALESCE(sqlc.narg('set_runtime_owner_user_id')::boolean, FALSE)
+                THEN sqlc.narg('runtime_owner_user_id')::uuid
+            ELSE i.runtime_owner_user_id
+        END AS next_runtime_owner_user_id,
+        CASE
+            WHEN COALESCE(sqlc.narg('set_runtime_owner_user_id')::boolean, FALSE)
+                THEN now()
+            ELSE i.runtime_owner_updated_at
+        END AS next_runtime_owner_updated_at
     FROM issue AS i
     WHERE i.id = $1
       AND (sqlc.narg('expected_revision')::bigint IS NULL OR i.revision = sqlc.narg('expected_revision')::bigint)
@@ -297,22 +309,22 @@ WITH wakeup_source AS MATERIALIZED (SELECT set_config('multica.source_task_id', 
         ROW(
             title, description, status, priority, assignee_type, assignee_id,
             position, start_date, due_date, parent_issue_id, project_id, stage,
-            duplicate_of_issue_id
+            duplicate_of_issue_id, runtime_owner_user_id
         ) IS DISTINCT FROM ROW(
             next_title, next_description, next_status, next_priority,
             next_assignee_type, next_assignee_id, next_position, next_start_date,
             next_due_date, next_parent_issue_id, next_project_id, next_stage,
-            next_duplicate_of_issue_id
+            next_duplicate_of_issue_id, next_runtime_owner_user_id
         ) AS did_change,
         ROW(
             title, description, status, priority, assignee_type, assignee_id,
             start_date, due_date, parent_issue_id, project_id, stage,
-            duplicate_of_issue_id
+            duplicate_of_issue_id, runtime_owner_user_id
         ) IS DISTINCT FROM ROW(
             next_title, next_description, next_status, next_priority,
             next_assignee_type, next_assignee_id, next_start_date, next_due_date,
             next_parent_issue_id, next_project_id, next_stage,
-            next_duplicate_of_issue_id
+            next_duplicate_of_issue_id, next_runtime_owner_user_id
         ) AS did_activity
     FROM candidate
 )
@@ -330,6 +342,8 @@ UPDATE issue AS i SET
     project_id = changed.next_project_id,
     stage = changed.next_stage,
     duplicate_of_issue_id = changed.next_duplicate_of_issue_id,
+    runtime_owner_user_id = changed.next_runtime_owner_user_id,
+    runtime_owner_updated_at = changed.next_runtime_owner_updated_at,
     revision = i.revision + changed.did_change::integer,
     description_revision = i.description_revision
         + (changed.next_description IS DISTINCT FROM changed.description)::integer,

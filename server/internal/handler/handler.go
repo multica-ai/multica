@@ -1369,6 +1369,7 @@ func issueFromWorkspaceWithoutDescriptionRow(r db.GetIssueInWorkspaceWithoutDesc
 		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
 		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
 		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+		RuntimeOwnerUserID: r.RuntimeOwnerUserID, RuntimeOwnerUpdatedAt: r.RuntimeOwnerUpdatedAt,
 	}
 }
 
@@ -1386,6 +1387,7 @@ func issueFromByNumberWithoutDescriptionRow(r db.GetIssueByNumberWithoutDescript
 		Stage: r.Stage, Properties: r.Properties, Revision: r.Revision, LastActivityAt: r.LastActivityAt,
 		TriageState: r.TriageState, DuplicateOfIssueID: r.DuplicateOfIssueID,
 		RequesterUserID: r.RequesterUserID, DescriptionRevision: r.DescriptionRevision,
+		RuntimeOwnerUserID: r.RuntimeOwnerUserID, RuntimeOwnerUpdatedAt: r.RuntimeOwnerUpdatedAt,
 	}
 }
 
