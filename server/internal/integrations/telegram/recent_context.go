@@ -49,6 +49,11 @@ type recentEntry struct {
 	MessageID int64
 	Sender    string
 	Text      string
+	SenderID  int64
+	Date      int64
+	// SplitPart is the whole text of a message long enough to continue in the
+	// sender's next one; Text is shortened (see restoreSplitText).
+	SplitPart string
 }
 
 // recentContextSource is what the inbound translation needs from the buffer:
@@ -176,7 +181,14 @@ func recentEntryFromMessage(m *Message) recentEntry {
 			sender = name
 		}
 	}
-	return recentEntry{MessageID: m.MessageID, Sender: sender, Text: text}
+	e := recentEntry{MessageID: m.MessageID, Sender: sender, Text: text, Date: m.Date}
+	if m.From != nil {
+		e.SenderID = m.From.ID
+	}
+	if m.ForwardOrigin == nil && utf16Units(m.Text) > minSplitPartUnits {
+		e.SplitPart = text
+	}
+	return e
 }
 
 // renderRecentContextBlock formats the window exactly like Lark's enricher:
