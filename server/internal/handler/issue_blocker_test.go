@@ -585,3 +585,58 @@ func TestIssueBlockerRemovalRequiresBlockerVisibility(t *testing.T) {
 		})
 	}
 }
+
+// Reopening a prerequisite and promoting a parked issue together must
+// leave the latter waiting, regardless of the order sent by the list.
+func TestBatchUpdateReopensBlockerBeforeDispatch(t *testing.T) {
+	agent := seededReadyAgentID(t)
+	for _, tc := range []struct {
+		name                   string
+		staged, dependentFirst bool
+	}{
+		{"manual", false, true},
+		{"stage", true, true},
+		{"prerequisite first", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := map[string]any{"status": "done"}
+			next := map[string]any{"status": "backlog", "assignee_type": "agent", "assignee_id": agent}
+			if tc.staged {
+				parent := blockerTestIssue(t, map[string]any{"status": "todo"})
+				first["parent_issue_id"], first["stage"] = parent.ID, 1
+				next["parent_issue_id"], next["stage"] = parent.ID, 2
+			}
+			prerequisite := blockerTestIssue(t, first)
+			if !tc.staged {
+				next["blocked_by"] = []string{prerequisite.ID}
+			}
+			dependent := blockerTestIssue(t, next)
+			ready := blockerTestIssue(t, map[string]any{"status": "backlog", "assignee_type": "agent", "assignee_id": agent})
+			ids := []string{prerequisite.ID, "invalid", ready.ID, dependent.ID}
+			if tc.dependentFirst {
+				ids[0], ids[3] = ids[3], ids[0]
+			}
+			code, resp, raw := batchUpdate(t, map[string]any{"issue_ids": ids, "updates": map[string]any{"status": "todo"}})
+			if code != http.StatusOK || resp.Updated != 3 || len(resp.Results) != len(ids) || resp.Results[1].Outcome != batchOutcomeSkipped {
+				t.Fatalf("batch: %d %s", code, raw)
+			}
+			wantRunOutcome(t, resp.Results[2].RunOutcome, "agent", agent, DispatchQueued, ReasonQueued)
+			if got := resultFor(t, resp, dependent.ID).RunOutcome; got != nil {
+				t.Fatalf("dependent run outcome = %+v", got)
+			}
+			if getIssueForTest(t, dependent.ID).BlockedCount != 1 || taskCountFor(t, dependent.ID, agent) != 0 {
+				t.Fatal("dependent must wait for the reopened prerequisite")
+			}
+			updateIssueForTest(t, prerequisite.ID, map[string]any{"status": "done"}).Want(http.StatusOK)
+			svc := service.IssueWakeupService{Tasks: testHandler.TaskService}
+			for range 2 {
+				if err := svc.TickWorkspaces(t.Context(), parseUUID(testWorkspaceID)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := taskCountFor(t, dependent.ID, agent); n != 1 {
+				t.Fatalf("runs after release = %d, want 1", n)
+			}
+		})
+	}
+}

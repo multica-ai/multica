@@ -57,6 +57,22 @@ type batchIssueResult struct {
 	RunOutcome *IssueRunOutcome `json:"run_outcome,omitempty"`
 }
 
+// Another request may have moved or reassigned an earlier row while the
+// batch was writing later ones. An unrelated edit need not prevent a start.
+func (h *Handler) batchRunStillCurrent(ctx context.Context, written db.Issue) bool {
+	current, err := h.Queries.GetIssueInWorkspaceWithoutDescription(ctx, db.GetIssueInWorkspaceWithoutDescriptionParams{
+		ID: written.ID, WorkspaceID: written.WorkspaceID,
+	})
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("recheck batch run failed", "issue_id", uuidToString(written.ID), "error", err)
+		}
+		return false
+	}
+	return current.Status == written.Status && current.ProjectID == written.ProjectID &&
+		current.AssigneeType == written.AssigneeType && current.AssigneeID == written.AssigneeID
+}
+
 // batchSkipError ends one issue's write with a reason the caller can act on,
 // rolling back everything written for that issue.
 type batchSkipError struct {

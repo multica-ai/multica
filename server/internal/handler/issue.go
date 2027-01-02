@@ -5696,6 +5696,17 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 	// Clearing the assignee sends two explicit nulls, so check field presence.
 	_, batchTouchedType := rawUpdates["assignee_type"]
 	_, batchTouchedID := rawUpdates["assignee_id"]
+	// A later write can reopen a prerequisite (including an earlier stage).
+	// Decide automatic starts against the committed batch, keeping the response
+	// in request order. A batch-wide error still leaves earlier writes committed.
+	var pendingRuns []func()
+	finishRuns := func() {
+		for _, finish := range pendingRuns {
+			finish()
+		}
+	}
+	_, touchesProject := rawUpdates["project_id"]
+	canChangeDependencies := len(req.IssueIDs) > 1 && (req.Updates.Status != nil || touchesProject || issueBlockerGraphTouched(rawUpdates))
 	seen := make(map[pgtype.UUID]bool, len(req.IssueIDs))
 	for _, issueID := range req.IssueIDs {
 		issueUUID, err := util.ParseUUID(issueID)
@@ -5937,10 +5948,8 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			// status, not of one issue, so every remaining item would fail the
 			// same way. Abort with 409 instead of reporting a partial update.
 			// A blocker that does not exist is shared the same way.
-			if writeIssueBlockerError(w, err) {
-				return
-			}
-			if writeIssueStatusRaceError(w, err) {
+			if writeIssueBlockerError(w, err) || writeIssueStatusRaceError(w, err) {
+				finishRuns()
 				return
 			}
 			var skipErr *batchSkipError
@@ -5962,7 +5971,12 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 		}
 
 		actorType, actorID := h.resolveActor(r, userID, workspaceID)
-		var runOutcome *IssueRunOutcome
+		outcome := batchOutcomeUpdated
+		if issue.Revision == prevIssue.Revision {
+			outcome = batchOutcomeUnchanged
+		}
+		resultIndex := len(results)
+		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome})
 		if hasFieldUpdate {
 			resp := issueToResponse(issue, prefix)
 			h.advanceRunStep(r.Context(), callerRun, prevIssue, issue)
@@ -5975,8 +5989,7 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if priorityChanged {
 				h.syncQueuedIssueTaskPriority(r.Context(), issue)
 			}
-			_, batchProjectFieldTouched := rawUpdates["project_id"]
-			projectChanged := batchProjectFieldTouched && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
+			projectChanged := touchesProject && uuidToString(prevIssue.ProjectID) != uuidToString(issue.ProjectID)
 			descriptionChanged := req.Updates.Description != nil && prevIssue.DescriptionRevision != issue.DescriptionRevision
 			prevStartDate := dateToPtr(prevIssue.StartDate)
 			startDateChanged := (prevStartDate == nil) != (resp.StartDate == nil) ||
@@ -5990,20 +6003,6 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if assigneeChanged || statusChanged {
 				h.reconcileUnclaimedRuns(r.Context(), prevIssue, issue, handoff != nil, actorType, actorID)
 			}
-			runActor := h.issueRunActor(r, actorType, actorID)
-			trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
-				service.IssueTriggerInput{
-					Issue:              issue,
-					PrevStatus:         prevIssue.Status,
-					AssigneeChanged:    assigneeChanged || handoff != nil,
-					StatusChanged:      statusChanged,
-					EnteredHandoffStep: handoff != nil,
-				},
-				h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
-			)
-			logDeclinedIssueRun(r.Context(), issue, trigger)
-			runDecided := willRun
-			willRun = willRun && !req.Updates.SuppressRun
 			batchPayload := map[string]any{
 				"issue":                      resp,
 				"assignee_changed":           assigneeChanged,
@@ -6037,26 +6036,47 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			if len(itemBlockers.appliedRemoved) > 0 {
 				batchPayload["blockers_removed"] = itemBlockers.appliedRemoved
 			}
-			if handoff != nil {
-				batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun)
-			}
-			h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
+			delay := canChangeDependencies && (assigneeChanged || statusChanged || handoff != nil) &&
+				(issue.AssigneeType.String == "agent" || issue.AssigneeType.String == "squad")
+			finish := func() {
+				if delay && !h.batchRunStillCurrent(r.Context(), issue) {
+					h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
+					return
+				}
+				runActor := h.issueRunActor(r, actorType, actorID)
+				trigger, willRun := h.IssueService.WillEnqueueRun(r.Context(),
+					service.IssueTriggerInput{
+						Issue:              issue,
+						PrevStatus:         prevIssue.Status,
+						AssigneeChanged:    assigneeChanged || handoff != nil,
+						StatusChanged:      statusChanged,
+						EnteredHandoffStep: handoff != nil,
+					},
+					h.issueTriggerWriteProbe(r, actorType, actorID, runActor, workspaceID, issue),
+				)
+				logDeclinedIssueRun(r.Context(), issue, trigger)
 
-			// Reassignment does not cancel existing tasks (#4963 / MUL-4113) —
-			// mirrors UpdateIssue. See that handler for the rationale.
-			//
-			// Same single predicate as UpdateIssue — batch must not grow its own
-			// copy of the enqueue rule (the historical source of four-entry-point
-			// drift, MUL-3375). suppress_run applies batch-wide.
-			if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
-				h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
+				if handoff != nil {
+					batchPayload["workflow_handoff"] = workflowHandoffPayload(issue, handoff, h.workflowHandoffBrief(r.Context(), issue, handoff), willRun && !req.Updates.SuppressRun)
+				}
+				h.publish(protocol.EventIssueUpdated, workspaceID, actorType, actorID, batchPayload)
+
+				if handoff != nil && req.Updates.StopPreviousAssigneeRuns {
+					h.stopPreviousAssigneeRuns(r.Context(), prevIssue, issue, actorType, actorID)
+				}
+				runOutcome := h.resolveIssueRun(r, issue, trigger, willRun, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
+				results[resultIndex].RunOutcome = runOutcome
+				if handoff != nil {
+					h.followHandoffStep(r.Context(), prevIssue, issue)
+				}
+				if issueRunTriggeredAgent(runOutcome) {
+					h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
+				}
 			}
-			runOutcome = h.resolveIssueRun(r, issue, trigger, runDecided, req.Updates.SuppressRun, actorType, actorID, runActor, workspaceID, batchHandoffNote)
-			if handoff != nil {
-				h.followHandoffStep(r.Context(), prevIssue, issue)
-			}
-			if issueRunTriggeredAgent(runOutcome) {
-				h.archiveActorInboxOnAgentTrigger(r.Context(), workspaceID, issueID, actorType, actorID, issue.UpdatedAt)
+			if delay {
+				pendingRuns = append(pendingRuns, finish)
+			} else {
+				finish()
 			}
 
 			// No status change — not even → cancelled — cancels active tasks here,
@@ -6101,13 +6121,10 @@ func (h *Handler) BatchUpdateIssues(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		outcome := batchOutcomeUpdated
-		if issue.Revision == prevIssue.Revision {
-			outcome = batchOutcomeUnchanged
-		}
-		results = append(results, batchIssueResult{IssueID: issueID, Identifier: identifier, Outcome: outcome, RunOutcome: runOutcome})
 		updated++
 	}
+
+	finishRuns()
 
 	// Each write recorded its sub-issue change; processing claims them per
 	// parent, so each parent is evaluated once against the batch's final
