@@ -440,11 +440,15 @@ export function CreateIssuePanel({
   };
 
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(wsId));
+  // The comment creation endpoint uses the source issue as the parent.
+  const projectParentId = (requireProject ? sourcePreview?.source_issue.id : undefined) ?? parentIssueId;
   const { data: parentIssue, isPlaceholderData: loadingParentDetail } = useQuery({
-    ...issueDetailOptions(wsId, parentIssueId ?? ""),
-    enabled: !!parentIssueId,
+    ...issueDetailOptions(wsId, projectParentId ?? ""),
+    enabled: !!projectParentId,
     // Keep the same focus target while the chosen parent's detail loads.
-    placeholderData: typeof parentChoice === "object" ? parentChoice : undefined,
+    placeholderData: typeof parentChoice === "object" && parentChoice.id === projectParentId
+      ? parentChoice
+      : undefined,
   });
   const { data: parentChildren = [] } = useQuery({
     ...childIssuesOptions(wsId, parentIssueId ?? ""),
@@ -960,8 +964,9 @@ export function CreateIssuePanel({
     },
   });
 
-  // Sub-issues can inherit a project server-side, including comment sub-issues.
-  const missingProject = requireProject && !projectId && !parentIssueId && !anchorCommentId;
+  // The server can still resolve inheritance while the parent detail is unavailable.
+  const mayInheritProject = projectParentId && (!parentIssue || loadingParentDetail || parentIssue.project_id);
+  const missingProject = requireProject && !projectId && !mayInheritProject;
   const handleSubmit = () => {
     if (anchorCommentId && !sourcePreview) return;
     const trimmedTitle = titleRef.current.trim();

@@ -1256,6 +1256,53 @@ describe("CreateIssueModal", () => {
     );
   });
 
+  it.each([
+    ["parent issue", null], ["comment source", null],
+    ["parent issue", "inherited-project"], ["comment source", "inherited-project"],
+  ] as const)("checks the resolved project on the %s (%s)", async (source, inheritedProject) => {
+    const user = userEvent.setup();
+    const fromComment = source === "comment source";
+    mockWorkspaceSettings.require_issue_project = true;
+    mockProjectPickerChoice.id = "explicit-child-project";
+    mockListProjects.mockResolvedValue({ projects: [{ id: mockProjectPickerChoice.id }] });
+    mockParentIssue.value = {
+      id: "issue-source", identifier: "MUL-9", project_id: inheritedProject,
+    } as Issue;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(["issues", "ws-test", "detail", "issue-source"], mockParentIssue.value);
+    mockDraftStore.draft.title = "Follow up";
+    renderModal(<CreateIssuePanel
+      onClose={vi.fn()}
+      data={fromComment ? sourceContextPanelData() : { parent_issue_id: "issue-source" }}
+      isExpanded={false}
+      setIsExpanded={vi.fn()}
+    />, queryClient);
+    const create = screen.getByRole("button", { name: "Create issue" });
+    const mutation = fromComment ? mockCreateCommentSubIssue : mockCreateIssue;
+    if (inheritedProject === null) {
+      expect(create).toHaveAttribute("aria-disabled", "true");
+      await user.click(create);
+      expect(mutation).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId("project-picker"));
+    }
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mutation).toHaveBeenCalledOnce());
+    const body = fromComment ? mutation.mock.calls[0][1].issue : mutation.mock.calls[0][0];
+    expect(body.project_id).toBe(inheritedProject === null ? "explicit-child-project" : undefined);
+  });
+
+  it("lets the server resolve inheritance while the parent detail is loading", async () => {
+    const user = userEvent.setup();
+    mockWorkspaceSettings.require_issue_project = true;
+    mockParentIssue.value = new Promise<Issue>(() => {});
+    mockDraftStore.draft.title = "Follow up";
+    renderModal(<CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "issue-source" }} />);
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+      parent_issue_id: "issue-source", project_id: undefined,
+    })));
+  });
+
   it("records the submitted project only once creation succeeds", async () => {
     const user = userEvent.setup();
     mockListProjects.mockResolvedValue({ projects: [{ id: "proj-1" }] });
@@ -2784,6 +2831,24 @@ describe("CreateIssueModal", () => {
         supported: true,
         llmEnabled: true,
       });
+    });
+
+    it("requires a project when the description generates the title", async () => {
+      const user = userEvent.setup();
+      mockWorkspaceSettings.require_issue_project = true;
+      mockProjectPickerChoice.id = "auto-title-project";
+      mockListProjects.mockResolvedValue({ projects: [{ id: mockProjectPickerChoice.id }] });
+      renderModal(<CreateIssueModal onClose={vi.fn()} />);
+      await user.type(screen.getByPlaceholderText("Add description..."), "Follow up on the timeout");
+      const create = screen.getByRole("button", { name: "Create issue" });
+      expect(create).toHaveAttribute("aria-disabled", "true");
+      await user.click(create);
+      expect(mockCreateIssue).not.toHaveBeenCalled();
+      await user.click(screen.getByTestId("project-picker"));
+      await user.click(screen.getByRole("button", { name: "Create issue" }));
+      await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledWith(expect.objectContaining({
+        title: "", auto_title: true, project_id: "auto-title-project",
+      })));
     });
 
     it("submits blank title + description with auto_title: true", async () => {
