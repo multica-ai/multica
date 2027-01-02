@@ -20,6 +20,7 @@
  *   - chatKeys.pendingTask(sessionId)→ ChatPendingTask (empty `{}` = no in-flight)
  */
 import type { QueryClient } from "@tanstack/react-query";
+import { keepRowKey } from "@/lib/row-keys";
 import {
   enqueuePendingChatTask,
   removePendingChatTask,
@@ -316,6 +317,7 @@ export function reconcileAcceptedChatSend(
   },
 ) {
   const { chat_session_id: sessionId, result } = payload;
+  keepRowKey(result.message_id, payload.optimistic_message_id);
   qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) =>
     old?.map((message) =>
       message.id === payload.optimistic_message_id

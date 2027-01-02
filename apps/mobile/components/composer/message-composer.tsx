@@ -7,6 +7,7 @@
  * handles them uniformly. Clears `useMentionDraftStore` on unmount so drafts
  * do not leak across screens.
  */
+import type { Attachment } from "@multica/core/types";
 import {
   useCallback,
   useEffect,
@@ -52,6 +53,7 @@ interface Props {
   onSubmit: (args: {
     content: string;
     attachmentIds: string[];
+    attachments?: Attachment[];
     mentions: MentionChip[];
     /** True when submitted through `queueAction` instead of Send. */
     queue: boolean;
@@ -270,6 +272,9 @@ export function MessageComposer({
       .filter((a) => a.status === "completed")
       .map((a) => a.id)
       .filter((id): id is string => !!id);
+    const uploaded = attachmentsSnap.flatMap((a) =>
+      a.status === "completed" && a.attachment ? [a.attachment] : [],
+    );
 
     // Optimistic clear: text + chips empty out immediately so the next
     // typing tick doesn't double-include them. Restored on rejection.
@@ -283,6 +288,7 @@ export function MessageComposer({
       await onSubmit({
         content,
         attachmentIds: activeIds,
+        attachments: uploaded.length > 0 ? uploaded : undefined,
         mentions: mentionsSnap,
         queue,
       });
@@ -349,6 +355,7 @@ export function MessageComposer({
                   ...it,
                   status: "completed",
                   id: result.id,
+                  attachment: result,
                   url: result.url,
                   downloadUrl: result.download_url,
                 }

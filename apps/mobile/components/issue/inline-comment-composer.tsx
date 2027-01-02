@@ -14,6 +14,7 @@
  */
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import type { Attachment } from "@multica/core/types";
 import {
   prepareComposerComment,
   sendComment,
@@ -41,14 +42,17 @@ export function InlineCommentComposer({ issueId }: { issueId: string }) {
     async ({
       content,
       attachmentIds,
+      attachments,
     }: {
       content: string;
       attachmentIds: string[];
+      attachments?: Attachment[];
     }) => {
       const request = {
         content,
         parentId: replyTarget?.commentId,
         attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
+        attachments,
       };
       // Sending the restored text unchanged keeps its key, so a comment the
       // server did save is not posted twice.

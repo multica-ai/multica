@@ -25,6 +25,7 @@
  * whether to render this component at all — empty composer keeps the
  * vertical footprint minimal.
  */
+import type { Attachment } from "@multica/core/types";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, ScrollView, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
@@ -67,6 +68,7 @@ export interface ComposerAttachmentItem {
   /** Populated when status === "completed" — the server-side attachment id
    *  that the comment mutation will reference via `attachmentIds`. */
   id?: string;
+  attachment?: Attachment;
   /** Populated when status === "completed" — canonical `mc://file/<id>`
    *  URL the server returns. The composer submits by id, not url; the
    *  field is kept for inline-insert affordances or debugging. */

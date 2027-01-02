@@ -16,6 +16,7 @@ import { useFocusEffect, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Agent,
+  Attachment,
   ChatMessage,
   ChatPendingTask,
   Project,
@@ -162,7 +163,11 @@ export function ProjectChatView({ project, sessionId }: Props) {
     async (
       content: string,
       attachmentIds: string[] = [],
-      options: { clearDraft?: boolean; queue?: boolean } = {},
+      options: {
+        clearDraft?: boolean;
+        queue?: boolean;
+        attachments?: Attachment[];
+      } = {},
     ) => {
       if (!leadAgent || isArchived || isAgentArchived) return;
       if (accessRevoked) {
@@ -188,6 +193,7 @@ export function ProjectChatView({ project, sessionId }: Props) {
         content,
         task_id: null,
         created_at: sentAt,
+        attachments: options.attachments,
       };
       const optimisticTaskId = `optimistic-${optimistic.id}`;
 

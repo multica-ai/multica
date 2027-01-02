@@ -43,6 +43,8 @@ import {
   MobileTopLevelHandoffCollapseBar,
   MobileTopLevelHandoffFoldBar,
 } from "./comment-card";
+import { rowKey } from "@/lib/row-keys";
+import { useScrollToSent } from "@/lib/use-scroll-to-sent";
 import { useLastViewedStore } from "@/data/stores/last-viewed-store";
 import {
   selectMobileExpandedHandoffs,
@@ -463,6 +465,23 @@ export function TimelineList({
     return items;
   }, [topLevelPartitioned, expandedHandoffs, handoffsByComment, dividerAnchorId]);
 
+  const sentRows = useMemo(
+    () =>
+      timelineLoading
+        ? null
+        : listItems.map((item) =>
+            item.kind === "row"
+              ? [item.id, ...item.row.replies.map((reply) => reply.id)]
+              : [item.id],
+          ),
+    [listItems, timelineLoading],
+  );
+  const onSent = useCallback(() => {
+    isAtBottomRef.current = true;
+    setNewCount(0);
+  }, []);
+  const { follow, release } = useScrollToSent(listRef, sentRows, onSent);
+
   const viewabilityConfig = useMemo(
     () => ({ itemVisiblePercentThreshold: 1 }),
     [],
@@ -614,7 +633,7 @@ export function TimelineList({
         key={flashListKey}
         ref={listRef}
         data={listItems}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => rowKey(item.id)}
         ListHeaderComponent={ListHeader}
         // Drag-to-dismiss keyboard — when the user scrolls the timeline
         // while the composer keyboard is up, the keyboard slides down
@@ -680,9 +699,12 @@ export function TimelineList({
         // matches iMessage's behavior where scrolling implicitly commits /
         // dismisses the selection caret. Hooks both drag-start and the
         // momentum kick after a flick so a fast scroll can't escape.
-        onScrollBeginDrag={() =>
-          useCommentSelectStore.getState().clear()
-        }
+        onScrollBeginDrag={() => {
+          release();
+          useCommentSelectStore.getState().clear();
+        }}
+        onContentSizeChange={follow}
+        onLayout={follow}
         onMomentumScrollBegin={() =>
           useCommentSelectStore.getState().clear()
         }

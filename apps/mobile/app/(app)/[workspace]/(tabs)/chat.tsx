@@ -46,6 +46,7 @@ import { router, useFocusEffect, useIsFocused } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   Agent,
+  Attachment,
   ChatMessage,
   ChatPendingTask,
 } from "@multica/core/types";
@@ -290,7 +291,11 @@ export default function ChatTab() {
     async (
       content: string,
       attachmentIds: string[] = [],
-      options: { clearDraft?: boolean; queue?: boolean } = {},
+      options: {
+        clearDraft?: boolean;
+        queue?: boolean;
+        attachments?: Attachment[];
+      } = {},
     ) => {
       if (!currentAgent) return;
       // Invoke permission was revoked while this session was open — the server
@@ -332,6 +337,7 @@ export default function ChatTab() {
         content,
         task_id: null,
         created_at: sentAt,
+        attachments: options.attachments,
       };
       const optimisticTaskId = `optimistic-${optimistic.id}`;
       qc.setQueryData<ChatMessage[]>(chatKeys.messages(sessionId), (old) =>
