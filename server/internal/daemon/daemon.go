@@ -911,6 +911,21 @@ type Daemon struct {
 	claimMu        sync.Mutex
 	pauseClaims    bool // when true, the batch poller skips claiming
 	claimsInFlight int  // pollers that have decided to claim but haven't yet handed the task off to handleTask
+	// drainPaused is the operator admission pause set by POST /drain. It is
+	// separate from pauseClaims so an operator drain and the auto-update
+	// barrier never release each other. drainGeneration identifies the current
+	// drain; it changes only when a new drain starts, so repeated drain
+	// requests are idempotent and wait on the same operation.
+	drainPaused     bool
+	drainGeneration uint64
+	// drainHeld is set once any request has reported the current drain as
+	// drained. From then on only /resume lifts it, so a concurrent request
+	// for the same generation cannot undo a drain the operator already relies
+	// on by timing out or disconnecting.
+	drainHeld bool
+	// startedPaused marks a drain that came from MULTICA_DAEMON_START_PAUSED
+	// rather than POST /drain. It is cleared by POST /resume.
+	startedPaused bool
 
 	activeEnvRootsMu    sync.Mutex
 	activeEnvRootsCond  *sync.Cond      // signalled when an in-flight env-root GC mutation finishes
@@ -1094,6 +1109,12 @@ func New(cfg Config, logger *slog.Logger) *Daemon {
 	d.executionEnvironmentCommand = defaultExecutionEnvironmentCommand
 	d.runner = taskRunnerFunc(d.runTask)
 	d.runUpdateFn = d.runUpdate
+	if cfg.StartPaused {
+		d.drainPaused = true
+		d.drainHeld = true
+		d.drainGeneration = 1
+		d.startedPaused = true
+	}
 	return d
 }
 
@@ -2450,6 +2471,9 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	d.setStorageBackgroundContext(ctx)
 	defer d.stopStorageScan()
 	go d.serveHealth(ctx, healthLn, time.Now())
+	if d.cfg.StartPaused {
+		go d.warnWhileStartPaused(ctx, startPausedWarnInterval)
+	}
 
 	// Before the workspace sync below has the server retry the tasks of an
 	// earlier daemon.
@@ -6233,14 +6257,15 @@ func (d *Daemon) reportUpdateResultWithRetry(ctx context.Context, runtimeID, upd
 }
 
 // tryEnterClaim records the intent to call ClaimTask. Returns true if the
-// caller may proceed, false if the auto-update barrier is in effect. Every
+// caller may proceed, false if an admission pause is in effect. Every
 // successful call MUST be paired with an exitClaim() on every exit path —
 // either right after a failed/empty claim, or via the handleTask goroutine's
 // defer once the task is handed off.
 func (d *Daemon) tryEnterClaim() bool {
 	d.claimMu.Lock()
 	defer d.claimMu.Unlock()
-	if d.pauseClaims {
+	// The disk can become critically full while the poller waits for a slot.
+	if d.pauseClaims || d.drainPaused || d.claimsPausedForDisk() != "" {
 		return false
 	}
 	d.claimsInFlight++

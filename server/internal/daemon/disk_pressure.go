@@ -139,7 +139,7 @@ func (d *Daemon) updateDiskClaimPause(free, total int64) {
 	if critical <= 0 || free >= critical {
 		if paused {
 			d.diskClaimPause.Store(nil)
-			d.logger.Info("disk space recovered, claiming tasks again", "free_bytes", free)
+			d.logger.Info("disk space recovered, disk claim pause cleared", "free_bytes", free)
 		}
 		return
 	}
