@@ -503,6 +503,23 @@
     "issue_scope": "本單提及",
     "resize": "調整預覽寬度"
   },
+  "pr_overview": {
+    "search": "搜尋 PR 或任務",
+    "repository": "儲存庫",
+    "author": "作者",
+    "unknown_author": "作者不明",
+    "no_review": "尚無審查狀態",
+    "failed": "CI 失敗",
+    "pending": "CI 進行中",
+    "passed": "CI 通過",
+    "unavailable": "尚無 CI 資料",
+    "stale": "CI 資料已過期",
+    "recent": "最近活動",
+    "failures_first": "失敗優先",
+    "load_error": "無法載入 PR",
+    "unknown_state": "狀態不明",
+    "unknown_time": "時間不明"
+  },
   "detail": {
     "metadata_close": "關閉後設資料",
     "metadata_copy": "複製後設資料",

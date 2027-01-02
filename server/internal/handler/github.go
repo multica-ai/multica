@@ -1426,6 +1426,10 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
+	if r.URL.Query().Get("view") == "workspace" {
+		h.listWorkspacePullRequests(w, r, wsUUID, hidden.Param())
+		return
+	}
 	rows, err := h.Queries.ListIssuePullRequestSummaries(r.Context(), db.ListIssuePullRequestSummariesParams{
 		WorkspaceID:      wsUUID,
 		HiddenProjectIds: hidden.Param(),
@@ -1451,6 +1455,80 @@ func (h *Handler) ListIssuePullRequestSummaries(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{
 		"pull_requests": out,
 	})
+}
+
+type workspacePullRequestIssue struct {
+	ID           string  `json:"id"`
+	Identifier   string  `json:"identifier"`
+	Title        string  `json:"title"`
+	ProjectID    *string `json:"project_id"`
+	ProjectTitle *string `json:"project_title"`
+	AssigneeType *string `json:"assignee_type"`
+	AssigneeID   *string `json:"assignee_id"`
+}
+
+type workspacePullRequest struct {
+	ID               string                      `json:"id"`
+	Provider         string                      `json:"provider"`
+	RepoOwner        string                      `json:"repo_owner"`
+	RepoName         string                      `json:"repo_name"`
+	Number           int32                       `json:"number"`
+	Title            string                      `json:"title"`
+	State            string                      `json:"state"`
+	HtmlURL          string                      `json:"html_url"`
+	AuthorLogin      *string                     `json:"author_login"`
+	PRUpdatedAt      string                      `json:"pr_updated_at"`
+	ChecksConclusion *string                     `json:"checks_conclusion"`
+	SnapshotStale    bool                        `json:"snapshot_stale"`
+	Issues           []workspacePullRequestIssue `json:"issues"`
+}
+
+// The overview only reads stored checks. Opening it must never enqueue a
+// provider refresh for every PR in a workspace.
+func (h *Handler) listWorkspacePullRequests(w http.ResponseWriter, r *http.Request, wsID pgtype.UUID, hidden []pgtype.UUID) {
+	ws, err := h.getWorkspace(r.Context(), wsID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load workspace")
+		return
+	}
+	rows, err := h.Queries.ListWorkspacePullRequests(r.Context(), db.ListWorkspacePullRequestsParams{
+		WorkspaceID: wsID, HiddenProjectIds: hidden,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list pull requests")
+		return
+	}
+	prefix := issuePrefixForWorkspace(ws)
+	out := make([]workspacePullRequest, 0, len(rows))
+	// The query orders by PR activity, provider and PR id, so all visible
+	// links to the same mirrored PR are adjacent, even on a timestamp tie.
+	for _, row := range rows {
+		id := uuidToString(row.ID)
+		if len(out) == 0 || out[len(out)-1].ID != id || out[len(out)-1].Provider != row.Provider {
+			pr := workspacePullRequest{
+				ID: id, Provider: row.Provider, RepoOwner: row.RepoOwner, RepoName: row.RepoName,
+				Number: row.PrNumber, Title: row.Title, State: row.State, HtmlURL: row.HtmlUrl,
+				AuthorLogin: textToPtr(row.AuthorLogin), PRUpdatedAt: timestampToString(row.PrUpdatedAt),
+			}
+			if row.Provider != "github" {
+				pr.ChecksConclusion = aggregateChecksConclusion(row.Failed, row.Passed, row.Pending, row.Failed+row.Passed+row.Pending)
+			} else if currentGitHubSnapshotAvailable(h.PRRefresh.Enabled() || row.InstallationID == 0,
+				row.HeadSha, row.SnapshotHeadSha, row.SnapshotFetchedAt) {
+				pr.SnapshotStale = time.Since(row.SnapshotFetchedAt.Time) > ghsnapshot.StaleThreshold
+				if !pr.SnapshotStale {
+					pr.ChecksConclusion = rollupToConclusion(row.ChecksRollupState, 0, 0, 0)
+				}
+			}
+			out = append(out, pr)
+		}
+		pr := &out[len(out)-1]
+		pr.Issues = append(pr.Issues, workspacePullRequestIssue{
+			ID: uuidToString(row.IssueID), Identifier: fmt.Sprintf("%s-%d", prefix, row.IssueNumber),
+			Title: row.IssueTitle, ProjectID: uuidToPtr(row.ProjectID), ProjectTitle: textToPtr(row.ProjectTitle),
+			AssigneeType: textToPtr(row.AssigneeType), AssigneeID: uuidToPtr(row.AssigneeID),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pull_requests": out})
 }
 
 // broadcastPRSnapshotApplied is the ghsnapshot pipeline's onApplied callback:

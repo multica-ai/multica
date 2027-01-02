@@ -489,6 +489,23 @@
     "ordered_by": "Tablero ordenado por {{field}}",
     "manual_reorder_hint": "Cambia a la ordenación Manual para reorganizar las tareas dentro de una columna."
   },
+  "pr_overview": {
+    "search": "Buscar PR o tarea",
+    "repository": "Repositorio",
+    "author": "Autor",
+    "unknown_author": "Autor desconocido",
+    "no_review": "Estado de revisión no disponible",
+    "failed": "CI fallida",
+    "pending": "CI pendiente",
+    "passed": "CI superada",
+    "unavailable": "CI no disponible",
+    "stale": "CI desactualizada",
+    "recent": "Actividad reciente",
+    "failures_first": "Fallos primero",
+    "load_error": "No se pudieron cargar las solicitudes de incorporación",
+    "unknown_state": "Estado desconocido",
+    "unknown_time": "Hora desconocida"
+  },
   "detail": {
     "not_found": "Esta tarea no existe o se ha eliminado de este espacio de trabajo.",
     "breadcrumb_project_unknown": "Proyecto desconocido",

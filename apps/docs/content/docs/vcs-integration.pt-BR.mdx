@@ -117,6 +117,8 @@ O Multica autentica cada entrega usando o segredo armazenado, portanto um webhoo
 - **Vínculos de tarefa**: um identificador no título ou na branch vincula o PR à tarefa, assim como um identificador após uma palavra-chave de fechamento no corpo; uma menção simples no corpo não vincula nada. Quando todos os PRs vinculados à tarefa são mesclados, somando GitHub e provedores auto-hospedados, a tarefa muda para o status escolhido pelo espaço de trabalho, sob a mesma configuração e regras do [GitHub](/github-integration#when-merged-prs-move-an-issue). Esta página exibe a mesma opção **Após mesclar PRs, mover a tarefa para** assim que um provedor é conectado.
 - **CI**: status de commit do Forgejo/Gitea e pipelines do GitLab são agregados em uma barra de verificações aprovadas/com falha/pendentes para o commit mais recente.
 
+A [lista de PRs do espaço de trabalho](/github-integration#workspace-pull-requests) inclui as pull requests e merge requests vinculadas desses provedores junto com os PRs do GitHub.
+
 ## Agentes abrindo pull requests
 
 Os agentes não precisam de nenhuma configuração de provedor no Multica para abrir PRs. Eles fazem checkout dos repositórios no runtime, enviam branches e abrem PRs usando as próprias credenciais Git do host do runtime. Para permitir que os agentes trabalhem com um provedor, garanta que o host do daemon consiga se autenticar nele (por exemplo, com uma chave SSH de deploy ou um token no gerenciador de credenciais Git do host) e adicione a URL do repositório normalmente. O checkout de repositório funciona com qualquer URL Git, portanto não é necessária nenhuma integração específica do provedor.

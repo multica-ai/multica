@@ -503,6 +503,23 @@
     "issue_scope": "このタスク内",
     "resize": "プレビューの幅を変更"
   },
+  "pr_overview": {
+    "search": "PR またはタスクを検索",
+    "repository": "リポジトリ",
+    "author": "作成者",
+    "unknown_author": "作成者不明",
+    "no_review": "レビュー状況は取得できません",
+    "failed": "CI 失敗",
+    "pending": "CI 保留中",
+    "passed": "CI 成功",
+    "unavailable": "CI 情報なし",
+    "stale": "CI 情報が古くなっています",
+    "recent": "最近のアクティビティ",
+    "failures_first": "失敗を優先",
+    "load_error": "プルリクエストを読み込めませんでした",
+    "unknown_state": "状態不明",
+    "unknown_time": "時刻不明"
+  },
   "detail": {
     "metadata_close": "メタデータを閉じる",
     "metadata_copy": "メタデータをコピー",

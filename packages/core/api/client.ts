@@ -685,6 +685,8 @@ import {
   IssueEnvironmentCommandSchema,
   EMPTY_ISSUE_PULL_REQUEST_SUMMARIES_RESPONSE,
   IssuePullRequestSummariesResponseSchema,
+  WorkspacePullRequestsResponseSchema,
+  type WorkspacePullRequest,
   ResourceLabelsResponseSchema,
   EMPTY_LABEL,
   EMPTY_LIST_LABELS_RESPONSE,
@@ -7371,6 +7373,14 @@ export class ApiClient {
       actor_type: "member", actor_id: null, created_at: new Date().toISOString(), completed_at: null, output: null,
     };
     return parseWithFallback(raw, IssueEnvironmentCommandSchema, fallback, { endpoint: `${init?.method ?? "GET"} ${path.replace(/[0-9a-f-]{36}/g, ":id")}` });
+  }
+
+  async listWorkspacePullRequests(workspaceId: string): Promise<WorkspacePullRequest[]> {
+    const path = "/api/issues/pull-requests?view=workspace";
+    const raw = await this.fetch<unknown>(path, { headers: workspaceHeader({ workspaceId }) });
+    return parseWithFallback<{ pull_requests: WorkspacePullRequest[] }>(
+      raw, WorkspacePullRequestsResponseSchema, { pull_requests: [] }, { endpoint: `GET ${path}` },
+    ).pull_requests;
   }
 
   /** Every linked PR in the workspace, for PR chips on issue cards and rows. */

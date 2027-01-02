@@ -301,6 +301,41 @@ WHERE pr.workspace_id = sqlc.arg('workspace_id')
   AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
 ORDER BY pr_created_at DESC;
 
+-- name: ListWorkspacePullRequests :many
+-- Only the overview needs issue context and current-head CI. Keep these
+-- joins out of the board/list chip query, and filter links before grouping.
+WITH links AS (
+    SELECT ipr.issue_id, pr.id, 'github'::text AS provider, pr.repo_owner,
+           pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url,
+           pr.author_login, pr.pr_updated_at, pr.installation_id, pr.head_sha,
+           pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.checks_rollup_state,
+           0::bigint AS failed, 0::bigint AS passed, 0::bigint AS pending
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = sqlc.arg('workspace_id')
+    UNION ALL
+    SELECT ipr.issue_id, pr.id, pr.provider, pr.repo_owner,
+           pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url,
+           pr.author_login, pr.pr_updated_at, 0, pr.head_sha, '', NULL, NULL,
+           COUNT(*) FILTER (WHERE cs.state = 'failed'),
+           COUNT(*) FILTER (WHERE cs.state = 'passed'),
+           COUNT(*) FILTER (WHERE cs.state = 'pending')
+    FROM vcs_pull_request pr
+    JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
+    LEFT JOIN vcs_commit_status cs ON cs.connection_id = pr.connection_id
+        AND cs.sha = pr.head_sha AND pr.head_sha <> ''
+    WHERE pr.workspace_id = sqlc.arg('workspace_id')
+    GROUP BY pr.id, ipr.issue_id
+)
+SELECT l.*, i.number AS issue_number, i.title AS issue_title,
+       i.project_id, p.title AS project_title, i.assignee_type, i.assignee_id
+FROM links l
+JOIN issue i ON i.id = l.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
+WHERE i.workspace_id = sqlc.arg('workspace_id')
+  AND (sqlc.narg('hidden_project_ids')::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY(sqlc.narg('hidden_project_ids')::uuid[])))
+ORDER BY l.pr_updated_at DESC, l.provider, l.id, i.number;
+
 -- name: GetIssueReviewHeadSha :one
 -- Returns the head SHA of the commit currently "under review" for an issue:
 -- the most-recently-updated linked PR that still has an open/draft state and a

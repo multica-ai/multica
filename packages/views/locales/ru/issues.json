@@ -526,6 +526,23 @@
     "issue_scope": "В этой задаче",
     "resize": "Изменить ширину предпросмотра"
   },
+  "pr_overview": {
+    "search": "Поиск PR или задачи",
+    "repository": "Репозиторий",
+    "author": "Автор",
+    "unknown_author": "Автор неизвестен",
+    "no_review": "Статус ревью недоступен",
+    "failed": "Ошибка CI",
+    "pending": "CI в ожидании",
+    "passed": "CI пройден",
+    "unavailable": "Нет данных CI",
+    "stale": "Данные CI устарели",
+    "recent": "Недавняя активность",
+    "failures_first": "Сначала ошибки",
+    "load_error": "Не удалось загрузить пул-реквесты",
+    "unknown_state": "Статус неизвестен",
+    "unknown_time": "Время неизвестно"
+  },
   "detail": {
     "metadata_close": "Закрыть метаданные",
     "metadata_copy": "Копировать метаданные",

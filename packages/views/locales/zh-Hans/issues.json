@@ -503,6 +503,23 @@
     "issue_scope": "本单提及",
     "resize": "调整预览宽度"
   },
+  "pr_overview": {
+    "search": "搜索 PR 或任务",
+    "repository": "仓库",
+    "author": "作者",
+    "unknown_author": "作者未知",
+    "no_review": "暂无评审状态",
+    "failed": "CI 失败",
+    "pending": "CI 进行中",
+    "passed": "CI 通过",
+    "unavailable": "暂无 CI 数据",
+    "stale": "CI 数据已过期",
+    "recent": "最近活动",
+    "failures_first": "失败优先",
+    "load_error": "无法加载 PR",
+    "unknown_state": "状态未知",
+    "unknown_time": "时间未知"
+  },
   "detail": {
     "metadata_close": "关闭元数据",
     "metadata_copy": "复制元数据",

@@ -511,6 +511,23 @@
     "issue_scope": "In this issue",
     "resize": "Resize preview"
   },
+  "pr_overview": {
+    "search": "Find a PR or issue",
+    "repository": "Repository",
+    "author": "Author",
+    "unknown_author": "Unknown author",
+    "no_review": "Review status unavailable",
+    "failed": "CI failed",
+    "pending": "CI pending",
+    "passed": "CI passed",
+    "unavailable": "CI unavailable",
+    "stale": "CI outdated",
+    "recent": "Latest activity",
+    "failures_first": "Failures first",
+    "load_error": "Couldn’t load pull requests",
+    "unknown_state": "Unknown state",
+    "unknown_time": "Unknown time"
+  },
   "detail": {
     "metadata_close": "Close metadata",
     "metadata_copy": "Copy metadata",

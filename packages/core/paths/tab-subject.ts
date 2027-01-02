@@ -90,6 +90,8 @@ export function parseTabSubject(url: string): TabSubject {
       return { kind: "flow", flow: "create-issue" };
     case "issues":
       return id ? { kind: "issue", id } : { kind: "page", page: "issues" };
+    case "pull-requests":
+      return { kind: "page", page: "pullRequests" };
     case "my-issues":
       return isMyAgentsSearch(query) ? { kind: "myAgents" } : { kind: "page", page: "myIssues" };
     case "views":

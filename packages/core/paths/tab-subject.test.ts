@@ -9,6 +9,7 @@ describe("parseTabSubject", () => {
   const cases: Array<[string, TabSubject]> = [
     // Collection / tool pages
     ["/acme/issues", { kind: "page", page: "issues" }],
+    ["/acme/pull-requests", { kind: "page", page: "pullRequests" }],
     ["/acme/my-issues", { kind: "page", page: "myIssues" }],
     ["/acme/my-issues?scope=agents", { kind: "myAgents" }],
     ["/acme/my-issues?scope=created", { kind: "page", page: "myIssues" }],

@@ -450,3 +450,41 @@ func sorted(ids ...string) []string {
 	sort.Strings(ids)
 	return ids
 }
+
+func TestGuestWorkspacePullRequests(t *testing.T) {
+	f := newGuestFixture(t)
+	now := time.Now()
+	prID := dbfx.Insert(t, "vcs_pull_request", testutil.Cols{
+		"workspace_id": testWorkspaceID, "connection_id": testWorkspaceID, "provider": "gitlab",
+		"repo_owner": "acme", "repo_name": f.marker, "pr_number": 7,
+		"title": "Update", "state": "draft", "html_url": "https://gitlab.test/mr/7",
+		"head_sha": f.marker, "pr_created_at": now, "pr_updated_at": now,
+	})
+	for _, issue := range []string{f.otherIssue, f.looseIssue, f.secretIssue, f.sharedIssue} {
+		dbfx.InsertNoID(t, "issue_vcs_pull_request", testutil.Cols{"issue_id": issue, "pull_request_id": prID},
+			"pull_request_id = $1 AND issue_id = $2", prID, issue)
+	}
+	for sha, state := range map[string]string{f.marker: "pending", f.marker + "-old": "failed"} {
+		dbfx.InsertNoID(t, "vcs_commit_status", testutil.Cols{
+			"connection_id": testWorkspaceID, "sha": sha, "context": "test", "state": state,
+		}, "connection_id = $1 AND sha = $2", testWorkspaceID, sha)
+	}
+	list := func() []workspacePullRequest {
+		t.Helper()
+		var body struct {
+			PRs []workspacePullRequest `json:"pull_requests"`
+		}
+		guestRequest(t, testHandler.ListIssuePullRequestSummaries, f.guest, "GET",
+			"/api/issues/pull-requests?view=workspace", nil).Want(http.StatusOK).JSON(&body)
+		return body.PRs
+	}
+	got := list()
+	if len(got) != 1 || got[0].Provider != "gitlab" || got[0].ID != prID || len(got[0].Issues) != 1 ||
+		got[0].Issues[0].ID != f.sharedIssue || got[0].ChecksConclusion == nil || *got[0].ChecksConclusion != "pending" {
+		t.Fatalf("want only the shared issue and current-head checks: %+v", got)
+	}
+	dbfx.Exec(t, "DELETE FROM issue_vcs_pull_request WHERE pull_request_id=$1 AND issue_id=$2", prID, f.sharedIssue)
+	if got := list(); len(got) != 0 {
+		t.Fatalf("no visible links remain: %+v", got)
+	}
+}

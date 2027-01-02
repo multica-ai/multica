@@ -89,6 +89,12 @@ Une simple mention dans la description, comme `Related to MUL-123`, n'associe pa
 
 Vous pouvez aussi associer une PR à la main : dans le bloc **Pull requests** de la tâche, cliquez sur **+** et collez l'URL de la PR. Tant que la tâche n'a aucune PR, le bloc est masqué : choisissez plutôt **Ajouter → Pull request** à la fin de **Propriétés**. Pour retirer une PR d'une tâche, ouvrez le menu **⋯** de sa ligne et choisissez **Retirer de la tâche** ; Multica ne la réassociera plus à partir de son titre ou de sa branche.
 
+## Afficher les PR de plusieurs tâches [#workspace-pull-requests]
+
+Dans l’en-tête des **Tâches** de l’espace de travail, sélectionnez **Pull requests**. Chaque PR apparaît une seule fois, de la plus récemment mise à jour à la plus ancienne, avec des liens vers toutes les tâches associées visibles. Recherchez une PR ou une tâche, ou filtrez par état, dépôt, projet, responsable, auteur ou CI. Sélectionnez **Échecs en premier** pour voir les échecs de CI en tête.
+
+La liste utilise les résultats enregistrés pour le commit actuel. Les résultats absents ou obsolètes ne comptent ni comme réussites ni comme échecs. Ouvrez la PR sur sa plateforme pour consulter les revues.
+
 ## Voir les PR d'une tâche
 
 Une fois associées, les PR apparaissent dans le bloc **Pull requests** du détail de la tâche. Chaque entrée affiche :

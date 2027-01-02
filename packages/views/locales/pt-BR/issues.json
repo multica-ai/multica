@@ -511,6 +511,23 @@
     "issue_scope": "Nesta tarefa",
     "resize": "Redimensionar a pré-visualização"
   },
+  "pr_overview": {
+    "search": "Buscar PR ou tarefa",
+    "repository": "Repositório",
+    "author": "Autor",
+    "unknown_author": "Autor desconhecido",
+    "no_review": "Status da revisão indisponível",
+    "failed": "CI falhou",
+    "pending": "CI pendente",
+    "passed": "CI passou",
+    "unavailable": "CI indisponível",
+    "stale": "CI desatualizada",
+    "recent": "Atividade recente",
+    "failures_first": "Falhas primeiro",
+    "load_error": "Não foi possível carregar as pull requests",
+    "unknown_state": "Estado desconhecido",
+    "unknown_time": "Hora desconhecida"
+  },
   "detail": {
     "metadata_close": "Fechar metadados",
     "metadata_copy": "Copiar metadados",

@@ -64,6 +64,7 @@ function workspaceScoped(slug: string) {
     usage: () => `${ws}/usage`,
     composeIssue: (draftId: string) => `${ws}/compose/${encode(draftId)}`,
     issues: () => `${ws}/issues`,
+    pullRequests: () => `${ws}/pull-requests`,
     issueDetail: (ref: IssueRouteRef) => `${ws}/issues/${encode(ref)}`,
     // Opens the newest upload of the deliverable named `filename` on this
     // issue. Addresses the file by name, not by attachment id, so the link

@@ -1163,3 +1163,79 @@ func TestPrivateProjectWorkingAgentsUnderHiddenParent(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspacePullRequests(t *testing.T) {
+	f := newPrivateProjectFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	dbfx.Exec(t, "UPDATE issue SET assignee_type='member', assignee_id=$1 WHERE id=$2", f.insider, f.secretIssue)
+	create := func(repo, head string, at time.Time, issues ...string) string {
+		t.Helper()
+		id := dbfx.Insert(t, "github_pull_request", testutil.Cols{
+			"workspace_id": testWorkspaceID, "installation_id": 0, "repo_owner": "acme",
+			"repo_name": repo, "pr_number": 7, "title": "Change", "state": "open",
+			"html_url": "https://github.test/acme/" + repo + "/pull/7", "author_login": "river",
+			"pr_created_at": now.Add(-time.Hour), "pr_updated_at": at,
+			"head_sha": head, "snapshot_head_sha": "current", "snapshot_fetched_at": now,
+			"checks_rollup_state": "FAILURE",
+		})
+		for _, issue := range issues {
+			dbfx.InsertNoID(t, "issue_pull_request", testutil.Cols{"issue_id": issue, "pull_request_id": id},
+				"pull_request_id = $1 AND issue_id = $2", id, issue)
+		}
+		return id
+	}
+	shared := create(f.marker, "current", now, f.publicIssue, f.secretIssue)
+	other := create(f.marker+"-other", "new", now.Add(-time.Minute), f.publicIssue)
+	hidden := create(f.marker+"-hidden", "current", now, f.secretIssue)
+	orphan := create(f.marker+"-unlinked", "current", now)
+	list := func(user string) []workspacePullRequest {
+		t.Helper()
+		var body struct {
+			PRs []workspacePullRequest `json:"pull_requests"`
+		}
+		req := asUser(newRequest(http.MethodGet, "/api/issues/pull-requests?view=workspace", nil), user)
+		testutil.Call(t, testHandler.ListIssuePullRequestSummaries, req).Want(http.StatusOK).JSON(&body)
+		var got []workspacePullRequest
+		for _, pr := range body.PRs {
+			if pr.ID == shared || pr.ID == other || pr.ID == hidden || pr.ID == orphan {
+				got = append(got, pr)
+			}
+		}
+		return got
+	}
+	got := list(f.insider)
+	if len(got) != 3 {
+		t.Fatalf("got %d rows, want three distinct linked PRs", len(got))
+	}
+	var links []workspacePullRequestIssue
+	for _, pr := range got {
+		if pr.ID == shared {
+			links = pr.Issues
+		}
+	}
+	if len(links) != 2 || links[0].ID != f.secretIssue || links[1].ID != f.publicIssue {
+		t.Fatalf("missing shared links: %+v", links)
+	}
+	i := links[0]
+	if i.ProjectID == nil || *i.ProjectID != f.projectID || i.ProjectTitle == nil || *i.ProjectTitle != f.marker+" secret project" ||
+		i.AssigneeID == nil || *i.AssigneeID != f.insider || i.AssigneeType == nil || *i.AssigneeType != "member" {
+		t.Errorf("missing issue context: %+v", i)
+	}
+	got = list(f.outsideAdmin)
+	if len(got) != 2 || got[0].ID != shared || got[1].ID != other || got[1].ChecksConclusion != nil {
+		t.Fatalf("want only visible PRs by latest activity, no old-head CI: %+v", got)
+	}
+	pr := got[0]
+	if len(pr.Issues) != 1 || pr.Issues[0].ID != f.publicIssue || pr.Issues[0].Identifier == "" || pr.Issues[0].Title == "" ||
+		pr.AuthorLogin == nil || *pr.AuthorLogin != "river" || pr.PRUpdatedAt == "" || pr.ChecksConclusion == nil || *pr.ChecksConclusion != "failed" {
+		t.Errorf("unexpected overview row: %+v", pr)
+	}
+	dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=$2, checks_rollup_state='SUCCESS' WHERE id=$1", shared, now.Add(-24*time.Hour))
+	if pr := list(f.outsider)[0]; !pr.SnapshotStale || pr.ChecksConclusion != nil {
+		t.Errorf("old success reported as current: %+v", pr)
+	}
+	dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_fetched_at=NULL WHERE id=$1", shared)
+	if pr := list(f.outsider)[0]; pr.SnapshotStale || pr.ChecksConclusion != nil {
+		t.Errorf("missing snapshot reported a verdict: %+v", pr)
+	}
+}

@@ -1045,6 +1045,121 @@ func (q *Queries) ListPullRequestsByIssue(ctx context.Context, issueID pgtype.UU
 	return items, nil
 }
 
+const listWorkspacePullRequests = `-- name: ListWorkspacePullRequests :many
+WITH links AS (
+    SELECT ipr.issue_id, pr.id, 'github'::text AS provider, pr.repo_owner,
+           pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url,
+           pr.author_login, pr.pr_updated_at, pr.installation_id, pr.head_sha,
+           pr.snapshot_head_sha, pr.snapshot_fetched_at, pr.checks_rollup_state,
+           0::bigint AS failed, 0::bigint AS passed, 0::bigint AS pending
+    FROM github_pull_request pr
+    JOIN issue_pull_request ipr ON ipr.pull_request_id = pr.id
+    WHERE pr.workspace_id = $1
+    UNION ALL
+    SELECT ipr.issue_id, pr.id, pr.provider, pr.repo_owner,
+           pr.repo_name, pr.pr_number, pr.title, pr.state, pr.html_url,
+           pr.author_login, pr.pr_updated_at, 0, pr.head_sha, '', NULL, NULL,
+           COUNT(*) FILTER (WHERE cs.state = 'failed'),
+           COUNT(*) FILTER (WHERE cs.state = 'passed'),
+           COUNT(*) FILTER (WHERE cs.state = 'pending')
+    FROM vcs_pull_request pr
+    JOIN issue_vcs_pull_request ipr ON ipr.pull_request_id = pr.id
+    LEFT JOIN vcs_commit_status cs ON cs.connection_id = pr.connection_id
+        AND cs.sha = pr.head_sha AND pr.head_sha <> ''
+    WHERE pr.workspace_id = $1
+    GROUP BY pr.id, ipr.issue_id
+)
+SELECT l.issue_id, l.id, l.provider, l.repo_owner, l.repo_name, l.pr_number, l.title, l.state, l.html_url, l.author_login, l.pr_updated_at, l.installation_id, l.head_sha, l.snapshot_head_sha, l.snapshot_fetched_at, l.checks_rollup_state, l.failed, l.passed, l.pending, i.number AS issue_number, i.title AS issue_title,
+       i.project_id, p.title AS project_title, i.assignee_type, i.assignee_id
+FROM links l
+JOIN issue i ON i.id = l.issue_id
+LEFT JOIN project p ON p.id = i.project_id AND p.workspace_id = i.workspace_id
+WHERE i.workspace_id = $1
+  AND ($2::uuid[] IS NULL OR NOT (COALESCE(i.project_id, '00000000-0000-0000-0000-000000000000'::uuid) = ANY($2::uuid[])))
+ORDER BY l.pr_updated_at DESC, l.provider, l.id, i.number
+`
+
+type ListWorkspacePullRequestsParams struct {
+	WorkspaceID      pgtype.UUID   `json:"workspace_id"`
+	HiddenProjectIds []pgtype.UUID `json:"hidden_project_ids"`
+}
+
+type ListWorkspacePullRequestsRow struct {
+	IssueID           pgtype.UUID        `json:"issue_id"`
+	ID                pgtype.UUID        `json:"id"`
+	Provider          string             `json:"provider"`
+	RepoOwner         string             `json:"repo_owner"`
+	RepoName          string             `json:"repo_name"`
+	PrNumber          int32              `json:"pr_number"`
+	Title             string             `json:"title"`
+	State             string             `json:"state"`
+	HtmlUrl           string             `json:"html_url"`
+	AuthorLogin       pgtype.Text        `json:"author_login"`
+	PrUpdatedAt       pgtype.Timestamptz `json:"pr_updated_at"`
+	InstallationID    int64              `json:"installation_id"`
+	HeadSha           string             `json:"head_sha"`
+	SnapshotHeadSha   string             `json:"snapshot_head_sha"`
+	SnapshotFetchedAt pgtype.Timestamptz `json:"snapshot_fetched_at"`
+	ChecksRollupState pgtype.Text        `json:"checks_rollup_state"`
+	Failed            int64              `json:"failed"`
+	Passed            int64              `json:"passed"`
+	Pending           int64              `json:"pending"`
+	IssueNumber       int32              `json:"issue_number"`
+	IssueTitle        string             `json:"issue_title"`
+	ProjectID         pgtype.UUID        `json:"project_id"`
+	ProjectTitle      pgtype.Text        `json:"project_title"`
+	AssigneeType      pgtype.Text        `json:"assignee_type"`
+	AssigneeID        pgtype.UUID        `json:"assignee_id"`
+}
+
+// Only the overview needs issue context and current-head CI. Keep these
+// joins out of the board/list chip query, and filter links before grouping.
+func (q *Queries) ListWorkspacePullRequests(ctx context.Context, arg ListWorkspacePullRequestsParams) ([]ListWorkspacePullRequestsRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspacePullRequests, arg.WorkspaceID, arg.HiddenProjectIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWorkspacePullRequestsRow{}
+	for rows.Next() {
+		var i ListWorkspacePullRequestsRow
+		if err := rows.Scan(
+			&i.IssueID,
+			&i.ID,
+			&i.Provider,
+			&i.RepoOwner,
+			&i.RepoName,
+			&i.PrNumber,
+			&i.Title,
+			&i.State,
+			&i.HtmlUrl,
+			&i.AuthorLogin,
+			&i.PrUpdatedAt,
+			&i.InstallationID,
+			&i.HeadSha,
+			&i.SnapshotHeadSha,
+			&i.SnapshotFetchedAt,
+			&i.ChecksRollupState,
+			&i.Failed,
+			&i.Passed,
+			&i.Pending,
+			&i.IssueNumber,
+			&i.IssueTitle,
+			&i.ProjectID,
+			&i.ProjectTitle,
+			&i.AssigneeType,
+			&i.AssigneeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const unlinkIssueFromPullRequest = `-- name: UnlinkIssueFromPullRequest :execrows
 DELETE FROM issue_pull_request
 WHERE issue_id = $1 AND pull_request_id = $2

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { Issue } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
+import { NavigationProvider, type NavigationAdapter } from "../../navigation";
 import enCommon from "../../locales/en/common.json";
 import enIssues from "../../locales/en/issues.json";
 
@@ -42,20 +43,6 @@ vi.mock("@multica/core/paths", async () => {
     useWorkspacePaths: () => actual.paths.workspace("test"),
   };
 });
-
-// Mock @multica/views/navigation (AppLink + useNavigation)
-vi.mock("../../navigation", () => ({
-  useWarmRoute: () => undefined,
-  AppLink: ({ children, href, ...props }: any) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
-  useNavigation: () => ({ push: vi.fn(), pathname: "/issues", searchParams: new URLSearchParams() }),
-  resolveClickIntent: () => "push",
-  useIntentNavigate: () => () => {},
-  NavigationProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
 
 vi.mock("../../chat/use-start-chat-with-draft", () => ({
   useStartChatWithDraft: () => null,
@@ -647,6 +634,16 @@ import { IssuesPage } from "./issues-page";
 // Helpers
 // ---------------------------------------------------------------------------
 
+const navigation: NavigationAdapter = {
+  pathname: "/test/issues",
+  searchParams: new URLSearchParams(),
+  hash: "",
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+  getShareableUrl: (path) => path,
+};
+
 function renderWithQuery(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: {
@@ -657,7 +654,7 @@ function renderWithQuery(ui: React.ReactElement) {
   return render(
     <I18nProvider locale="en" resources={TEST_RESOURCES}>
       <QueryClientProvider client={qc}>
-        {ui}
+        <NavigationProvider value={navigation}>{ui}</NavigationProvider>
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -707,6 +704,14 @@ describe("IssuesPage (shared)", () => {
     expect(
       screen.getAllByRole("generic").some((el) => el.getAttribute("data-slot") === "skeleton"),
     ).toBe(true);
+  });
+
+  it("opens the current workspace's pull requests from the issues header", () => {
+    renderWithQuery(<IssuesPage />);
+    const link = screen.getByRole("link", { name: "Pull requests" });
+    expect(link).toHaveAttribute("href", "/test/pull-requests");
+    fireEvent.click(link);
+    expect(navigation.push).toHaveBeenCalledWith("/test/pull-requests");
   });
 
   it("renders issue titles after data loads", async () => {
