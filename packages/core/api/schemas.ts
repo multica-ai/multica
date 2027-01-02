@@ -3039,6 +3039,9 @@ export const TaskMessageListSchema = z.array(TaskMessagePayloadSchema).default([
 const ContextReceiptSourceSchema = z.object({
   kind: z.string(),
   name: z.string().optional(),
+  skill_id: z.uuid().optional().catch(undefined),
+  revision_id: z.uuid().optional().catch(undefined),
+  skill_version: z.int32().positive().optional().catch(undefined),
   bytes: z.number().catch(0),
   sha256: z.string().optional(),
   delivery: z.string().catch(""),

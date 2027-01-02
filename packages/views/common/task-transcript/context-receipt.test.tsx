@@ -6,7 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { api } from "@multica/core/api";
-import type { ContextReceipt } from "@multica/core/types/agent";
+import { ApiError } from "@multica/core/api/errors";
+import type { ContextReceipt, SkillVersion } from "@multica/core/types/agent";
 import { renderWithI18n } from "../../test/i18n";
 import {
   ContextReceiptButton,
@@ -19,12 +20,13 @@ import {
 
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace" }));
 vi.mock("@multica/core/api", () => ({
-  api: { getTaskContextReceipt: vi.fn() },
+  api: { getTaskContextReceipt: vi.fn(), getSkillVersion: vi.fn() },
 }));
 
 afterEach(() => {
   cleanup();
   vi.mocked(api.getTaskContextReceipt).mockReset();
+  vi.mocked(api.getSkillVersion).mockReset();
 });
 
 const receipt: ContextReceipt = {
@@ -255,6 +257,121 @@ describe("ContextReceiptView", () => {
     expect(screen.getByText("包总量")).toBeTruthy();
     expect(screen.getByText("2.13.0 已通过加载测试")).toBeTruthy();
     expect(screen.getAllByText("已写入")).toHaveLength(2);
+  });
+});
+
+describe("recorded skill versions", () => {
+  const skill = {
+    kind: "skill", name: "pr-review", delivery: "file", load: "unverified",
+    bytes: 1200, sha256: "cb8cc2a583f2",
+    skill_id: "b7d2b177-138a-4cf8-a8e7-c55aab14bf1d",
+    revision_id: "4cbf2e60-d095-4251-8d2a-eb18409ec683", skill_version: 3,
+  };
+  const snapshot: SkillVersion = {
+    id: skill.revision_id, skill_id: skill.skill_id, version: 3, name: skill.name,
+    source: "restore", restored_from_version: 1, created_by: null, created_at: "",
+    description: "", content: "Follow the [review checklist](checks.md).",
+    files: [{ path: "checks.md", content: "Check rollback instructions." }],
+  };
+  const trigger = () => screen.getByRole("button", { name: "View pr-review v3" });
+  const view = <ContextReceiptView receipt={{ ...receipt, sources: [skill] }} />;
+
+  it("opens only the recorded snapshot on demand, including read-only supporting files", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTaskContextReceipt).mockResolvedValue({ receipt: { ...receipt, sources: [skill] } });
+    vi.mocked(api.getSkillVersion).mockResolvedValue(snapshot);
+    withClient(<ContextReceiptButton taskId="task-1" open />);
+    await user.click(await screen.findByRole("button", { name: "Context receipt" }));
+    expect(trigger()).toHaveTextContent("v3");
+    expect(screen.getByText(skill.sha256)).toBeTruthy();
+    expect(screen.getByText("Written to disk")).toBeTruthy();
+    expect(api.getSkillVersion).not.toHaveBeenCalled();
+    await user.click(trigger());
+    await user.click(await screen.findByRole("link", { name: "review checklist" }));
+    expect(screen.getByText("Check rollback instructions.")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "checks.md" })).toHaveAttribute("aria-selected", "true");
+    await user.click(screen.getByRole("button", { name: "Plain text" }));
+    expect(screen.getByRole("textbox")).toHaveAttribute("readonly");
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(api.getSkillVersion).toHaveBeenCalledExactlyOnceWith(skill.skill_id, 3);
+  });
+
+  it("leaves older, incomplete and undelivered rows as metadata only", () => {
+    withClient(<ContextReceiptView receipt={{ ...receipt, sources: [
+      ...receipt.sources,
+      { ...skill, revision_id: undefined },
+      { ...skill, skill_id: undefined },
+      { ...skill, skill_version: undefined },
+      { ...skill, delivery: "inline" },
+      { ...skill, load: "not_delivered" },
+      { ...skill, kind: "runtime_brief" },
+    ] }} />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(api.getSkillVersion).not.toHaveBeenCalled();
+  });
+
+  it.each([{ id: "other" }, { skill_id: "other" }, { version: 4 }])(
+    "withholds the contents of a different snapshot (%o)", async (fields) => {
+      vi.mocked(api.getSkillVersion).mockResolvedValue({ ...snapshot, ...fields });
+      withClient(view);
+      await userEvent.click(trigger());
+      expect(await screen.findByRole("alert")).toHaveTextContent("This skill version is unavailable.");
+      expect(screen.queryByText(/review checklist/)).toBeNull();
+    },
+  );
+
+  it("explains that a deleted version is unavailable", async () => {
+    vi.mocked(api.getSkillVersion).mockRejectedValue(new ApiError("internal", 404, ""));
+    withClient(view);
+    await userEvent.click(trigger());
+    expect(await screen.findByRole("alert")).toHaveTextContent("This skill version is unavailable.");
+    expect(api.getSkillVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it("can retry a failed read without changing the requested version", async () => {
+    vi.mocked(api.getSkillVersion)
+      .mockRejectedValueOnce(new ApiError("internal", 500, ""))
+      .mockResolvedValueOnce(snapshot);
+    withClient(view);
+    await userEvent.click(trigger());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load this skill version.");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("review checklist")).toBeTruthy();
+    expect(vi.mocked(api.getSkillVersion).mock.calls).toEqual([[skill.skill_id, 3], [skill.skill_id, 3]]);
+  });
+
+  it("checks access again on reopen without displaying previously authorized files", async () => {
+    const user = userEvent.setup();
+    const pending = Promise.withResolvers<SkillVersion>();
+    vi.mocked(api.getSkillVersion).mockResolvedValueOnce(snapshot).mockReturnValueOnce(pending.promise);
+    withClient(view);
+    await user.click(trigger());
+    expect(await screen.findByText("review checklist")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(trigger());
+    expect(await screen.findByRole("status")).toHaveTextContent("Loading");
+    expect(screen.queryByText("review checklist")).toBeNull();
+    pending.reject(new ApiError("internal", 403, ""));
+    expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to this skill version.");
+    expect(screen.queryByText("review checklist")).toBeNull();
+    expect(api.getSkillVersion).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not reuse an in-flight request from an earlier opening", async () => {
+    const user = userEvent.setup();
+    const first = Promise.withResolvers<SkillVersion>();
+    vi.mocked(api.getSkillVersion).mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(new ApiError("internal", 403, ""));
+    withClient(view);
+    await user.click(trigger());
+    expect(await screen.findByRole("status")).toBeTruthy();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(trigger());
+    first.resolve(snapshot);
+    expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access");
+    expect(screen.queryByText("review checklist")).toBeNull();
   });
 });
 

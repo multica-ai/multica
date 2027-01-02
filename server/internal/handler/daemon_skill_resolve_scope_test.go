@@ -30,7 +30,7 @@ import (
 const (
 	queryFullAgentSkills   = "-- name: ListAgentSkills :many"
 	queryScopedAgentSkills = "-- name: ListAgentSkillsByIDs :many"
-	querySkillFilesByIDs   = "-- name: ListSkillFilesBySkillIDs :many"
+	querySkillFilesByIDs   = "-- name: ListTaskSkillFilesAndVersions :many"
 )
 
 var errInjectedScopedSkillRead = errors.New("injected scoped skill read failure")

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -39,6 +40,9 @@ type contextReceipt struct {
 }
 
 type contextReceiptSource struct {
+	SkillID         string `json:"skill_id,omitempty"`
+	RevisionID      string `json:"revision_id,omitempty"`
+	SkillVersion    int32  `json:"skill_version,omitempty"`
 	Kind            string `json:"kind"`
 	Name            string `json:"name,omitempty"`
 	Bytes           int    `json:"bytes"`
@@ -83,6 +87,58 @@ func (c *contextReceipt) valid() bool {
 	return true
 }
 
+// checkReceiptSkillVersions verifies the reported identities in one workspace-
+// scoped read. A missing version (e.g. a deleted skill) must not erase the
+// other evidence or silently become the current version.
+func (h *Handler) checkReceiptSkillVersions(w http.ResponseWriter, r *http.Request, workspaceID pgtype.UUID, sources []contextReceiptSource) bool {
+	var ids []pgtype.UUID
+	for i := range sources {
+		s := &sources[i]
+		if s.RevisionID == "" && s.SkillID == "" && s.SkillVersion == 0 {
+			continue
+		}
+		// A newer daemon may also report revision_id on other source kinds.
+		// Keep the original evidence when no complete skill link is possible.
+		if s.Kind != "skill" || s.Delivery != "file" || s.Load == "not_delivered" ||
+			s.SHA256 == "" || s.SkillVersion < 1 || s.SkillID == "" || s.RevisionID == "" {
+			s.SkillID, s.RevisionID, s.SkillVersion = "", "", 0
+			continue
+		}
+		if _, ok := parseUUIDOrBadRequest(w, s.SkillID, "skill_id"); !ok {
+			return false
+		}
+		id, ok := parseUUIDOrBadRequest(w, s.RevisionID, "revision_id")
+		if !ok {
+			return false
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return true
+	}
+	rows, err := h.Queries.ListSkillVersionIdentities(r.Context(), db.ListSkillVersionIdentitiesParams{
+		WorkspaceID: workspaceID, RevisionIds: ids,
+	})
+	if err != nil {
+		slog.Warn("check receipt skill versions failed", "error", err)
+	}
+	byID := make(map[string]db.ListSkillVersionIdentitiesRow, len(rows))
+	for _, v := range rows {
+		byID[uuidToString(v.ID)] = v
+	}
+	for i := range sources {
+		s := &sources[i]
+		if s.RevisionID == "" {
+			continue
+		}
+		v, ok := byID[s.RevisionID]
+		if !ok || uuidToString(v.SkillID) != s.SkillID || v.Version != s.SkillVersion {
+			s.SkillID, s.RevisionID, s.SkillVersion = "", "", 0
+		}
+	}
+	return true
+}
+
 // ReportTaskContextReceipt stores the daemon's receipt for a task, replacing
 // any earlier one (the fresh-session retry re-reports).
 func (h *Handler) ReportTaskContextReceipt(w http.ResponseWriter, r *http.Request) {
@@ -103,6 +159,10 @@ func (h *Handler) ReportTaskContextReceipt(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusBadRequest, "invalid receipt")
 		return
 	}
+	wsID := parseUUID(workspaceID)
+	if !h.checkReceiptSkillVersions(w, r, wsID, req.Receipt.Sources) {
+		return
+	}
 	if req.Receipt.MCPServers == nil {
 		req.Receipt.MCPServers = []string{}
 	}
@@ -116,7 +176,7 @@ func (h *Handler) ReportTaskContextReceipt(w http.ResponseWriter, r *http.Reques
 	}
 	if err := h.Queries.UpsertTaskContextReceipt(r.Context(), db.UpsertTaskContextReceiptParams{
 		TaskID:      task.ID,
-		WorkspaceID: parseUUID(workspaceID),
+		WorkspaceID: wsID,
 		IssueID:     task.IssueID,
 		Receipt:     stored,
 	}); err != nil {

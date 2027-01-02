@@ -909,6 +909,43 @@ func (q *Queries) ListSkillSummariesByWorkspace(ctx context.Context, workspaceID
 	return items, nil
 }
 
+const listSkillVersionIdentities = `-- name: ListSkillVersionIdentities :many
+SELECT id, skill_id, version FROM skill_version
+WHERE workspace_id = $1 AND id = ANY($2::uuid[])
+`
+
+type ListSkillVersionIdentitiesParams struct {
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+	RevisionIds []pgtype.UUID `json:"revision_ids"`
+}
+
+type ListSkillVersionIdentitiesRow struct {
+	ID      pgtype.UUID `json:"id"`
+	SkillID pgtype.UUID `json:"skill_id"`
+	Version int32       `json:"version"`
+}
+
+// A receipt can refer to an older version. Never load snapshot bodies.
+func (q *Queries) ListSkillVersionIdentities(ctx context.Context, arg ListSkillVersionIdentitiesParams) ([]ListSkillVersionIdentitiesRow, error) {
+	rows, err := q.db.Query(ctx, listSkillVersionIdentities, arg.WorkspaceID, arg.RevisionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSkillVersionIdentitiesRow{}
+	for rows.Next() {
+		var i ListSkillVersionIdentitiesRow
+		if err := rows.Scan(&i.ID, &i.SkillID, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSkillVersions = `-- name: ListSkillVersions :many
 SELECT id, workspace_id, skill_id, version, name, source, restored_from_version, created_by, created_at
 FROM skill_version
@@ -1001,6 +1038,67 @@ func (q *Queries) ListSkillsByIDs(ctx context.Context, arg ListSkillsByIDsParams
 			&i.Revision,
 			&i.Visibility,
 			&i.VisibleTo,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTaskSkillFilesAndVersions = `-- name: ListTaskSkillFilesAndVersions :many
+SELECT s.id AS skill_id, s.revision, v.id AS revision_id,
+       COALESCE(v.version, 0)::int AS skill_version,
+       f.path, f.content
+FROM skill s
+LEFT JOIN LATERAL (
+    SELECT sv.id, sv.version FROM skill_version sv
+    WHERE sv.workspace_id = s.workspace_id AND sv.skill_id = s.id
+      AND s.plugin_installation_id IS NULL
+    ORDER BY sv.version DESC
+    LIMIT 1
+) v ON true
+LEFT JOIN skill_file f ON f.skill_id = s.id
+WHERE s.id = ANY($1::uuid[])
+  AND s.workspace_id = $2
+ORDER BY s.id, f.path
+`
+
+type ListTaskSkillFilesAndVersionsParams struct {
+	SkillIds    []pgtype.UUID `json:"skill_ids"`
+	WorkspaceID pgtype.UUID   `json:"workspace_id"`
+}
+
+type ListTaskSkillFilesAndVersionsRow struct {
+	SkillID      pgtype.UUID `json:"skill_id"`
+	Revision     int64       `json:"revision"`
+	RevisionID   pgtype.UUID `json:"revision_id"`
+	SkillVersion int32       `json:"skill_version"`
+	Path         pgtype.Text `json:"path"`
+	Content      pgtype.Text `json:"content"`
+}
+
+// Read files and the latest history identity in the same snapshot. The
+// left joins preserve both fileless skills and skills without history.
+func (q *Queries) ListTaskSkillFilesAndVersions(ctx context.Context, arg ListTaskSkillFilesAndVersionsParams) ([]ListTaskSkillFilesAndVersionsRow, error) {
+	rows, err := q.db.Query(ctx, listTaskSkillFilesAndVersions, arg.SkillIds, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTaskSkillFilesAndVersionsRow{}
+	for rows.Next() {
+		var i ListTaskSkillFilesAndVersionsRow
+		if err := rows.Scan(
+			&i.SkillID,
+			&i.Revision,
+			&i.RevisionID,
+			&i.SkillVersion,
+			&i.Path,
+			&i.Content,
 		); err != nil {
 			return nil, err
 		}

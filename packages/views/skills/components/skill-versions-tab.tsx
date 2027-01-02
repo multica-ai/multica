@@ -1,9 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
-import { motion } from "motion/react";
-import { useReducedMotion } from "@multica/core/appearance";
-import { UI_INDICATOR_SPRING } from "@multica/ui/lib/motion";
+import { useState } from "react";
 import { History, Loader2, RotateCcw } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -32,10 +29,7 @@ import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { cn } from "@multica/ui/lib/utils";
 import { PAGE_GUTTER, PAGE_RAIL } from "../../layout/page-header";
 import { useT, useTimeAgo } from "../../i18n";
-import { FileViewer, type FileMode } from "./file-viewer";
-import { SkillMarkdownLinkProvider } from "../markdown-links";
-
-const SKILL_MD = "SKILL.md";
+import { SkillVersionFiles } from "./skill-version-files";
 
 function useSourceLabel() {
   const { t } = useT("skills");
@@ -102,25 +96,9 @@ export function SkillVersionsTab({
       ? selected
       : latest;
 
-  const { data: detail, isLoading: detailLoading } = useQuery(
+  const { data: detail } = useQuery(
     skillVersionDetailOptions(wsId, skill.id, selectedVersion),
   );
-
-  const [selectedPath, setSelectedPath] = useState(SKILL_MD);
-  const [mode, setMode] = useState<FileMode>("preview");
-  const fileMap = useMemo(() => {
-    const map = new Map<string, string>();
-    map.set(SKILL_MD, detail?.content ?? "");
-    for (const file of detail?.files ?? []) {
-      map.set(file.path, file.content);
-    }
-    return map;
-  }, [detail]);
-  const filePaths = useMemo(() => Array.from(fileMap.keys()), [fileMap]);
-  useEffect(() => {
-    if (!filePaths.includes(selectedPath)) setSelectedPath(SKILL_MD);
-  }, [filePaths, selectedPath]);
-  const selectedContent = fileMap.get(selectedPath) ?? "";
 
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [restoring, setRestoring] = useState(false);
@@ -249,73 +227,20 @@ export function SkillVersionsTab({
       </aside>
 
       <section className="flex min-h-[32rem] min-w-0 flex-1 flex-col md:min-h-0">
-        <div className="flex h-10 shrink-0 items-center gap-3 border-b px-3 sm:px-4">
-          <div
-            role="tablist"
-            aria-label={t(($) => $.detail.files.list_aria)}
-            className="flex min-w-0 items-center gap-1 overflow-x-auto"
-          >
-            {filePaths.map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="tab"
-                aria-selected={p === selectedPath}
-                onClick={() => setSelectedPath(p)}
-                className={cn(
-                  "h-6 shrink-0 rounded-xs px-2 font-mono text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  p === selectedPath
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <VersionModeToggle mode={mode} onModeChange={setMode} />
-            {canEdit && !isLatest && (
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                className="gap-1"
-                onClick={() => setConfirmOpen(true)}
-              >
-                <RotateCcw className="h-3 w-3" />
-                {t(($) => $.detail.versions.restore)}
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1">
-          {detailLoading || !detail ? (
-            <div className="space-y-3 p-4">
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-3/4" />
-            </div>
-          ) : (
-            <SkillMarkdownLinkProvider
-              currentPath={selectedPath}
-              fileMap={fileMap}
-              onOpen={(path) => {
-                setSelectedPath(path);
-                setMode("preview");
-              }}
+        <SkillVersionFiles detail={detail}>
+          {canEdit && !isLatest && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="gap-1"
+              onClick={() => setConfirmOpen(true)}
             >
-              <FileViewer
-                key={`${selectedVersion}:${selectedPath}`}
-                path={selectedPath}
-                content={selectedContent}
-                mode={mode}
-                readOnly
-                onChange={() => {}}
-              />
-            </SkillMarkdownLinkProvider>
+              <RotateCcw className="h-3 w-3" />
+              {t(($) => $.detail.versions.restore)}
+            </Button>
           )}
-        </div>
+        </SkillVersionFiles>
       </section>
 
       <Dialog
@@ -367,56 +292,6 @@ export function SkillVersionsTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function VersionModeToggle({
-  mode,
-  onModeChange,
-}: {
-  mode: FileMode;
-  onModeChange: (mode: FileMode) => void;
-}) {
-  const { t } = useT("skills");
-  const indicatorId = useId();
-  const reduceMotion = useReducedMotion();
-  return (
-    <div
-      role="group"
-      aria-label={t(($) => $.detail.files.mode_aria)}
-      className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
-    >
-      {(["preview", "raw"] as const).map((value) => {
-        const active = mode === value;
-        return (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onModeChange(value)}
-            className={cn(
-              "relative h-6 rounded-md px-2 text-caption font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              active ? "text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {active && (
-              <motion.span
-                layoutId={indicatorId}
-                transition={reduceMotion ? { duration: 0 } : UI_INDICATOR_SPRING}
-                aria-hidden="true"
-                data-slot="version-mode-indicator"
-                className="pointer-events-none absolute inset-0 rounded-md bg-surface shadow-surface"
-              />
-            )}
-            <span className="relative z-10">
-              {value === "preview"
-                ? t(($) => $.detail.files.mode_preview)
-                : t(($) => $.detail.files.mode_raw)}
-            </span>
-          </button>
-        );
-      })}
     </div>
   );
 }

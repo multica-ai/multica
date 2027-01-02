@@ -15,11 +15,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@multica/ui/components/
 import { providerDisplayName } from "@multica/core/runtimes";
 import { useT } from "../../i18n";
 import { formatBytes } from "../format-bytes";
+import { ReceiptSkillVersion } from "./receipt-skill-version";
 
 // Per-run context receipt (MUL-9013): what the daemon handed this run, where
 // each piece went and how sure we are the runtime loaded it. The daemon only
-// reports metadata, so this view has sizes, short hashes and paths — never
-// the content itself.
+// reports metadata. Opening a linked skill reads its files from history.
 
 type LoadTone = "ok" | "warn" | "muted";
 
@@ -199,7 +199,7 @@ export function ContextReceiptView({ receipt }: { receipt: ContextReceipt }) {
         <thead>
           <tr className="border-b text-left text-muted-foreground">
             <th className="w-[31%] py-1.5 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_source)}</th>
-            <th className="w-[15%] py-1.5 pr-3 text-right font-normal">{t(($) => $.transcript.context_receipt_col_size)}</th>
+            <th className="w-[max(15%,3.5rem)] py-1.5 pr-2 text-right font-normal sm:pr-3">{t(($) => $.transcript.context_receipt_col_size)}</th>
             <th className="w-[29%] py-1.5 pr-2 font-normal">{t(($) => $.transcript.context_receipt_col_delivery)}</th>
             <th className="py-1.5 font-normal">{t(($) => $.transcript.context_receipt_col_status)}</th>
           </tr>
@@ -208,14 +208,25 @@ export function ContextReceiptView({ receipt }: { receipt: ContextReceipt }) {
           {receipt.sources.map((s, i) => (
             <tr key={`${s.kind}-${s.name ?? ""}-${i}`} className="border-b align-top last:border-b-0">
               <td className={cn("py-1.5 pr-2 text-foreground", s.parent && "pl-3 text-muted-foreground")}>
-                {/* eslint-disable-next-line no-restricted-syntax -- technical SHA-256 hash prefix */}
-                <div title={s.sha256 ? `sha256 ${s.sha256}` : undefined}>
-                  {s.parent ? "└ " : ""}
-                  {sourceLabel(s, t)}
+                <div>
+                  {/* eslint-disable-next-line no-restricted-syntax -- technical SHA-256 hash prefix */}
+                  <span title={s.sha256 ? `sha256 ${s.sha256}` : undefined}>
+                    {s.parent ? "└ " : ""}
+                    {sourceLabel(s, t)}
+                  </span>
+                  {s.kind === "skill" && s.delivery === "file" && s.load !== "not_delivered" &&
+                    s.skill_id && s.revision_id && s.skill_version !== undefined && (
+                      <ReceiptSkillVersion
+                        name={s.name || sourceLabel(s, t)}
+                        skillId={s.skill_id}
+                        revisionId={s.revision_id}
+                        version={s.skill_version}
+                      />
+                    )}
                 </div>
                 {s.sha256 && <div className="font-mono text-micro text-muted-foreground">{s.sha256}</div>}
               </td>
-              <td className="py-1.5 pr-3 text-right tabular-nums text-foreground">
+              <td className="py-1.5 pr-2 text-right tabular-nums text-foreground sm:pr-3">
                 <div>{formatBytes(s.bytes)}</div>
                 {s.kind === "skill" && s.delivery === "file" && (
                   <div className="text-micro text-muted-foreground">{t(($) => $.transcript.context_receipt_package)}</div>

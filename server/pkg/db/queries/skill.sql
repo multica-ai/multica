@@ -112,6 +112,25 @@ SELECT * FROM skill_file
 WHERE skill_id = ANY(sqlc.arg('skill_ids')::uuid[])
 ORDER BY skill_id, path ASC;
 
+-- name: ListTaskSkillFilesAndVersions :many
+-- Read files and the latest history identity in the same snapshot. The
+-- left joins preserve both fileless skills and skills without history.
+SELECT s.id AS skill_id, s.revision, v.id AS revision_id,
+       COALESCE(v.version, 0)::int AS skill_version,
+       f.path, f.content
+FROM skill s
+LEFT JOIN LATERAL (
+    SELECT sv.id, sv.version FROM skill_version sv
+    WHERE sv.workspace_id = s.workspace_id AND sv.skill_id = s.id
+      AND s.plugin_installation_id IS NULL
+    ORDER BY sv.version DESC
+    LIMIT 1
+) v ON true
+LEFT JOIN skill_file f ON f.skill_id = s.id
+WHERE s.id = ANY(sqlc.arg('skill_ids')::uuid[])
+  AND s.workspace_id = sqlc.arg('workspace_id')
+ORDER BY s.id, f.path;
+
 -- name: ListSkillFileMetadata :many
 -- Metadata-only variant of ListSkillFiles: path, byte size and content hash
 -- without the body. Same reason as ListSkillSummariesByWorkspace — a skill
@@ -268,6 +287,11 @@ SELECT version, content_hash FROM skill_version
 WHERE skill_id = $1
 ORDER BY version DESC
 LIMIT 1;
+
+-- name: ListSkillVersionIdentities :many
+-- A receipt can refer to an older version. Never load snapshot bodies.
+SELECT id, skill_id, version FROM skill_version
+WHERE workspace_id = @workspace_id AND id = ANY(@revision_ids::uuid[]);
 
 -- name: CreateSkillVersion :one
 INSERT INTO skill_version (
