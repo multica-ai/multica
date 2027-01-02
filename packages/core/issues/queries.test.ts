@@ -24,6 +24,8 @@ import {
   PROJECT_GANTT_PAGE_LIMIT,
   childrenByParentsOptions,
   childIssuesOptions,
+  refreshStageOrder,
+  stageOrderOptions,
   issueDuplicatesOptions,
   fetchIssueByRef,
   flattenIssueBuckets,
@@ -670,6 +672,26 @@ describe("childrenByParentsOptions chunking", () => {
     vi.restoreAllMocks();
   });
 
+  it("merges board order in chunks within the parent limit", async () => {
+    const parents = Array.from({ length: CHILDREN_BY_PARENTS_CHUNK_SIZE + 1 }, (_, i) => String(i));
+    const listStageOrder = vi.fn(async (ids: string[]) => ids.map((id) => `child-${id}`));
+    setApiInstance({ listStageOrder } as unknown as ApiClient);
+    const order = await qc.fetchQuery(stageOrderOptions(WS_ID, parents));
+    expect(listStageOrder.mock.calls.map(([ids]) => ids.length)).toEqual([CHILDREN_BY_PARENTS_CHUNK_SIZE, 1]);
+    expect(order).toEqual(parents.map((id) => `child-${id}`));
+  });
+
+  it("prevents a pre-move batch from hydrating a stale order after cancellation", async () => {
+    let finish!: (data: { issues: Issue[] }) => void;
+    installFakeChildrenApi(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = qc.fetchQuery(childrenByParentsOptions(WS_ID, ["p"], qc)).catch(() => {});
+    await refreshStageOrder(qc, WS_ID, "p");
+    finish({ issues: [{ id: "old", parent_issue_id: "p" } as Issue] });
+    await pending;
+    await Promise.resolve();
+    expect(qc.getQueryData(issueKeys.children(WS_ID, "p"))).toBeUndefined();
+  });
+
   it("issues a single request when parentIds fit under the chunk size", async () => {
     const parentIds = Array.from({ length: 50 }, (_, i) => `p-${i}`);
     const listChildrenByParents = vi
@@ -1024,4 +1046,18 @@ describe("issueEnvironmentsOptions", () => {
   it("keeps retrying a first read that failed", () => {
     expect(intervalFor(undefined)).toBe(60_000);
   });
+});
+
+it("refreshes the staged parent, batch, board and tree across clients without invalidating other workspaces", async () => {
+  const qc = new QueryClient();
+  const keys = [
+    issueKeys.children(WS_ID, "parent"), issueKeys.childrenByParents(WS_ID, ["parent"]),
+    stageOrderOptions(WS_ID, ["parent"]).queryKey, issueKeys.tree(WS_ID, "ancestor"),
+  ];
+  const untouched = [issueKeys.children(WS_ID, "other"), issueKeys.children("other-ws", "parent")];
+  for (const key of [...keys, ...untouched]) qc.setQueryData(key, []);
+  await refreshStageOrder(qc, WS_ID, "parent");
+  for (const key of keys) expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+  for (const key of untouched) expect(qc.getQueryState(key)?.isInvalidated).toBe(false);
+  qc.clear();
 });

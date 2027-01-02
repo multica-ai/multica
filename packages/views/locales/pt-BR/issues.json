@@ -202,6 +202,7 @@
     "none": "Sem prioridade"
   },
   "stage": {
+    "reorder": "Reordenar {{identifier}} nesta etapa",
     "none": "Sem etapa",
     "placeholder": "Número da etapa...",
     "invalid": "Digite um número inteiro de 1 a {{max}}.",

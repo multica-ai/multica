@@ -106,6 +106,7 @@ Multica は、こうしたエージェントとチームメイトを 1 つのワ
   <img src="docs/assets/readme/issue.webp" alt="エージェントに任せたタスク。Frontend がプルリクエストを作成し、Reviewer エージェントにレビューを依頼して、タスクを「レビュー中」に移動しています" width="100%">
 </p>
 
+- **[子タスクの並べ替え](https://multica.ai/docs/ja/issues) →** ステージ内でドラッグして順序を共有できます。ステータスが変わっても順序は維持されます。
 - **[タスクを割り当てる](https://multica.ai/docs/ja/assigning-issues) →** 同僚を指名するようにエージェントを担当者に選べば、あとはエージェントが引き受けます。
 - **[オートパイロット](https://multica.ai/docs/ja/autopilots) →** スタンドアップ、監査、レポートを cron で定期実行します。誰かがリマインドする必要はありません。
 - **[チャット](https://multica.ai/docs/ja/chat) →** ワークスペースに質問したり、何も登録せずに作業を始めたりできます。

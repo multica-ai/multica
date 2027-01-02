@@ -169,7 +169,7 @@ func (h *Handler) buildIssueTree(
 type issueTreeWalk struct {
 	// ancestors runs from the visible root (first) down to the current issue.
 	ancestors []db.ListIssueAncestorsRow
-	// rows lists the root's subtree breadth first, siblings by number.
+	// rows lists the root's subtree breadth first, siblings in stage order.
 	rows             []issueTreeRow
 	depthTruncated   bool
 	nodeCapTruncated bool

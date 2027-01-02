@@ -21,6 +21,7 @@ import {
   useDeleteComment,
   useDeleteIssue,
   useDismissCommentQuestion,
+  useMoveStageSibling,
   useResolveComment,
   useToggleCommentReaction,
   useToggleIssueReaction,
@@ -121,6 +122,32 @@ function createWrapper(qc: QueryClient) {
     return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
   };
 }
+
+describe("useMoveStageSibling", () => {
+  it.each([false, true])("holds only sibling slots and rolls back unless superseded (remote change %s)", async (remote) => {
+    const qc = new QueryClient();
+    const key = issueKeys.children(WS_ID, "p");
+    const original = [1, 2, 3].map((n) => makeIssue(n, { parent_issue_id: "p", stage: n === 2 ? null : 1 }));
+    qc.setQueryData(key, original);
+    let reject!: (err: Error) => void;
+    const moveStageSibling = vi.fn(() => new Promise<void>((_, fail) => { reject = fail; }));
+    setApiInstance({ moveStageSibling } as unknown as ApiClient);
+    const { result, unmount } = renderHook(() => useMoveStageSibling("p"), { wrapper: createWrapper(qc) });
+    act(() => result.current.mutate({
+      id: "issue-3", anchor: { before_id: "issue-1" }, order: ["issue-3", "issue-1"],
+    }));
+    await waitFor(() => expect(moveStageSibling).toHaveBeenCalledOnce());
+    expect(qc.getQueryData(key)).toEqual([original[2], original[1], original[0]]);
+    const newer = original.slice(1);
+    if (remote) qc.setQueryData(key, newer);
+    reject(new Error("stage changed"));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(qc.getQueryData(key)).toEqual(remote ? newer : original);
+    expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
+    unmount();
+    qc.clear();
+  });
+});
 
 describe("useCreateCommentSubIssue", () => {
   it("applies the normal issue-create cache coordination", async () => {

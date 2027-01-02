@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { stageOrderOptions } from "@multica/core/issues/queries";
 import { ViewStoreProvider } from "@multica/core/issues/stores/view-store-context";
 import { getIssueSurfaceViewStore } from "@multica/core/issues/stores/surface-view-store";
 import type { SortField } from "@multica/core/issues/stores/view-store";
@@ -254,6 +255,17 @@ describe("Board grouped by project", () => {
       </QueryClientProvider>,
     );
   }
+
+  it.each([
+    [undefined, ["Task b", "Task middle", "Task a"]],
+    ["priority", ["Task a", "Task middle", "Task b"]],
+    ["updated_at", ["Task a", "Task middle", "Task b"]],
+  ] as const)("orders siblings only on the default board (selection %s)", (sortBy, expected) => {
+    const child = (id: string) => ({ ...makeIssue(id, ACME_ID), parent_issue_id: "p", stage: 1 });
+    queryClient.setQueryData(stageOrderOptions("ws-1", ["p"]).queryKey, ["b", "a"]);
+    render({ sortBy, issues: [child("a"), makeIssue("middle", ACME_ID), child("b")] });
+    expect(screen.getAllByText(/^Task /).map((node) => node.textContent)).toEqual(expected);
+  });
 
   it("titles each column with its project, never with its id", () => {
     render();

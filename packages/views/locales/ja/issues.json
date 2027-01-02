@@ -199,6 +199,7 @@
     "none": "優先度なし"
   },
   "stage": {
+    "reorder": "このステージ内で {{identifier}} を並べ替える",
     "none": "ステージなし",
     "placeholder": "ステージ番号を入力...",
     "invalid": "1 から {{max}} までの整数を入力してください。",

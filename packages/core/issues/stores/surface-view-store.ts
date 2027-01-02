@@ -42,6 +42,8 @@ function defaultsForSurface(
   set: StoreApi<IssueViewState>["setState"],
 ): IssueViewState {
   const defaults = viewStoreSlice(set);
+  // Saved views open with their author's ordering, including updated_at desc.
+  if (surfaceKey.startsWith("view:")) return { ...defaults, sortExplicit: true };
   if (!surfaceKey.startsWith("project:")) return defaults;
   return {
     ...defaults,
@@ -237,7 +239,7 @@ export function seedIssueSurfaceViewState(
   // default instead of poisoning the store. setState triggers the persist
   // subscription, so the seed becomes the surface's local state exactly
   // like a user-made change would.
-  const defaults = viewStoreSlice(store.setState);
+  const defaults = defaultsForSurface(surfaceKey, store.setState);
   store.setState(mergeViewStatePersisted(definition, defaults), true);
 }
 
