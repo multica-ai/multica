@@ -66,6 +66,7 @@ import {
   chatMessagesOptions,
   chatSessionsOptions,
   pendingChatTaskOptions,
+  syncChatSessionQueries,
   taskMessagesOptions,
 } from "@/data/queries/chat";
 import {
@@ -236,6 +237,12 @@ export default function ChatTab() {
   useChatSessionRealtime(activeSessionId, () => {
     setActiveSessionId(null);
   });
+
+  useFocusEffect(
+    useCallback(() => {
+      void syncChatSessionQueries(qc, activeSessionId);
+    }, [qc, activeSessionId]),
+  );
 
   // Exit text-selection mode whenever the chat tab loses focus. Expo
   // Router bottom tabs stay mounted across tab switches, so a plain

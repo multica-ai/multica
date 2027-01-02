@@ -14,7 +14,7 @@
  * Reconnect invalidates are scoped to each owning realtime hook.
  */
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import type { TaskMessagePayload } from "@multica/core/types";
+import type { ChatPendingTask, TaskMessagePayload } from "@multica/core/types";
 import { api } from "@/data/api";
 
 export const chatKeys = {
@@ -65,12 +65,27 @@ export const chatMessagesOptions = (sessionId: string | null) =>
     staleTime: Infinity,
   });
 
+const PENDING_TASK_POLL_MS = 10_000;
+
 export const pendingChatTaskOptions = (sessionId: string | null) =>
   queryOptions({
     queryKey: chatKeys.pendingTask(sessionId ?? ""),
-    queryFn: ({ signal }) => api.getPendingChatTask(sessionId!, { signal }),
+    queryFn: async ({ client, queryKey, signal }) => {
+      const previous = client.getQueryData<ChatPendingTask>(queryKey)?.task_id;
+      const next = await api.getPendingChatTask(sessionId!, { signal });
+      if (isTaskMessageTaskId(previous) && previous !== next.task_id) {
+        void client.invalidateQueries({
+          queryKey: chatKeys.messages(sessionId!),
+        });
+      }
+      return next;
+    },
     enabled: !!sessionId,
     staleTime: Infinity,
+    refetchInterval: (query) =>
+      isTaskMessageTaskId(query.state.data?.task_id)
+        ? PENDING_TASK_POLL_MS
+        : false,
   });
 
 export const taskMessagesOptions = (taskId: string | null | undefined) =>
@@ -130,6 +145,10 @@ export function syncChatSessionQueries(
   sessionId: string | null | undefined,
 ): Promise<void> {
   if (!sessionId) return Promise.resolve();
+  const pending = qc.getQueryData<ChatPendingTask>(
+    chatKeys.pendingTask(sessionId),
+  )?.task_id;
+  if (pending?.startsWith("optimistic-")) return Promise.resolve();
   return Promise.all([
     qc.invalidateQueries({ queryKey: chatKeys.messages(sessionId) }),
     qc.invalidateQueries({ queryKey: chatKeys.pendingTask(sessionId) }),
