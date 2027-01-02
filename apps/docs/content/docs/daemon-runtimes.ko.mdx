@@ -168,9 +168,11 @@ Claude Code는 작업 실행 중 CLI가 전달하는 한도 이벤트로 갱신�
 | OpenClaw | `$CLAWDBOT_CONFIG_PATH` 또는 `$OPENCLAW_STATE_DIR/openclaw.json`(기본값 `~/.openclaw/openclaw.json`)의 `mcp.servers` |
 | CodeArts | `~/.codeartsdoer/codearts_cli.json` 또는 `codearts_cli.jsonc`의 `mcp` |
 
-Antigravity, CodeBuddy, Kimi CLI, OpenCode, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. Antigravity는 자체 설정을 우선합니다. `~/.gemini/config/mcp_config.json` 또는 실행 작업 디렉터리 루트의 `.agents/mcp_config.json`에 있는 서버가 Multica에서 구성한 서버와 이름이 같으면, 실행은 Antigravity 쪽 항목을 그 항목의 명령과 자격 증명으로 사용하고 해당 서버와 파일을 실행 기록에 표시합니다. Multica 서버를 쓰려면 Multica에서 이름을 바꾸거나 표시된 모든 파일에서 그 항목을 제거하세요. Multica가 실행에 직접 추가한 서버라면 Antigravity가 시작되기 전에 실행이 실패합니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
+Antigravity, CodeBuddy, Kimi CLI, Oh-My-Pi, OpenCode, Pi는 시작할 때 사용자 수준 설정을 직접 읽고 Multica가 보낸 설정과 합칩니다. 데몬이 미리 병합하면 같은 서버가 두 번 시작되므로 이 도구들에는 병합하지 않습니다. CodeBuddy와 Oh-My-Pi는 이름이 겹치면 Multica가 보낸 쪽을 씁니다. Antigravity는 자체 설정을 우선합니다. `~/.gemini/config/mcp_config.json` 또는 실행 작업 디렉터리 루트의 `.agents/mcp_config.json`에 있는 서버가 Multica에서 구성한 서버와 이름이 같으면, 실행은 Antigravity 쪽 항목을 그 항목의 명령과 자격 증명으로 사용하고 해당 서버와 파일을 실행 기록에 표시합니다. Multica 서버를 쓰려면 Multica에서 이름을 바꾸거나 표시된 모든 파일에서 그 항목을 제거하세요. Multica가 실행에 직접 추가한 서버라면 Antigravity가 시작되기 전에 실행이 실패합니다. 표에 없는 다른 도구는 에이전트 설정만 받습니다.
 
 병합은 런타임 컴퓨터에서 이루어지며 로컬 서버의 명령, URL, 헤더, 환경 변수는 업로드되지 않습니다. 에이전트 **MCP** 탭의 "런타임에서 상속" 목록에는 서버 이름, 전송 방식, 출처, 활성화 여부만 표시되고, 에이전트의 같은 이름 서버에 가려진 항목에는 "Multica에서 재정의"(Antigravity는 "이름 충돌")가 표시됩니다. 로컬 설정 파일을 해석할 수 없으면 데몬은 경고를 로그에 남기고 해당 실행은 에이전트 설정만 사용합니다.
+
+`CLAUDE_CONFIG_DIR`이나 `CODEX_HOME` 같은 변수로 위치를 지정하지 않으면 데몬은 자신의 `HOME` 아래에서 이 파일들을 찾습니다. 서비스로 시작한 데몬은 `HOME`이 운영 체제 계정의 홈 디렉터리와 다를 수 있으며, 이 경우 계정 홈에 있는 설정은 읽지 않습니다. 데몬이 읽는 설정에 MCP 서버가 없고 계정 홈에 설정 파일이 있으면, 데몬은 `no MCP servers in the user config under $HOME`으로 시작하는 경고를 로그에 남기고 두 홈 디렉터리와 읽지 않은 파일의 경로를 알려 줍니다. 의도한 `HOME`으로 데몬을 시작하거나, 데몬이 읽는 설정으로 서버를 옮기세요.
 
 Claude Code가 시작할 때 인증이 필요하거나 시작에 실패한 서버를 보고하면, 실행은 해당 서버의 도구 없이 계속되고 실행 기록에 서버 이름을 알리는 안내가 표시됩니다. 에이전트에게는 전달되지 않습니다.
 
@@ -399,6 +401,8 @@ Multica는 데몬 사용자의 `hooks.json`(최대 32 MiB)을 작업별 `CODEX_H
 
 여기에는 shell script가 아니라 실행 파일과 인수를 입력합니다. 일반 인수, 따옴표, 백슬래시 이스케이프는 사용할 수 있지만 파이프, 리디렉션, `&&`, `;`, 역따옴표, 환경 변수 확장은 사용할 수 없습니다. 이런 동작이 필요하면 wrapper script에 넣고 해당 스크립트를 명령으로 입력하세요.
 
+버전 확인과 Pi 모델 검색은 빈 임시 디렉터리에서 실행됩니다. 홈 디렉터리에서의 시작을 거부하는 샌드박스 래퍼를 지원하기 위해서입니다. 홈 환경과 사용자 수준 설정은 계속 사용할 수 있습니다. 고정 인수에 스크립트나 설정 파일을 지정할 때는 절대 경로를 사용하세요. 이 확인 과정은 데몬의 시작 디렉터리를 기준으로 설정을 찾지 않습니다. 태스크 실행은 그대로 해당 작업 디렉터리를 사용합니다.
+
 ### 인수 순서
 
 명령 칸에 입력한 내용은 실행 파일 바로 뒤, Multica가 추가하는 인수보다 앞에 놓입니다.
@@ -467,6 +471,8 @@ Qoder Cloud Agents는 할당된 태스크를 원격 세션으로 실행합니다
 태스크나 채팅을 삭제하면 해당 실행이 만든 Qoder 세션이 보관됩니다. 정리는 서버에서 비동기적으로 수행되며 일시적인 실패는 재시도합니다.
 
 초기 버전은 태스크 실행, 채팅, 진행 상황 동기화, 취소, 영구 실행 기록을 통한 복구를 지원합니다. 태스크와 채팅 메시지에 첨부한 파일과 이미지는 PDF와 Office 문서를 포함해 파일당 5 MB까지 세션에 전달됩니다. 그보다 큰 파일은 전달되지 않으며, 에이전트에게는 파일이 있다는 사실만 알립니다. 로컬 디렉터리와 Qoder Cloud Agents 에이전트 생성은 지원하지 않습니다. 자세한 내용은 [README](https://github.com/multica-ai/multica/blob/main/server/cmd/qoder-runtime/README.md)를 참고하세요. 채팅에서 에이전트가 DeliverArtifacts로 전달한 파일은 파일당 10 MB까지 답장에 첨부됩니다.
+
+독립 실행형 브리지 설정과 운영상 제한은 [Qoder 런타임 README](https://github.com/multica-ai/multica/blob/main/server/cmd/qoder-runtime/README.md)를 참고하세요.
 
 ## 런타임 오프라인 문제 해결
 
