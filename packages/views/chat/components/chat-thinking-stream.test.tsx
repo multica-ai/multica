@@ -208,6 +208,45 @@ describe("ChatThinkingStream", () => {
     expect(screen.getByText("Reasoning step 1")).toBeInTheDocument();
   });
 
+  it("shows a tool's image and remarks only on one that lost something", () => {
+    const text = { type: "text", text: "Read image file" };
+    const image = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } };
+    const show = (blocks: unknown[], output_truncated: boolean) =>
+      render(
+        wrap(
+          <ChatThinkingStream
+            foldKey={`task-image-${JSON.stringify(blocks).length}-${output_truncated}`}
+            items={[
+              { seq: 1, type: "tool_use", tool: "read", callId: "c1", input: { path: "a.png" } },
+              { seq: 2, type: "tool_result", tool: "read", callId: "c1", output: JSON.stringify(blocks), output_truncated },
+            ]}
+            isStreaming
+            isActivePhase
+          />,
+        ),
+      );
+    const open = () => fireEvent.click(screen.getByRole("button", { name: /a\.png/ }));
+
+    const whole = show([image, text], false);
+    open();
+    expect(screen.getByRole("img", { name: "read" })).toHaveAttribute("src", "data:image/jpeg;base64,AAAA");
+    expect(screen.getByText("Read image file")).toBeInTheDocument();
+    expect(screen.queryByText(/may be incomplete/i)).toBeNull();
+    whole.unmount();
+
+    const partial = show([image, text], true);
+    open();
+    expect(screen.getByText(/may be incomplete/i)).toBeInTheDocument();
+    partial.unmount();
+
+    show([{ type: "image", omitted: true }, text], true);
+    open();
+    expect(screen.queryByRole("img", { name: "read" })).toBeNull();
+    expect(screen.getByText(/image could not be previewed/i)).toBeInTheDocument();
+    expect(screen.getByText(/may be incomplete/i)).toBeInTheDocument();
+    expect(screen.getByText("Read image file")).toBeInTheDocument();
+  });
+
   it("opens only the clicked file chip cleanly without redundant path JSON", () => {
     resetChatViewMemory();
     render(

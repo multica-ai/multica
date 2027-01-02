@@ -587,7 +587,10 @@ export function traceEventDetail(event: TraceEvent): TraceEventDetail {
 /** An image a tool returned, ready to render. */
 export interface TraceImageResult {
   mediaType: string;
-  base64: string;
+  /** Null when the tool returned an image that could not be kept. */
+  base64: string | null;
+  /** Text the tool returned beside the image; empty when there was none. */
+  text: string;
 }
 
 /**
@@ -601,7 +604,7 @@ export interface TraceImageResult {
 export function readImageResult(output: string | undefined): TraceImageResult | null {
   if (!output) return null;
   const head = output.slice(0, 200);
-  if (!head.includes('"image"') || !head.includes('"base64"')) return null;
+  if (!head.includes('"image"') || !(head.includes('"base64"') || head.includes('"omitted"'))) return null;
 
   let parsed: unknown;
   try {
@@ -611,10 +614,17 @@ export function readImageResult(output: string | undefined): TraceImageResult | 
   }
 
   const blocks = Array.isArray(parsed) ? parsed : [parsed];
+  let image: Omit<TraceImageResult, "text"> | null = null;
+  const texts: string[] = [];
   for (const block of blocks) {
     if (typeof block !== "object" || block === null) continue;
     const record = block as Record<string, unknown>;
-    if (record.type !== "image") continue;
+    if (record.type === "text" && typeof record.text === "string") texts.push(record.text);
+    if (record.type !== "image" || image) continue;
+    if (record.omitted === true) {
+      image = { mediaType: "", base64: null };
+      continue;
+    }
     const source = record.source;
     if (typeof source !== "object" || source === null) continue;
     const sourceRecord = source as Record<string, unknown>;
@@ -622,10 +632,10 @@ export function readImageResult(output: string | undefined): TraceImageResult | 
     if (typeof data !== "string" || data.length === 0) continue;
     const mediaType =
       typeof sourceRecord.media_type === "string" ? sourceRecord.media_type : "image/png";
-    return { mediaType, base64: data };
+    image = { mediaType, base64: data };
   }
 
-  return null;
+  return image && { ...image, text: texts.join("\n") };
 }
 
 /** Rough decoded size of a base64 payload, for a human-readable label. */

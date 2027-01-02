@@ -12744,7 +12744,12 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 
 		var sessionPinned atomic.Bool
+		// Time spent on tool images since this loop last caught up.
+		var imageBacklogTime time.Duration
 		for {
+			if len(session.Messages) == 0 {
+				imageBacklogTime = 0
+			}
 			select {
 			case msg, ok := <-session.Messages:
 				if !ok {
@@ -12850,7 +12855,16 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 							break
 						}
 					}
-					output, outputTruncated := toolOutputPreview(msg.Output)
+					imageAttempts := maxToolImageAttempts
+					if imageBacklogTime >= maxToolImageBacklogTime {
+						imageAttempts = 0
+					}
+					previewStart := time.Now()
+					output, outputTruncated, hasImage := toolImagePreview(msg.Output, imageAttempts)
+					imageBacklogTime += time.Since(previewStart)
+					if !hasImage {
+						output, outputTruncated = toolOutputPreview(msg.Output)
+					}
 					mu.Lock()
 					sealPendingLocked()
 					toolName := msg.Tool

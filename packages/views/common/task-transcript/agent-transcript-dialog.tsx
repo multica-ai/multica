@@ -269,7 +269,10 @@ function stepHaystack(step: TranscriptStep): string {
   if (step.kind === "steer") return step.steer.content.toLowerCase();
   if (step.kind !== "call") return (step.item.content ?? "").toLowerCase();
   const input = step.call?.input ? JSON.stringify(step.call.input) : "";
-  return `${step.tool} ${input} ${(step.result?.output ?? "").slice(0, 4000)}`.toLowerCase();
+  const output = step.result?.output ?? "";
+  // An image's base64 would fill the clip and hide the text stored after it.
+  const text = readImageResult(output)?.text ?? output;
+  return `${step.tool} ${input} ${text.slice(0, 4000)}`.toLowerCase();
 }
 
 function StepIcon({ step, className }: { step: TranscriptStep; className?: string }) {
@@ -2422,23 +2425,36 @@ export function StepBody({ item }: { item: TimelineItem }) {
   const { t } = useT("agents");
   const detail = useMemo(() => traceEventDetail(item), [item]);
   const image = useMemo(() => readImageResult(item.output), [item.output]);
-  const note = isOutputTruncated(item) ? t(($) => $.transcript.output_truncated_note) : undefined;
+  const truncated = isOutputTruncated(item);
 
   if (image) {
     return (
-      <figure className="px-2 py-1">
-        <img
-          src={`data:${image.mediaType};base64,${image.base64}`}
-          alt={t(($) => $.transcript.image_result)}
-          className="max-h-80 w-full rounded-md border object-contain"
-        />
-        <figcaption className="pt-1 text-micro text-faint-foreground">
-          {t(($) => $.transcript.image_result)} · {formatBytes(base64ByteLength(image.base64))}
-        </figcaption>
-        {note && <span className="block pt-1 text-micro text-faint-foreground">{note}</span>}
-      </figure>
+      <>
+        <figure className="px-2 py-1">
+          {image.base64 !== null && (
+            <img
+              src={`data:${image.mediaType};base64,${image.base64}`}
+              alt={t(($) => $.transcript.image_result)}
+              className="max-h-80 w-full rounded-md border object-contain"
+            />
+          )}
+          <figcaption className="pt-1 text-micro text-faint-foreground">
+            {image.base64 === null
+              ? t(($) => $.transcript.image_omitted)
+              : `${t(($) => $.transcript.image_result)} · ${formatBytes(base64ByteLength(image.base64))}`}
+          </figcaption>
+          {truncated && (
+            <span className="block pt-1 text-micro text-faint-foreground">
+              {t(($) => $.transcript.image_incomplete_note)}
+            </span>
+          )}
+        </figure>
+        {image.text.trim() && <ToolDetailSurface text={redactSecrets(image.text)} />}
+      </>
     );
   }
+
+  const note = truncated ? t(($) => $.transcript.output_truncated_note) : undefined;
 
   const clipForDisplay = (text: string) =>
     text.length > DISPLAY_CLIP_CHARS

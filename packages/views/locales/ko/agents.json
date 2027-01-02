@@ -708,6 +708,8 @@
     "patch_body_truncated": "...(본문 잘림)",
     "display_clipped": "...(내용이 길어 앞부분만 표시합니다)",
     "output_truncated_note": "출력이 너무 길어 앞부분만 저장되어 있습니다.",
+    "image_incomplete_note": "결과가 불완전할 수 있습니다. 일부가 축소되거나 생략되었습니다.",
+    "image_omitted": "이미지를 미리 볼 수 없습니다.",
     "patch_no_content": "(기록된 내용 없음)",
     "patch_summary_more": "{{path}} 외 {{extra}}개",
     "status_queued": "대기열",
