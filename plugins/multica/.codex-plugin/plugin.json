@@ -1,0 +1,44 @@
+{
+  "name": "multica",
+  "version": "0.1.0",
+  "description": "Operate Multica through the local CLI, contribute to the Multica monorepo, and draw Multica UI icons.",
+  "author": {
+    "name": "Multica",
+    "url": "https://multica.ai"
+  },
+  "homepage": "https://multica.ai",
+  "repository": "https://github.com/multica-ai/multica",
+  "license": "Apache-2.0",
+  "keywords": [
+    "multica",
+    "cli",
+    "agents",
+    "issues",
+    "daemon",
+    "workflow",
+    "skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Multica",
+    "shortDescription": "Drive Multica and contribute to its codebase from an agent",
+    "longDescription": "Skills for Multica, the source-available workspace where humans and coding agents share one board. Use the authenticated multica CLI to read and update issues, comments, metadata, labels, projects, agents, squads, runtimes, and related workspace state without relying on Multica's hosted agent runtime. When working inside this repository, follow Multica's package boundaries, make targets, and verification commands. When a Multica web or desktop UI change needs a new glyph, draw it for @multica/ui/icons instead of importing an icon library.",
+    "developerName": "Multica",
+    "category": "Productivity",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "logo": "./assets/logo.png",
+    "composerIcon": "./assets/logo.png",
+    "brandColor": "#2F6FED",
+    "websiteURL": "https://multica.ai",
+    "supportURL": "https://github.com/multica-ai/multica/issues",
+    "defaultPrompt": [
+      "Use the multica CLI to inspect this Multica issue and summarize status, assignee, and open questions",
+      "Reply on a Multica issue with a content file, using --parent when answering a trigger comment",
+      "Set up this Multica checkout with make dev and run the narrowest verification for my change",
+      "Draw a Multica icon for this UI control and regenerate @multica/ui/icons"
+    ]
+  }
+}
