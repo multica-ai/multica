@@ -67,7 +67,7 @@ func deleteSystemAgents(ctx context.Context, qtx *db.Queries, agentIDs []pgtype.
 		return fmt.Errorf("list agent chat sessions: %w", err)
 	}
 	for _, session := range sessions {
-		deleted, err := deleteChatSession(ctx, qtx, session)
+		deleted, err := deleteChatSession(ctx, qtx, session, deleteWithAgent)
 		if errors.Is(err, ErrChatSessionAlreadyDeleted) {
 			continue
 		}

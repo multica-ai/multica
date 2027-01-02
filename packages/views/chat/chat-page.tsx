@@ -30,6 +30,7 @@ import { ChatSessionHeader } from "./components/chat-session-header";
 import { EmptyState } from "./components/chat-empty-state";
 import { NewChatButton } from "./components/new-chat-button";
 import { useChatController } from "./components/use-chat-controller";
+import { useChatFork } from "./components/use-chat-fork";
 import { useChatContextItems } from "./components/use-chat-context-items";
 import { useComposerFocusRequest } from "./components/use-chat-input-focus";
 import { useChatSessionPrefetch } from "./components/use-chat-session-prefetch";
@@ -92,6 +93,13 @@ export function ChatPage() {
     ready: !!c.currentSession && c.agentsSettled,
     disabled: c.conversation.inputDisabled,
   });
+  const chatFork = useChatFork(
+    c.wsId ?? "",
+    c.currentSession ?? null,
+    c.activeAgent ?? null,
+    isCurrentChatRoute && getCurrentSlug() === workspaceSlug,
+    (chatId) => push(`${wsPaths.chat()}?session=${encodeURIComponent(chatId)}`),
+  );
   const reduceMotion = useReducedMotion();
   const urlSession = searchParams.get("session") || null;
   const urlAgent = searchParams.get("agent") || null;
@@ -463,6 +471,9 @@ export function ChatPage() {
           agentLoading={c.agentsLoading}
           agent={c.activeAgent}
           onArchive={handleArchive}
+          onFork={chatFork.canFork ? chatFork.start : undefined}
+          forkPending={chatFork.pending}
+          forkDisabled={!!c.pendingTask?.task_id}
         />
       ) : !isCompact && !effectiveListCollapsed && c.activeSessionId ? (
         // Keep the 48px header band reserved while the active session row

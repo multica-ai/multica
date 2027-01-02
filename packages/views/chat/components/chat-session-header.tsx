@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useRef, useState, type ReactNode } from "react";
-import { Archive, ArchiveRestore, ChevronDown, Monitor, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
+import { Archive, ArchiveRestore, ChevronDown, GitBranch, Monitor, MoreHorizontal, Pencil, Settings2, Trash2 } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { IconButton } from "@multica/ui/components/common/icon-button";
@@ -55,6 +55,9 @@ export function ChatSessionHeader({
   agent,
   agentLoading,
   onArchive,
+  onFork,
+  forkPending,
+  forkDisabled,
   leading,
 }: {
   session: ChatSession;
@@ -64,6 +67,9 @@ export function ChatSessionHeader({
   // next chat on desktop, back to the list on mobile), so the parent owns it —
   // see ChatPage.handleArchive. Falls back to a plain status flip if unwired.
   onArchive?: (session: ChatSession) => void;
+  onFork?: () => void;
+  forkPending?: boolean;
+  forkDisabled?: boolean;
   /**
    * Far-left control: the nav toggle while the list is collapsed, or the way
    * back to the list at compact widths. Nothing renders there without one.
@@ -173,6 +179,12 @@ export function ChatSessionHeader({
         >
           <Settings2 className="h-4 w-4" />
           {t(($) => $.header.agent_settings)}
+        </DropdownMenuItem>
+      )}
+      {onFork && !isArchived && (
+        <DropdownMenuItem disabled={forkPending || forkDisabled} onClick={onFork}>
+          <GitBranch className="h-4 w-4" />
+          {forkPending ? t(($) => $.header.fork_pending) : t(($) => $.header.fork)}
         </DropdownMenuItem>
       )}
       {agent && !session.is_project_main && (

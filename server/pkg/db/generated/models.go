@@ -704,6 +704,7 @@ type ChatMessage struct {
 	ChannelTypingSettled          bool               `json:"channel_typing_settled"`
 	WakeupID                      pgtype.UUID        `json:"wakeup_id"`
 	QuotedMessageID               pgtype.UUID        `json:"quoted_message_id"`
+	ForkAttachmentIds             []pgtype.UUID      `json:"fork_attachment_ids"`
 }
 
 type ChatPinnedAgent struct {
@@ -716,30 +717,33 @@ type ChatPinnedAgent struct {
 }
 
 type ChatSession struct {
-	ID                      pgtype.UUID        `json:"id"`
-	WorkspaceID             pgtype.UUID        `json:"workspace_id"`
-	AgentID                 pgtype.UUID        `json:"agent_id"`
-	CreatorID               pgtype.UUID        `json:"creator_id"`
-	Title                   string             `json:"title"`
-	SessionID               pgtype.Text        `json:"session_id"`
-	WorkDir                 pgtype.Text        `json:"work_dir"`
-	Status                  string             `json:"status"`
-	CreatedAt               pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt               pgtype.Timestamptz `json:"updated_at"`
-	UnreadSince             pgtype.Timestamptz `json:"unread_since"`
-	RuntimeID               pgtype.UUID        `json:"runtime_id"`
-	LastReadAt              pgtype.Timestamptz `json:"last_read_at"`
-	IsAgentIntro            bool               `json:"is_agent_intro"`
-	PinnedAt                pgtype.Timestamptz `json:"pinned_at"`
-	ProjectID               pgtype.UUID        `json:"project_id"`
-	ExplicitlyCreatedAt     pgtype.Timestamptz `json:"explicitly_created_at"`
-	IsProjectMain           bool               `json:"is_project_main"`
-	RollingSummary          pgtype.Text        `json:"rolling_summary"`
-	RollingSummaryCursorAt  pgtype.Timestamptz `json:"rolling_summary_cursor_at"`
-	RollingSummaryCursorID  pgtype.UUID        `json:"rolling_summary_cursor_id"`
-	RollingSummaryUpdatedAt pgtype.Timestamptz `json:"rolling_summary_updated_at"`
-	SessionRolloverAt       pgtype.Timestamptz `json:"session_rollover_at"`
-	IsProjectChannel        bool               `json:"is_project_channel"`
+	ID                       pgtype.UUID        `json:"id"`
+	WorkspaceID              pgtype.UUID        `json:"workspace_id"`
+	AgentID                  pgtype.UUID        `json:"agent_id"`
+	CreatorID                pgtype.UUID        `json:"creator_id"`
+	Title                    string             `json:"title"`
+	SessionID                pgtype.Text        `json:"session_id"`
+	WorkDir                  pgtype.Text        `json:"work_dir"`
+	Status                   string             `json:"status"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+	UnreadSince              pgtype.Timestamptz `json:"unread_since"`
+	RuntimeID                pgtype.UUID        `json:"runtime_id"`
+	LastReadAt               pgtype.Timestamptz `json:"last_read_at"`
+	IsAgentIntro             bool               `json:"is_agent_intro"`
+	PinnedAt                 pgtype.Timestamptz `json:"pinned_at"`
+	ProjectID                pgtype.UUID        `json:"project_id"`
+	ExplicitlyCreatedAt      pgtype.Timestamptz `json:"explicitly_created_at"`
+	IsProjectMain            bool               `json:"is_project_main"`
+	RollingSummary           pgtype.Text        `json:"rolling_summary"`
+	RollingSummaryCursorAt   pgtype.Timestamptz `json:"rolling_summary_cursor_at"`
+	RollingSummaryCursorID   pgtype.UUID        `json:"rolling_summary_cursor_id"`
+	RollingSummaryUpdatedAt  pgtype.Timestamptz `json:"rolling_summary_updated_at"`
+	SessionRolloverAt        pgtype.Timestamptz `json:"session_rollover_at"`
+	IsProjectChannel         bool               `json:"is_project_channel"`
+	ForkedFromChatID         pgtype.UUID        `json:"forked_from_chat_id"`
+	ForkInitializationTaskID pgtype.UUID        `json:"fork_initialization_task_id"`
+	ForkSnapshotTaskID       pgtype.UUID        `json:"fork_snapshot_task_id"`
 }
 
 type ChatSessionAgentState struct {

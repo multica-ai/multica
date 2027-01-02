@@ -43,6 +43,9 @@ func (s *TaskService) enqueueChatWakeupTaskTx(
 	if session.Status != "active" {
 		return db.AgentTaskQueue{}, ErrChatSessionArchived
 	}
+	if session.ForkSnapshotTaskID.Valid || session.ForkInitializationTaskID.Valid {
+		return db.AgentTaskQueue{}, ErrChatSessionForkPending
+	}
 	if session.AgentID != w.AgentID {
 		return db.AgentTaskQueue{}, errChatWakeupForbidden
 	}

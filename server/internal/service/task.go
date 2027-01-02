@@ -2306,6 +2306,8 @@ var ErrChatQuickActionsBusy = errors.New("chat quick actions: session busy")
 // a race with archiving the session and therefore must not persist a new turn.
 var ErrChatSessionArchived = errors.New("chat task: session archived")
 
+var ErrChatSessionForkPending = errors.New("chat task: session fork is pending")
+
 // ErrChatSessionAgentChanged signals that a chat send lost the race against a
 // Project Lead Agent hot-swap on the same session.
 var ErrChatSessionAgentChanged = errors.New("chat task: session agent changed")
@@ -2526,6 +2528,9 @@ func (s *TaskService) enqueueChatTaskTx(
 	}
 	if currentSession.Status != "active" {
 		return db.AgentTaskQueue{}, ErrChatSessionArchived
+	}
+	if currentSession.ForkSnapshotTaskID.Valid || currentSession.ForkInitializationTaskID.Valid {
+		return db.AgentTaskQueue{}, ErrChatSessionForkPending
 	}
 
 	agent, err := qtx.GetAgentForClaimUpdate(ctx, chatSession.AgentID)
@@ -2940,6 +2945,9 @@ func (s *TaskService) sendDirectChatMessage(
 		if currentSession.Status != "active" {
 			return ErrChatSessionArchived
 		}
+		if currentSession.ForkSnapshotTaskID.Valid || currentSession.ForkInitializationTaskID.Valid {
+			return ErrChatSessionForkPending
+		}
 		if currentSession.AgentID != agent.ID {
 			return ErrChatSessionAgentChanged
 		}
@@ -3235,6 +3243,9 @@ func (s *TaskService) OpenMikaOnboardingChat(ctx context.Context, session db.Cha
 		}
 		if current.Status != "active" {
 			return ErrChatSessionArchived
+		}
+		if current.ForkSnapshotTaskID.Valid || current.ForkInitializationTaskID.Valid {
+			return ErrChatSessionForkPending
 		}
 		hasUserMessage, err := qtx.ChatSessionHasUserMessage(ctx, session.ID)
 		if err != nil {
@@ -3682,6 +3693,9 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return fmt.Errorf("cancel queued task: %w", err)
 			}
+			if isNativeChatForkTask(task) {
+				return SettleTerminalTaskState(ctx, qtx, task)
+			}
 			cancelledChatMessage, err = s.settleQueuedChatInput(ctx, qtx, task, opts.QueueAction)
 			if err != nil {
 				return err
@@ -3733,7 +3747,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 			if err != nil {
 				return err
 			}
-			if cancelled.ChatSessionID.Valid {
+			if cancelled.ChatSessionID.Valid && !isNativeChatForkTask(cancelled) {
 				if err := qtx.AdvanceCancelledChatSessionPointer(ctx, cancelled.ID); err != nil {
 					return err
 				}
@@ -3761,7 +3775,7 @@ func (s *TaskService) CancelTaskWithResult(ctx context.Context, taskID pgtype.UU
 	slog.Info("task cancelled", "task_id", util.UUIDToString(task.ID), "issue_id", util.UUIDToString(task.IssueID))
 	s.captureTaskCancelled(ctx, task)
 	s.PublishChatSupplementSettlement(ctx, chatSupplements)
-	if !opts.QueuedOnly {
+	if !opts.QueuedOnly && !isNativeChatForkTask(task) {
 		cancelledChatMessage = s.finalizeCancelledChatMessage(ctx, task, opts)
 	}
 
@@ -5697,6 +5711,9 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 			return err
 		}
 		task = t
+		if isNativeChatForkTask(t) {
+			return SettleTerminalTaskState(ctx, qtx, t)
+		}
 		change, err = syncQoderIssue(ctx, qtx, t, true)
 		if err != nil {
 			return err
@@ -5856,7 +5873,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// cursor (chat_session.last_read_at) vs the assistant messages after it — a
 	// no_response row has role='assistant' and a fresh created_at, so it counts
 	// as unread just like a text reply, no per-reply stamping needed.
-	if task.ChatSessionID.Valid {
+	if task.ChatSessionID.Valid && !isNativeChatForkTask(task) {
 		// The assistant outcome row (message / no_response) and any attachment
 		// binding were written inside the completion transaction above by
 		// writeChatCompletionOutcome. Broadcast chat:done AFTER commit.
@@ -6266,6 +6283,9 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 			}
 		}
 		task = t
+		if isNativeChatForkTask(t) {
+			return SettleTerminalTaskState(ctx, qtx, t)
+		}
 
 		// Keep resume-unsafe sessions on the task row for observability, but
 		// do not promote them to the chat-level resume pointer.
@@ -6824,6 +6844,9 @@ func IsProjectKickoffTask(t db.AgentTaskQueue) bool {
 }
 
 func retryEligible(failureReason string, t db.AgentTaskQueue) bool {
+	if isNativeChatForkTask(t) {
+		return false
+	}
 	return retryableReasons[failureReason] &&
 		t.Attempt < retryAttemptCeiling(failureReason, t.MaxAttempts) &&
 		!t.AutopilotRunID.Valid &&
@@ -7795,6 +7818,12 @@ func settleTerminalTaskStateWithService(ctx context.Context, s *TaskService, q *
 	}
 	for _, task := range tasks {
 		if task.ChatSessionID.Valid && (task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled") {
+			if isNativeChatForkTask(task) {
+				if err := settleNativeChatFork(ctx, q, task); err != nil {
+					return out, err
+				}
+				continue
+			}
 			next, err := requeueChatTaskSupplementsWithService(ctx, s, q, task, pgtype.UUID{}, task.Status == "cancelled")
 			if err != nil {
 				return out, err

@@ -381,7 +381,7 @@ func (h *Handler) loadChatSessionForUser(w http.ResponseWriter, r *http.Request,
 		ID:          sessionUUID,
 		WorkspaceID: workspaceUUID,
 	})
-	if err != nil {
+	if err != nil || session.ForkInitializationTaskID.Valid {
 		writeError(w, http.StatusNotFound, "chat session not found")
 		return db.ChatSession{}, false
 	}
@@ -707,6 +707,16 @@ func (h *Handler) SetChatSessionArchived(w http.ResponseWriter, r *http.Request)
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
 
+	current, err := qtx.LockChatSessionForEnqueue(r.Context(), session.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to lock chat session")
+		return
+	}
+	if current.ForkSnapshotTaskID.Valid || current.ForkInitializationTaskID.Valid {
+		writeError(w, http.StatusConflict, "chat fork is pending")
+		return
+	}
+
 	updated, err := qtx.SetChatSessionArchived(r.Context(), db.SetChatSessionArchivedParams{
 		ID:       session.ID,
 		Archived: req.Archived,
@@ -845,7 +855,11 @@ func (h *Handler) DeleteChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 
-	deleted, err := service.DeleteChatSessionRows(r.Context(), h.Queries.WithTx(tx), session)
+	deleted, err := service.DeleteChatSessionByUser(r.Context(), h.Queries.WithTx(tx), session)
+	if errors.Is(err, service.ErrChatSessionForkPending) {
+		writeError(w, http.StatusConflict, "chat fork is pending")
+		return
+	}
 	if errors.Is(err, service.ErrChatSessionAlreadyDeleted) {
 		// Already gone — treat as idempotent success.
 		w.WriteHeader(http.StatusNoContent)
@@ -1073,6 +1087,8 @@ func (h *Handler) SendChatMessage(w http.ResponseWriter, r *http.Request) {
 			h.writeChatSubmissionError(w, err)
 		case (submissionID.Valid || len(req.ResendCopies.Files) > 0) && errors.Is(err, service.ErrChatSessionNotFound):
 			writeError(w, http.StatusNotFound, "chat session not found")
+		case errors.Is(err, service.ErrChatSessionForkPending):
+			writeError(w, http.StatusConflict, "chat fork is pending")
 		case errors.Is(err, service.ErrQuotedMessageUnavailable):
 			writeErrorCode(w, http.StatusConflict, "quoted_message_unavailable", service.ErrQuotedMessageUnavailable.Error())
 		case errors.Is(err, service.ErrChatSessionArchived):
@@ -2746,12 +2762,10 @@ func chatSessionToResponse(s db.ChatSession) ChatSessionResponse {
 // to the user / wakeup / project_checkin input without losing the attempt's
 // own task_id for transcript loading.
 func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID string, messages []db.ChatMessage) []ChatMessageResponse {
-	messageIDs := make([]pgtype.UUID, len(messages))
 	quotedIDs := make([]pgtype.UUID, len(messages))
 	var assistantTaskIDs []pgtype.UUID
 	seenTask := make(map[string]struct{})
 	for i, m := range messages {
-		messageIDs[i] = m.ID
 		quotedIDs[i] = m.QuotedMessageID
 		if m.Role == "assistant" && m.TaskID.Valid {
 			key := uuidToString(m.TaskID)
@@ -2761,7 +2775,7 @@ func (h *Handler) buildChatMessageResponses(ctx context.Context, workspaceID str
 			}
 		}
 	}
-	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messageIDs)
+	groupedAtt := h.groupChatMessageAttachments(ctx, workspaceID, messages)
 	inputOwners := h.groupChatMessageInputTaskIDs(ctx, assistantTaskIDs)
 	var quotes map[pgtype.UUID]*protocol.ChatQuotedMessage
 	if len(messages) > 0 {

@@ -45,24 +45,27 @@ func (d *ChatSessionDeletion) add(other ChatSessionDeletion) {
 	d.AttachmentURLs = append(d.AttachmentURLs, other.AttachmentURLs...)
 }
 
-// DeleteChatSessionRows deletes a chat session and everything keyed by it in
-// the caller's transaction, and a Builder session's hidden carrier agent with
-// it. It is shared by DeleteChatSession and account deletion (MUL-10578),
-// which removes the departed account's own chats.
-func DeleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.ChatSession) (ChatSessionDeletion, error) {
-	out, err := deleteChatSession(ctx, qtx, session)
-	if err != nil {
-		return out, err
-	}
-	if err := deleteAgentBuilderCarrier(ctx, qtx, session.AgentID, &out); err != nil {
-		return out, ChatDeleteStepError{"failed to clean up chat session agent", err}
-	}
-	return out, nil
+// DeleteChatSessionByUser refuses to interrupt a pending fork. Account and
+// agent teardown must still be able to cancel it and remove both sessions.
+func DeleteChatSessionByUser(ctx context.Context, qtx *db.Queries, session db.ChatSession) (ChatSessionDeletion, error) {
+	return deleteChatSession(ctx, qtx, session, deleteByUser)
 }
 
-// deleteChatSession deletes one chat session and everything keyed by it, but
-// not its agent.
-func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSession) (ChatSessionDeletion, error) {
+// DeleteChatSessionRows removes a departed account's chat and any hidden
+// Builder carrier agent in the caller's transaction.
+func DeleteChatSessionRows(ctx context.Context, qtx *db.Queries, session db.ChatSession) (ChatSessionDeletion, error) {
+	return deleteChatSession(ctx, qtx, session, deleteWithAccount)
+}
+
+type chatDeleteMode int
+
+const (
+	deleteByUser chatDeleteMode = iota
+	deleteWithAccount
+	deleteWithAgent
+)
+
+func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSession, mode chatDeleteMode) (ChatSessionDeletion, error) {
 	var out ChatSessionDeletion
 	// FOR UPDATE on the chat_session row blocks every concurrent write that
 	// names the session: each takes FOR KEY SHARE on it (see
@@ -73,6 +76,18 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 			return out, ErrChatSessionAlreadyDeleted
 		}
 		return out, ChatDeleteStepError{"failed to lock chat session", err}
+	}
+
+	if mode == deleteByUser {
+		// A fork may have reserved the session since the ownership check.
+		current, err := qtx.GetChatSession(ctx, session.ID)
+		if err != nil {
+			return out, ChatDeleteStepError{"failed to load locked chat session", err}
+		}
+		if current.ForkSnapshotTaskID.Valid || current.ForkInitializationTaskID.Valid {
+			return out, ErrChatSessionForkPending
+		}
+		session = current
 	}
 
 	// Claim, clear, prioritize, and direct send all lock the agent before task
@@ -123,17 +138,8 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	// column is what keeps a private chat's result and error out of everyone
 	// else's task lists. Clear their content and logs while it still links;
 	// the logs in a second statement, after the run rows are locked.
-	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
-		ChatSessionID: session.ID,
-		PurgedBy:      session.CreatorID,
-	})
-	if err != nil {
-		return out, ChatDeleteStepError{"failed to clear chat run content", err}
-	}
-	if len(purgedRuns) > 0 {
-		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
-			return out, ChatDeleteStepError{"failed to clear chat run content", err}
-		}
+	if err := purgeChatSessionTaskContent(ctx, qtx, session); err != nil {
+		return out, err
 	}
 
 	// channel_chat_session_binding used to carry a chat_session FK with
@@ -221,5 +227,30 @@ func deleteChatSession(ctx context.Context, qtx *db.Queries, session db.ChatSess
 	if err := SettleAutopilotRunsForTerminalTasks(ctx, qtx, cancelled...); err != nil {
 		return out, ChatDeleteStepError{"failed to settle terminal autopilot runs", err}
 	}
+	if mode != deleteWithAgent {
+		if err := deleteAgentBuilderCarrier(ctx, qtx, session.AgentID, &out); err != nil {
+			return out, ChatDeleteStepError{"failed to clean up chat session agent", err}
+		}
+	}
 	return out, nil
+}
+
+func purgeChatSessionTaskContent(ctx context.Context, qtx *db.Queries, session db.ChatSession) error {
+	// The session's runs outlive it with chat_session_id cleared, and that
+	// column is what keeps a private chat's result and error out of everyone
+	// else's task lists. Clear their content and logs while it still links;
+	// the logs in a second statement, after the run rows are locked.
+	purgedRuns, err := qtx.PurgeChatSessionTaskContent(ctx, db.PurgeChatSessionTaskContentParams{
+		ChatSessionID: session.ID,
+		PurgedBy:      session.CreatorID,
+	})
+	if err != nil {
+		return ChatDeleteStepError{"failed to clear chat run content", err}
+	}
+	if len(purgedRuns) > 0 {
+		if err := qtx.DeleteTaskMessagesByTasks(ctx, purgedRuns); err != nil {
+			return ChatDeleteStepError{"failed to clear chat run content", err}
+		}
+	}
+	return nil
 }
