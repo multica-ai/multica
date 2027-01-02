@@ -2,6 +2,10 @@
   "tabs": {
     "title": "Chat"
   },
+  "message_status": {
+    "sending": "Sending",
+    "sent": "Sent"
+  },
   "composer": {
     "no_agent": "No agent selected",
     "revoked": "You can no longer run this agent",
