@@ -15,6 +15,7 @@ const (
 	acpUsageCacheRead
 	acpUsageCacheWrite
 	acpUsageCost
+	acpUsageCredits
 )
 
 // acpUsageSnapshot keeps field presence separate from the parsed values.
@@ -82,6 +83,9 @@ func (a *acpUsageAccumulator) merge(next acpUsageSnapshot) {
 	if next.has(acpUsageCost) && (!a.has(acpUsageCost) || next.CostUSDTicks > a.CostUSDTicks) {
 		a.CostUSDTicks = next.CostUSDTicks
 	}
+	if next.has(acpUsageCredits) && (!a.has(acpUsageCredits) || next.CreditsMicros > a.CreditsMicros) {
+		a.CreditsMicros = next.CreditsMicros
+	}
 
 	a.fields |= next.fields
 	a.resolveInput()
@@ -134,6 +138,9 @@ func (s acpUsageSnapshot) withFallback(fallback acpUsageSnapshot) acpUsageSnapsh
 	}
 	if fallback.has(acpUsageCost) && (!result.has(acpUsageCost) || fallback.CostUSDTicks > result.CostUSDTicks) {
 		result.CostUSDTicks = fallback.CostUSDTicks
+	}
+	if fallback.has(acpUsageCredits) && (!result.has(acpUsageCredits) || fallback.CreditsMicros > result.CreditsMicros) {
+		result.CreditsMicros = fallback.CreditsMicros
 	}
 
 	result.fields |= fallback.fields

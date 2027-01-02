@@ -1964,7 +1964,7 @@ func acpTokenUsagePresent(u TokenUsage) bool {
 }
 
 func acpUsagePresent(u TokenUsage) bool {
-	return acpTokenUsagePresent(u) || u.CostUSDTicks > 0
+	return acpTokenUsagePresent(u) || u.CostUSDTicks > 0 || u.CreditsMicros > 0
 }
 
 // parseACPModelIDFromMeta pulls the model id off an ACP result `_meta`

@@ -377,7 +377,11 @@ type TaskUsageEntry struct {
 	// server then leaves the column NULL and the client estimates from the
 	// pricing table instead. See agent.TokenUsage.CostUSDTicks.
 	CostUSDTicks int64 `json:"cost_usd_ticks,omitempty"`
-	QuotaRefused bool  `json:"quota_refused,omitempty"`
+	// CreditsMicros is the provider's own charge in millionths of its credit
+	// unit (1e-6). Omitted when zero so token-based providers leave the column
+	// NULL server-side. See agent.TokenUsage.CreditsMicros.
+	CreditsMicros int64 `json:"credits_micros,omitempty"`
+	QuotaRefused  bool  `json:"quota_refused,omitempty"`
 }
 
 // TaskResult is the outcome of executing a task.

@@ -406,12 +406,23 @@ type TokenUsage struct {
 	// a turn — so the stored token counts cannot say which tier any single
 	// request hit. The provider's own figure already has that priced in.
 	CostUSDTicks int64
+	// CreditsMicros is the provider's own charge in millionths of its credit
+	// unit (1 credit = CreditsMicrosPerCredit). Zero means "not reported" —
+	// used by credit-billed runtimes such as Qoder CLI (`qoder` / `qoderclicn`)
+	// whose ACP prompt response reports `_meta.quota` credits with zero token
+	// counters. Credits have no USD exchange rate and stay separate from
+	// CostUSDTicks.
+	CreditsMicros int64
 }
 
 // CostUSDTicksPerUSD is the scale of the provider-reported cost unit: xAI
 // reports whole ticks of 1e-10 USD, which keeps sub-cent turn costs exact in
 // int64 all the way to the database instead of drifting through float64.
 const CostUSDTicksPerUSD = 10_000_000_000
+
+// CreditsMicrosPerCredit is the scale of provider-reported credit charges:
+// millionths of a credit (1e-6), matching task_usage.credits_micros.
+const CreditsMicrosPerCredit = 1_000_000
 
 // Result is the final outcome after an agent session completes.
 type Result struct {
