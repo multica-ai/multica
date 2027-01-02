@@ -29,7 +29,7 @@ func taskMessageCount(t *testing.T, taskID string) int {
 func finishTask(t *testing.T, taskID string) {
 	t.Helper()
 	dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now(),
-		result = '{"output":"final answer with a secret","comment":"reply-comment","process_cleanup_capability":"v1"}'::jsonb
+		result = '{"output":"final answer with a secret","pending_issue_reply":{"content":"private draft"},"pending_issue_replies":[{"content":"another"}],"comment":"reply-comment","process_cleanup_capability":"v1"}'::jsonb
 		WHERE id = $1`, taskID)
 }
 
@@ -63,6 +63,11 @@ func TestPurgeTaskTranscript_AdminClearsFinishedRun(t *testing.T) {
 	}
 	if _, ok := result["output"]; ok {
 		t.Error("final output survived the purge")
+	}
+	for _, field := range []string{"pending_issue_reply", "pending_issue_replies"} {
+		if _, ok := result[field]; ok {
+			t.Errorf("%s survived the purge", field)
+		}
 	}
 	if result["comment"] != "reply-comment" || result["process_cleanup_capability"] != "v1" {
 		t.Errorf("purge dropped result fields other paths read: %v", result)

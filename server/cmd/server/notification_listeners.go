@@ -11,6 +11,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/handler"
 	"github.com/multica-ai/multica/server/internal/inbox"
 	"github.com/multica-ai/multica/server/internal/issuestatus"
+	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -1223,7 +1224,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		// The comment payload can come as handler.CommentResponse from the
 		// HTTP handler, or as map[string]any from the agent comment path in
 		// task.go. Handle both.
-		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID string
+		var issueID, commentID, commentContent, authorType, authorID, commentType, sourceTaskID, actorSource string
 		var parentID, answeredQuestionID string
 		var isQuestion bool
 		switch c := payload["comment"].(type) {
@@ -1256,6 +1257,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 			authorType, _ = c["author_type"].(string)
 			authorID, _ = c["author_id"].(string)
 			commentType, _ = c["type"].(string)
+			actorSource, _ = c["actor_source"].(string)
 			switch st := c["source_task_id"].(type) {
 			case string:
 				sourceTaskID = st
@@ -1300,6 +1302,7 @@ func registerNotificationListeners(bus *events.Bus, pool *pgxpool.Pool) {
 		}
 		if authorType == "agent" {
 			notice.sourceTaskID = sourceTaskID
+			notice.reserved = actorSource == service.RecoveredReplySource
 		}
 
 		// An agent question (MUL-7067) goes to the people it is for as an

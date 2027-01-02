@@ -241,6 +241,10 @@ func taskMulticaEnvironment(task Task, provider, agentName, token, configRoot, w
 	if bundle := os.Getenv(httptransport.CABundleEnv); bundle != "" {
 		env[httptransport.CABundleEnv] = bundle
 	}
+	if task.ReplyRecoverySupported && task.IssueID != "" {
+		env["MULTICA_TASK_ISSUE_ID"] = task.IssueID
+		env["MULTICA_TASK_ISSUE_IDENTIFIER"] = task.IssueIdentifier
+	}
 	if task.QuickCreatePrompt != "" {
 		assigneeType, assigneeID := "agent", task.AgentID
 		if task.SquadID != "" {
@@ -312,6 +316,8 @@ const (
 // reportTerminalTask gives the durable outbox one insertion point without
 // revisiting every task exit when it is added.
 type terminalTaskReport struct {
+	pendingIssueReplies []protocol.PendingIssueReply
+
 	kind           terminalTaskReportKind
 	taskID         string
 	output         string
@@ -7116,6 +7122,19 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		result.ProcessCleanupCheck = d.processCleanups.arm(task, cleanupEvidence, taskLog)
 	}
 
+	// A pending reply can be the only copy of the agent's work. The same
+	// outage can stall usage and status requests, so queue it before either.
+	var queued *terminalDelivery
+	if err == nil && result.Status == "completed" && len(result.pendingIssueReplies) > 0 {
+		var prepareErr error
+		queued, prepareErr = d.prepareTerminalDelivery(completedTaskReport(task.ID, result))
+		if prepareErr != nil {
+			taskLog.Warn("prepare pending reply delivery failed", "error", prepareErr)
+		} else {
+			defer queued.release()
+		}
+	}
+
 	// Shutdown cancels ctx before the runner returns. Keep the final usage,
 	// server-cancellation check and acknowledgement deliverable during cleanup.
 	finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), terminalTaskReportTimeout)
@@ -7130,6 +7149,17 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		if usageErr := d.client.ReportTaskUsage(finalCtx, task.ID, result.Usage); usageErr != nil {
 			taskLog.Warn("report task usage failed", "error", usageErr)
 		}
+	}
+
+	acknowledgeCancellation := func(runErr error) {
+		ack := taskCancelAcknowledgement(result, runErr, provider)
+		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
+			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
+		}
+		if err := d.acknowledgeTerminalDelivery(queued); err != nil {
+			taskLog.Warn("discard cancelled reply failed", "error", err)
+		}
+		terminalSummaryPhase = "cancelled"
 	}
 
 	// Check if we were cancelled by the polling goroutine.
@@ -7150,11 +7180,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// RetiredSessionID rides along too: a resumed session the run never
 		// got a single message out of must not stay this issue's resume
 		// pointer (MUL-8188).
-		ack := taskCancelAcknowledgement(result, err, provider)
-		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, ack); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-		}
-		terminalSummaryPhase = "cancelled"
+		acknowledgeCancellation(err)
 		return
 	default:
 	}
@@ -7201,10 +7227,7 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		// completed/failed rows the complete/fail callback is the
 		// authoritative channel and a stale run's late ack must not touch
 		// them.
-		if ackErr := d.client.AckTaskCancelled(finalCtx, task.ID, taskCancelAcknowledgement(result, nil, provider)); ackErr != nil {
-			taskLog.Warn("cancel ack failed; server sweeper will finalize", "error", ackErr)
-		}
-		terminalSummaryPhase = "cancelled"
+		acknowledgeCancellation(nil)
 		return
 	}
 
@@ -7223,7 +7246,14 @@ func (d *Daemon) handleTaskWithPendingEnvMark(ctx context.Context, task Task, sl
 		terminalSummaryPhase = "cancelled"
 	}
 
-	d.reportTaskResult(ctx, task.ID, result, taskLog)
+	if queued != nil {
+		taskLog.Info("task completed", "status", result.Status)
+		if sendErr := d.deliverTerminalTask(ctx, queued); sendErr != nil {
+			taskLog.Error("complete task callback not acknowledged", "persisted", queued.persisted, "error", sendErr)
+		}
+	} else {
+		d.reportTaskResult(ctx, task.ID, result, taskLog)
+	}
 
 	// Write GC metadata after the task finishes so the periodic GC loop
 	// can look up the parent record (issue / chat session / autopilot run /
@@ -7657,6 +7687,21 @@ func (d *Daemon) acquireLocalDirectoryLockIfNeeded(ctx context.Context, task Tas
 	return release, ""
 }
 
+func completedTaskReport(taskID string, result TaskResult) terminalTaskReport {
+	return terminalTaskReport{
+		kind:                  terminalTaskReportComplete,
+		taskID:                taskID,
+		output:                result.Comment,
+		pendingIssueReplies:   result.pendingIssueReplies,
+		branchName:            result.BranchName,
+		sessionID:             result.SessionID,
+		workDir:               result.WorkDir,
+		durableWorkDir:        result.DurableWorkDir,
+		sessionRolloutMissing: result.SessionRolloutMissing,
+		retiredSessionID:      result.RetiredSessionID,
+	}
+}
+
 // reportTaskResult writes the final task disposition back to the server.
 //
 // Fail closed: only an explicit "completed" status is reported as success.
@@ -7671,17 +7716,7 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 	switch result.Status {
 	case "completed":
 		taskLog.Info("task completed", "status", result.Status)
-		err := d.reportTerminalTask(ctx, terminalTaskReport{
-			kind:                  terminalTaskReportComplete,
-			taskID:                taskID,
-			output:                result.Comment,
-			branchName:            result.BranchName,
-			sessionID:             result.SessionID,
-			workDir:               result.WorkDir,
-			durableWorkDir:        result.DurableWorkDir,
-			sessionRolloutMissing: result.SessionRolloutMissing,
-			retiredSessionID:      result.RetiredSessionID,
-		})
+		err := d.reportTerminalTask(ctx, completedTaskReport(taskID, result))
 		if err == nil {
 			return
 		}
@@ -7733,26 +7768,22 @@ func (d *Daemon) reportTaskResult(ctx context.Context, taskID string, result Tas
 	}
 }
 
-// reportTerminalTask is the only path that sends complete/fail callbacks. It
-// attempts to persist the exact report before the first network request and
-// removes a persisted copy only after a successful response. A crash after the
-// server commit but before local acknowledgement merely replays the same
-// idempotent terminal request. If persistence itself fails, the direct request
-// still runs so a healthy server is not held hostage by the local disk.
-//
-// It deliberately preserves context values while discarding cancellation and
-// parent deadlines: daemon shutdown cancels the root context before pollLoop's
-// 30-second drain, but terminal callbacks must still use that remaining window.
-// The explicit timeout keeps this detached work bounded during normal runs.
-func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTaskReport) error {
+type terminalDelivery struct {
+	report    terminalTaskReport
+	persisted bool
+	release   func()
+}
+
+// prepareTerminalDelivery holds off background replay while the foreground
+// sender persists the callback and checks whether the task was cancelled.
+func (d *Daemon) prepareTerminalDelivery(report terminalTaskReport) (*terminalDelivery, error) {
 	if _, err := persistedTerminalReport(report, time.Now()); err != nil {
-		return err
+		return nil, err
 	}
 	release, ok := d.beginTerminalReportDelivery(report.taskID)
 	if !ok {
-		return fmt.Errorf("terminal task report for %s is already being delivered", report.taskID)
+		return nil, fmt.Errorf("terminal task report for %s is already being delivered", report.taskID)
 	}
-	defer release()
 
 	persisted := false
 	if d.terminalReports != nil {
@@ -7770,6 +7801,31 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 	}
 
+	return &terminalDelivery{report: report, persisted: persisted, release: release}, nil
+}
+
+// reportTerminalTask prepares and sends a terminal callback. It
+// attempts to persist the exact report before the first network request and
+// removes a persisted copy only after a successful response. A crash after the
+// server commit but before local acknowledgement merely replays the same
+// idempotent terminal request. If persistence itself fails, the direct request
+// still runs so a healthy server is not held hostage by the local disk.
+//
+// It deliberately preserves context values while discarding cancellation and
+// parent deadlines: daemon shutdown cancels the root context before pollLoop's
+// 30-second drain, but terminal callbacks must still use that remaining window.
+// The explicit timeout keeps this detached work bounded during normal runs.
+func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTaskReport) error {
+	delivery, err := d.prepareTerminalDelivery(report)
+	if err != nil {
+		return err
+	}
+	defer delivery.release()
+	return d.deliverTerminalTask(parentCtx, delivery)
+}
+
+func (d *Daemon) deliverTerminalTask(parentCtx context.Context, delivery *terminalDelivery) error {
+	report, persisted := delivery.report, delivery.persisted
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parentCtx), terminalTaskReportTimeout)
 	defer cancel()
 	err := d.sendTerminalTaskReport(ctx, report, defaultTerminalRetrySchedule)
@@ -7784,9 +7840,16 @@ func (d *Daemon) reportTerminalTask(parentCtx context.Context, report terminalTa
 		}
 		return err
 	}
-	if !persisted {
+	return d.acknowledgeTerminalDelivery(delivery)
+}
+
+// Either a successful callback or a server-side cancellation settles the
+// prepared report. Hold the delivery lease until the file has been removed.
+func (d *Daemon) acknowledgeTerminalDelivery(delivery *terminalDelivery) error {
+	if delivery == nil || !delivery.persisted {
 		return nil
 	}
+	report := delivery.report
 	item := pendingTerminalTaskReport{fileName: terminalReportFileName(report.taskID), report: report}
 	if err := d.terminalReports.acknowledge(item); err != nil {
 		d.signalTerminalReportReplay()
@@ -7826,7 +7889,7 @@ func (d *Daemon) sendTerminalTaskReport(ctx context.Context, report terminalTask
 	}
 	switch report.kind {
 	case terminalTaskReportComplete:
-		return d.client.completeTaskWithRetrySchedule(ctx, report.taskID, report.output, report.branchName, report.sessionID, report.workDir, report.sessionRolloutMissing, report.retiredSessionID, report.durableWorkDir, schedule)
+		return d.client.completeTaskWithRetrySchedule(ctx, report, schedule)
 	case terminalTaskReportFail:
 		return d.client.failTaskWithRetrySchedule(ctx, report, schedule)
 	default:
@@ -11493,6 +11556,10 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// fields or ambient process environment. Register only for the provider
 	// execution window and always remove the credential afterwards.
 	d.registerActiveRepoCheckoutTask(agentToken, activeRepoCheckoutTask{
+		ReplyRecoverySupported: task.ReplyRecoverySupported,
+		TriggerCommentID:       task.TriggerCommentID,
+		CoalescedCommentIDs:    task.CoalescedCommentIDs,
+
 		WorkspaceID:          task.WorkspaceID,
 		TaskID:               task.ID,
 		IssueID:              task.IssueID,
@@ -11515,7 +11582,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		AppsGatewayToken:     task.AppsGatewayToken,
 		TaskCtx:              ctx,
 	})
-	defer d.clearActiveRepoCheckoutTask(agentToken)
+	defer func() { taskResult.pendingIssueReplies = d.clearActiveRepoCheckoutTask(agentToken) }()
 	defer d.environments.trackTask(env.RootDir, localenv.Task{
 		TaskID: task.ID, IssueID: task.IssueID, WorkspaceID: task.WorkspaceID,
 	})()

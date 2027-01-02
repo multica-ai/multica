@@ -70,8 +70,13 @@ done
 // contractStreamScript fakes a CLI that streams JSON lines: opening is what it
 // prints once the turn is in flight.
 func contractStreamScript(opening string) string {
+	return contractStreamScriptWithHandshake("", opening)
+}
+
+func contractStreamScriptWithHandshake(handshake, opening string) string {
 	return "#!/bin/sh\n" +
 		`if [ "$1" = "--version" ]; then echo "9999.9.9"; exit 0; fi` + "\n" +
+		handshake +
 		`if [ "$FAKE_MODE" = setup-failure ]; then echo "startup failed" >&2; exit 1; fi` + "\n" +
 		opening + "\n" +
 		`if [ "$FAKE_MODE" = crash ]; then exit 1; fi` + "\nexec sleep 60\n"
@@ -148,8 +153,11 @@ func sessionReportContracts() map[string]sessionReportContract {
 		},
 		"antigravity": {script: contractStreamLine(`{"event":"init","conversation_id":"%s","init":{}}`)},
 		"dsh": {
-			script: contractStreamScript(`printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
-printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"`),
+			// Even on setup failure, wait for execute before exiting. Otherwise
+			// the backend can hit a broken pipe before it starts reading events.
+			script: contractStreamScriptWithHandshake(`printf '{"v":1,"type":"ready","runtime":"dsh","plugin_version":"test","capabilities":{}}\n'
+IFS= read -r execute || exit 1
+`, `printf '{"v":1,"type":"session","request_id":"task-1","session_id":"%s"}\n' "$FAKE_SESSION"`),
 			cfg: Config{TaskID: "task-1"},
 		},
 		"copilot": {

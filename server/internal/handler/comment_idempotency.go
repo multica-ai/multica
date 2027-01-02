@@ -3,8 +3,6 @@ package handler
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
@@ -66,12 +65,6 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 		writeError(w, http.StatusBadRequest, "Idempotency-Key is too long")
 		return nil, false
 	}
-	payload, _ := json.Marshal(struct {
-		IssueID  string `json:"issue_id"`
-		ParentID string `json:"parent_id"`
-		Type     string `json:"type"`
-	}{uuidToString(issue.ID), uuidToString(parentID), commentType})
-	sum := sha256.Sum256(payload)
 	return &commentIdempotency{
 		key: db.GetCommentIdempotencyReceiptParams{
 			WorkspaceID:    issue.WorkspaceID,
@@ -80,7 +73,7 @@ func commentIdempotencyFromRequest(w http.ResponseWriter, r *http.Request, issue
 			IdempotencyKey: key,
 		},
 		issueID:       issue.ID,
-		fingerprint:   sum[:],
+		fingerprint:   service.CommentTargetFingerprint(issue.ID, parentID, commentType),
 		issueRevision: issue.Revision,
 	}, true
 }
@@ -130,7 +123,27 @@ func (h *Handler) replayIdempotentComment(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusUnprocessableEntity, "Idempotency-Key was already used for a comment on a different issue, thread or type")
 		return true
 	}
-	comment, err := h.Queries.GetComment(r.Context(), receipt.CommentID)
+	lookup := db.GetCommentInWorkspaceParams{WorkspaceID: c.key.WorkspaceID, ID: receipt.CommentID}
+	comment, err := h.Queries.GetCommentInWorkspace(r.Context(), lookup)
+	if errors.Is(err, pgx.ErrNoRows) && c.key.ActorType == "agent" {
+		// A terminal callback can have reserved the exact reply, but not
+		// yet posted it. Its receipt prevents a second writer in this gap.
+		owed, checkErr := h.Queries.IsTaskCommentPending(r.Context(), db.IsTaskCommentPendingParams{
+			WorkspaceID: c.key.WorkspaceID, IssueID: c.issueID, CommentID: receipt.CommentID,
+		})
+		if checkErr != nil {
+			writeError(w, http.StatusInternalServerError, "failed to check pending comment")
+			return true
+		}
+		if owed {
+			writeError(w, http.StatusConflict, "a request with this Idempotency-Key is still being processed; retry")
+			return true
+		}
+		// Posting and notification can both finish between the missing
+		// comment read and the reservation check. Confirm a real deletion
+		// before telling the caller the comment is gone.
+		comment, err = h.Queries.GetCommentInWorkspace(r.Context(), lookup)
+	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		slog.Warn("load idempotent comment failed", append(logger.RequestAttrs(r), "error", err, "comment_id", uuidToString(receipt.CommentID))...)
 		writeError(w, http.StatusInternalServerError, "failed to create comment")

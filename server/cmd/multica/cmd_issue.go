@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,6 +31,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/fieldlimit"
 	"github.com/multica-ai/multica/server/internal/replyaction"
 	"github.com/multica-ai/multica/server/internal/util"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 // resolveTextFlag picks between a `--<name>` inline value, a `--<name>-stdin`
@@ -886,6 +888,7 @@ func init() {
 	issueCommentAddCmd.Flags().StringArray("action", nil, "Attach a one-click built-in issue action below the comment (repeatable, up to 3; agent runs only). Formats: status=<key>, duplicate=<issue-id>, assign=<name|id|none>, priority=<urgent|high|medium|low|none>, resolve")
 	issueCommentAddCmd.Flags().StringSlice("steer", nil, "Run ID (full UUID or short prefix) whose in-progress turn should receive this comment instead of a follow-up run (repeatable)")
 	issueCommentAddCmd.Flags().Bool("steer-active", false, "Add this comment to the running turn of every agent on this issue you may steer, and of any other recipient that is running")
+	issueCommentAddCmd.Flags().Bool("replace-pending", false, "Replace earlier unconfirmed plain replies to this parent in the current agent run")
 	issueCommentAddCmd.Flags().String("idempotency-key", "", "Key that makes resending this comment safe: a retry with the same key returns the comment already posted instead of posting it again. Inside an agent run the CLI derives one from the run, issue, parent, content and attachments")
 	issueCommentAddCmd.Flags().String("output", "json", "Output format: table or json")
 
@@ -3292,9 +3295,20 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	issueRef, err := resolveIssueRef(ctx, client, args[0])
-	if err != nil {
-		return fmt.Errorf("resolve issue: %w", err)
+	// The claim already resolved the issue this task is answering. An
+	// extra GET for its short identifier would fail before a partitioned
+	// CLI could even derive the key for its pending reply.
+	target := strings.TrimSpace(args[0])
+	taskIssueID := os.Getenv("MULTICA_TASK_ISSUE_ID")
+	identifier := os.Getenv("MULTICA_TASK_ISSUE_IDENTIFIER")
+	var issueRef resolvedID
+	if client.TaskID != "" && target != "" && strings.EqualFold(target, identifier) && uuidRegexp.MatchString(taskIssueID) {
+		issueRef = resolvedID{ID: taskIssueID, Display: identifier}
+	} else {
+		issueRef, err = resolveIssueRef(ctx, client, target)
+		if err != nil {
+			return fmt.Errorf("resolve issue: %w", err)
+		}
 	}
 	issueID := issueRef.ID
 
@@ -3322,9 +3336,11 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	parentID, _ := cmd.Flags().GetString("parent")
 	idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
-	if idempotencyKey == "" && client.TaskID != "" {
+	derivedKey := idempotencyKey == "" && client.TaskID != ""
+	if derivedKey {
 		idempotencyKey = deriveCommentIdempotencyKey(client.TaskID, issueID, parentID, content, steerInputs, steerActive, pending, replyActions)
 	}
+	recoverable := derivedKey && len(pending) == 0 && len(steerInputs) == 0 && !steerActive && len(replyActions) == 0
 	if idempotencyKey != "" && len(pending) > 0 {
 		// Ask before uploading: on a rerun whose comment already landed, the
 		// POST would replay and the fresh uploads would be bound to nothing.
@@ -3332,6 +3348,7 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 		// without this route, a network error) falls through to the keyed
 		// POST, which is still safe.
 		if saved, ok := lookupIdempotentComment(ctx, client, issueID, parentID, idempotencyKey); ok {
+			confirmIssueReplyReplacement(cmd, client, issueID, parentID, "")
 			return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, saved, true)
 		}
 	}
@@ -3370,16 +3387,103 @@ func runIssueCommentAdd(cmd *cobra.Command, args []string) error {
 	var result map[string]any
 	respHeaders, err := client.PostJSONWithHeaders(ctx, "/api/issues/"+issueID+"/comments", body, headers, &result)
 	if err != nil {
-		if idempotencyKey != "" && commentAddDeliveryUncertain(err) {
+		uncertain := commentAddDeliveryUncertain(err)
+		if idempotencyKey != "" && uncertain {
 			// Without this line an agent only sees the generic transport
 			// error, checks the thread, and gives up when that check times
 			// out too: the comment is lost although resending was safe
 			// (GH #8221).
 			fmt.Fprintln(os.Stderr, commentAddRerunSafeHint(cmd))
 		}
+		// DNS and connection failures can prevent even the first attempt
+		// from reaching the server. Recover those too, without suggesting
+		// they were saved. Never replay a rejection or a certificate error.
+		var networkErr *cli.NetworkError
+		retryable := uncertain || (errors.As(err, &networkErr) && networkErr.Kind.IsNetwork() && networkErr.Kind != cli.KindNetworkTLS)
+		if retryable && recoverable {
+			replace, _ := cmd.Flags().GetBool("replace-pending")
+			if updatePendingIssueReply(client, protocol.PendingIssueReply{
+				IssueID: issueID, ParentID: parentID, Content: content, IdempotencyKey: idempotencyKey,
+			}, replace) {
+				fmt.Fprintln(os.Stderr, "The daemon accepted this reply for recovery if the run completes. Delivery is still unconfirmed. To replace earlier drafts in this thread, send your revision with --replace-pending.")
+			}
+		}
 		return fmt.Errorf("add comment: %w", err)
 	}
-	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, respHeaders.Get("Idempotent-Replayed") == "true")
+	replayed := respHeaders.Get("Idempotent-Replayed") == "true"
+	var keepKey string
+	if recoverable && replayed {
+		// A replay proves the comment committed, but the original replica
+		// could have stopped before dispatching its handoff.
+		keepKey = idempotencyKey
+	}
+	confirmIssueReplyReplacement(cmd, client, issueID, parentID, keepKey)
+	return finishIssueCommentAdd(cmd, issueRef.Display, steerTargets, result, replayed)
+}
+
+func confirmIssueReplyReplacement(cmd *cobra.Command, client *cli.APIClient, issueID, parentID, keepKey string) {
+	if replace, _ := cmd.Flags().GetBool("replace-pending"); replace {
+		updatePendingIssueReply(client, protocol.PendingIssueReply{IssueID: issueID, ParentID: parentID, IdempotencyKey: keepKey}, true)
+	}
+}
+
+// updatePendingIssueReply sends a draft, or confirms a post with no body.
+// The failed API call may already have exhausted its deadline. A daemon that
+// predates this route leaves the original CLI error and safe retry unchanged.
+func updatePendingIssueReply(client *cli.APIClient, reply protocol.PendingIssueReply, replace bool) bool {
+	port, err := strconv.ParseUint(os.Getenv("MULTICA_DAEMON_PORT"), 10, 16)
+	if err != nil || port == 0 || client.TaskID == "" || !strings.HasPrefix(client.Token, cli.TaskTokenPrefix) ||
+		reply.IssueID != os.Getenv("MULTICA_TASK_ISSUE_ID") {
+		return false
+	}
+	// Match the claim's canonical UUID even if --parent used another
+	// spelling. Keep the key derived from the original POST unchanged.
+	if reply.ParentID != "" {
+		parent, err := util.ParseUUID(reply.ParentID)
+		if err != nil {
+			return false
+		}
+		reply.ParentID = util.UUIDToString(parent)
+	}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/tasks/%s/pending-issue-reply", port, url.PathEscape(client.TaskID))
+	body, err := json.Marshal(protocol.PendingIssueReplyUpdate{PendingIssueReply: reply, ReplacePending: replace})
+	if err != nil {
+		return false
+	}
+	local := http.Client{
+		Timeout:       time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	for range 2 {
+		req, err := http.NewRequest(http.MethodPut, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return false
+		}
+		req.Header.Set("Authorization", "Bearer "+client.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := local.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusTooManyRequests {
+				fmt.Fprintln(os.Stderr, "The daemon's pending reply queue is full. This reply needs a manual retry.")
+				return false
+			}
+			if resp.StatusCode == http.StatusNoContent {
+				return true
+			}
+			if resp.StatusCode < 500 {
+				break
+			}
+		}
+		if reply.Content != "" {
+			return false // The failed POST keeps its normal retry hint.
+		}
+		// A lost confirmation can leave an older draft pending.
+	}
+	if reply.Content == "" {
+		fmt.Fprintln(os.Stderr, "Comment saved. The daemon could not confirm the replacement. Rerun this command to retire the earlier draft.")
+	}
+	return false
 }
 
 // uploadCommentAttachments uploads the files a new comment carries and points
@@ -3506,7 +3610,7 @@ func deriveCommentIdempotencyKey(taskID, issueID, parentID, content string, stee
 		ReplyActions []replyaction.Action `json:"reply_actions,omitempty"`
 	}{taskID, issueID, parentID, content, steerSorted, steerActive, attachmentKeyInputs(attachments), actions})
 	sum := sha256.Sum256(payload)
-	return "cli-task-v1:" + hex.EncodeToString(sum[:])
+	return protocol.TaskCommentKeyPrefix + hex.EncodeToString(sum[:])
 }
 
 func runIssueCommentUpdate(cmd *cobra.Command, args []string) error {

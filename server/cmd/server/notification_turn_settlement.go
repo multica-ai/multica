@@ -102,6 +102,7 @@ type commentNotice struct {
 	commentID, content               string
 	mentions                         []mention
 	sourceTaskID                     string // The agent run that wrote it, if any.
+	reserved                         bool   // A sweep can also announce this reply.
 	isQuestion                       bool
 	questionRecipients               []string
 	notified                         map[string]bool // Has it as a question.
@@ -179,30 +180,41 @@ func finalReplyIsResult(ctx context.Context, q *db.Queries, reply db.Comment) (b
 // settlement running meanwhile sees either none of the comment or all of it, and
 // never tells someone a second time.
 //
-// A run's final reply can be handled twice: by the server that wrote it, and by
+// A final reply or recovered CLI post can be handled twice: by its writer and by
 // the sweep when that server seems to have stopped. The reservation it clears
 // here decides, so the second one tells nobody.
 func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, bus *events.Bus, n commentNotice) {
-	issueUUID, taskUUID, commentUUID := optionalUUID(n.issueID), optionalUUID(n.sourceTaskID), optionalUUID(n.commentID)
-	if !issueUUID.Valid || !taskUUID.Valid || !commentUUID.Valid {
+	workspaceUUID, err := util.ParseUUID(n.event.WorkspaceID)
+	if err != nil {
+		return
+	}
+	issueUUID, issueErr := util.ParseUUID(n.issueID)
+	taskUUID, taskErr := util.ParseUUID(n.sourceTaskID)
+	commentUUID, commentErr := util.ParseUUID(n.commentID)
+	if issueErr != nil || taskErr != nil || commentErr != nil {
 		n.deliver(ctx, queries, bus)
 		return
 	}
 	isFinalReply := commentUUID == service.FinalReplyID(taskUUID)
+	reserved := isFinalReply || n.reserved
 	var announcements inbox.Deferred
 	record := func(q *db.Queries, notify bool) error {
 		if _, err := q.LockIssueForReports(ctx, issueUUID); err != nil {
 			return err
 		}
-		if isFinalReply {
-			owed, err := q.IsReplyOwed(ctx, db.IsReplyOwedParams{IssueID: issueUUID, CommentID: commentUUID})
+		// Recovered posts use their own IDs. Only the reservation decides
+		// who can notify, even if the sweep read its list before the POST.
+		if reserved {
+			owed, err := q.IsReplyOwed(ctx, db.IsReplyOwedParams{WorkspaceID: workspaceUUID, IssueID: issueUUID, CommentID: commentUUID})
 			if err != nil || !owed {
 				return err
 			}
 		}
-		comment, err := q.GetComment(ctx, commentUUID)
+		comment, err := q.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{
+			ID: commentUUID, WorkspaceID: workspaceUUID,
+		})
 		if errors.Is(err, pgx.ErrNoRows) || comment.DeletedAt.Valid {
-			return q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: issueUUID, CommentID: commentUUID})
+			return q.DeletePendingReport(ctx, db.DeletePendingReportParams{WorkspaceID: workspaceUUID, IssueID: issueUUID, CommentID: commentUUID})
 		}
 		if err != nil {
 			return err
@@ -213,7 +225,7 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 				return err
 			}
 		}
-		if err := recordReport(ctx, q, comment, mayBeReport); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err := recordReport(ctx, q, comment, mayBeReport); err != nil {
 			return err
 		}
 		if notify {
@@ -221,7 +233,7 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 		}
 		return nil
 	}
-	err := service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error { return record(q, true) })
+	err = service.WithIssueNotifyLock(ctx, pool, queries, issueUUID, func(q *db.Queries) error { return record(q, true) })
 	if err == nil {
 		announcements.Flush(bus)
 		return
@@ -229,7 +241,7 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 	if errors.Is(err, pgx.ErrNoRows) {
 		return // The issue is gone.
 	}
-	if isFinalReply {
+	if reserved {
 		// The sweep still has the reservation. Notifying in steps could leave it
 		// half done, to be repeated.
 		slog.Warn("request report: track final reply failed; the issue notify sweep tries again",
@@ -248,7 +260,13 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 }
 
 func recordReport(ctx context.Context, q *db.Queries, comment db.Comment, mayBeReport bool) error {
+	key := db.DeletePendingReportParams{WorkspaceID: comment.WorkspaceID, IssueID: comment.IssueID, CommentID: comment.ID}
 	request, err := q.GetTaskRequest(ctx, comment.SourceTaskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Runs may be collected independently of their comments. Consume
+		// the reservation with the live notices: no request can settle it.
+		return q.DeletePendingReport(ctx, key)
+	}
 	if err != nil {
 		return err
 	}
@@ -259,7 +277,7 @@ func recordReport(ctx context.Context, q *db.Queries, comment db.Comment, mayBeR
 	}
 	if !mayBeReport {
 		// It may have been reserved as a run's final reply.
-		return q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: comment.IssueID, CommentID: comment.ID})
+		return q.DeletePendingReport(ctx, key)
 	}
 	return q.InsertPendingReport(ctx, db.InsertPendingReportParams{
 		IssueID: comment.IssueID, CommentID: comment.ID, WorkspaceID: comment.WorkspaceID,
@@ -392,7 +410,7 @@ func settleReports(
 				return err
 			}
 			drop := err != nil || comment.DeletedAt.Valid || progress == service.RequestAborted
-			if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: issueID, CommentID: report.CommentID}); err != nil {
+			if err := q.DeletePendingReport(ctx, db.DeletePendingReportParams{WorkspaceID: report.WorkspaceID, IssueID: issueID, CommentID: report.CommentID}); err != nil {
 				return err
 			}
 			if drop {

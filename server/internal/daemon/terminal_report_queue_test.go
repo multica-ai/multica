@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -43,7 +44,7 @@ func TestTerminalReportStoreRoundTripAndPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list terminal reports: %v", err)
 	}
-	if len(items) != 1 || items[0].report != report {
+	if len(items) != 1 || !reflect.DeepEqual(items[0].report, report) {
 		t.Fatalf("round trip = %+v, want %+v", items, report)
 	}
 
@@ -116,7 +117,7 @@ func TestTerminalReportStoreRecoversFlushedTempFileAfterCrash(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recover interrupted report: %v", err)
 	}
-	if len(items) != 1 || items[0].report != report {
+	if len(items) != 1 || !reflect.DeepEqual(items[0].report, report) {
 		t.Fatalf("recovered reports = %+v, want %+v", items, report)
 	}
 	if _, err := os.Stat(tempName); !errors.Is(err, os.ErrNotExist) {
@@ -233,7 +234,7 @@ func TestTerminalReportReplaysAfterDaemonRestart(t *testing.T) {
 	if pending != 0 || delivered != 1 {
 		t.Fatalf("restart replay pending=%d delivered=%d, want 0/1", pending, delivered)
 	}
-	if replayed != report {
+	if !reflect.DeepEqual(replayed, report) {
 		t.Fatalf("restart replay = %+v, want %+v", replayed, report)
 	}
 }
@@ -338,7 +339,7 @@ func TestTerminalReportPermanentRejectionQuarantinesOriginalAndStopsReplay(t *te
 	if err != nil {
 		t.Fatalf("validate failed terminal report: %v", err)
 	}
-	if got != report {
+	if !reflect.DeepEqual(got, report) {
 		t.Fatalf("quarantined payload = %+v, want original %+v", got, report)
 	}
 	if record.PermanentRejectionCount != terminalReportPermanentRejectionLimit || record.QuarantinedAt == nil {

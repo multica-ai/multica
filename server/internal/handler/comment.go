@@ -2352,6 +2352,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// no_action guards below, and autopilotDelegationAuthority's lineage
 	// verification (MUL-4857).
 	var sourceTaskID pgtype.UUID
+	var liveIssuePost bool
 	if authorType == "agent" {
 		if task, ok := taskFromRequestHeader(r, h.Queries); ok {
 			// Defense against resumed-session drift: when an agent posts from
@@ -2397,6 +2398,7 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			sourceTaskID = task.ID
+			liveIssuePost = task.Status == "running" && task.IssueID == issue.ID && task.AgentID == parseUUID(authorID)
 		}
 	}
 
@@ -2462,6 +2464,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		Question:           scanned.Question,
 		ReplyActions:       replyActionsJSON,
 	}
+	trackHandoff := liveIssuePost && idem != nil && (protocol.PendingIssueReply{IdempotencyKey: idem.key.IdempotencyKey}).HasTaskKey() &&
+		req.Type == "comment" && len(attachmentIDs) == 0 && len(questionJSON) == 0 && len(replyActionsJSON) == 0 && steer.empty()
 	var created db.CreateCommentRow
 	var err error
 	if len(attachmentIDs) > 0 {
@@ -2532,7 +2536,13 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 			if err := idem.claim(r.Context(), q, createParams.ID); err != nil {
 				return db.CreateCommentRow{}, err
 			}
-			return q.CreateComment(r.Context(), createParams)
+			row, err := q.CreateComment(r.Context(), createParams)
+			if err == nil && trackHandoff {
+				err = q.RecordTaskCommentHandoff(r.Context(), db.RecordTaskCommentHandoffParams{
+					WorkspaceID: issue.WorkspaceID, CommentID: row.ID,
+				})
+			}
+			return row, err
 		})
 	}
 	if errors.Is(err, errCommentIdempotencyClaimed) {
@@ -2562,6 +2572,14 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to create comment")
 		return
 	}
+	// The comment and receipt have committed. A disconnected task CLI can
+	// replay that receipt, but a replay never dispatches the handoff again.
+	// Finish routing even if the caller times out while waiting for the POST.
+	if trackHandoff {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), taskReplyDispatchTimeout)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	comment := created.Comment()
 	if commentSaved != nil {
 		commentSaved(r.Context(), comment)
@@ -2590,12 +2608,22 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// must keep the resolved root in sync.
 	h.TaskService.AutoUnresolveThreadOnReply(r.Context(), rootComment, uuidToString(issue.WorkspaceID), authorType, authorID, h.wakeupSourceTaskID(r))
 
-	originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
 	// The comment is already saved; a blocked mention must not fail the whole
 	// request. Surface the per-target outcomes so the client can show partial
 	// success instead of a silent no-op (MUL-4525 §2).
-	outcomes, unrouted := h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
-	resp.TriggerOutcomes = outcomes
+	// The write may have waited while the user cancelled the run.
+	var unrouted bool
+	if trackHandoff {
+		resp.TriggerOutcomes, unrouted, err = h.dispatchTaskComment(r.Context(), issue, comment, parentComment)
+		if err != nil {
+			slog.Warn("task comment handoff pending", "comment_id", uuidToString(comment.ID), "error", err)
+			writeError(w, http.StatusInternalServerError, "failed to confirm task comment handoff")
+			return
+		}
+	} else {
+		originatorUserID := h.invokeOriginatorFromRequest(r, authorType, authorID)
+		resp.TriggerOutcomes, unrouted = h.triggerTasksForComment(r.Context(), issue, comment, parentComment, authorType, authorID, originatorUserID, suppressAgentIDs, steer)
+	}
 	resp.NoAgentRoute = unrouted && h.commentMissedAgent(r.Context(), issue, parentComment, authorType, authorID)
 	if !steer.empty() {
 		applyCommentSupplements(&resp, h.listCommentSupplements(r.Context(), issue.WorkspaceID, []pgtype.UUID{comment.ID})[uuidToString(comment.ID)])
@@ -2647,20 +2675,39 @@ func isNoteComment(content string) bool {
 // steer names the running turns the author chose: a recipient whose chosen
 // turn is still running receives this comment there instead of a follow-up run.
 func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, comment db.Comment, parentComment *db.Comment, actorType, actorID, originatorUserID string, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool) {
+	source := commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}
+	outcomes, unrouted, _ := h.dispatchComment(ctx, issue, source, parentComment, suppressAgentIDs, steer)
+	return outcomes, unrouted
+}
+
+func (h *Handler) dispatchComment(ctx context.Context, issue db.Issue, source commentDeliverySource, parentComment *db.Comment, suppressAgentIDs []pgtype.UUID, steer commentSteerRequest) ([]CommentTriggerOutcome, bool, error) {
+	comment := source.Comment
+	actorType, actorID, originatorUserID := source.ActorType, source.ActorID, source.OriginatorUserID
 	if isNoteComment(comment.Content) {
-		return nil, false
+		return nil, false, nil
+	}
+	// Normal routing fails closed on lookup errors. For an unfinished
+	// handoff those errors must retain the marker and never pick a fallback.
+	reader := h
+	var reads *commentDeliveryReads
+	if source.PostRevision.Valid {
+		reader, reads = h.commentDeliveryReader()
 	}
 	handoffPlan := &squadHandoffPlan{}
-	triggers, targets := h.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
+	opts := commentTriggerComputeOptions{
 		ExcludeTriggerCommentID: comment.ID,
 		AuthoringTaskID:         comment.SourceTaskID,
 		OriginatorUserID:        originatorUserID,
 		handoffPlan:             handoffPlan,
-	})
+	}
+	triggers, targets := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, opts)
+	if reads != nil && reads.err != nil {
+		return nil, false, reads.err
+	}
 	triggers = filterSuppressedCommentAgentTriggers(triggers, suppressAgentIDs)
 	h.noteBlockedRuntimeTargets(ctx, issue, targets)
 	triggers, steered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, triggers, steer)
-	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, triggers)
+	enqueued := h.enqueueCommentAgentTriggers(ctx, issue, source, triggers)
 	for agentID, result := range steered {
 		enqueued[agentID] = result
 	}
@@ -2673,19 +2720,18 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	// mention is not tried again.
 	if commentMentionsAllRefused(targets, outcomes, enqueued) {
 		var fallback []commentAgentTrigger
-		for _, trigger := range h.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, commentTriggerComputeOptions{
-			ExcludeTriggerCommentID: comment.ID,
-			AuthoringTaskID:         comment.SourceTaskID,
-			OriginatorUserID:        originatorUserID,
-			handoffPlan:             handoffPlan,
-		}) {
+		candidates := reader.agentCommentFallbackTriggers(ctx, issue, comment.Content, parentComment, actorType, actorID, opts)
+		if reads != nil && reads.err != nil {
+			return outcomes, false, reads.err
+		}
+		for _, trigger := range candidates {
 			if _, tried := enqueued[uuidToString(trigger.Agent.ID)]; !tried {
 				fallback = append(fallback, trigger)
 			}
 		}
 		fallback = filterSuppressedCommentAgentTriggers(fallback, suppressAgentIDs)
 		fallback, fallbackSteered := h.steerCommentAgentTriggers(ctx, issue, comment, actorType, actorID, originatorUserID, fallback, steer)
-		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, commentDeliverySource{Comment: comment, ActorType: actorType, ActorID: actorID, OriginatorUserID: originatorUserID}, fallback) {
+		for agentID, result := range h.enqueueCommentAgentTriggers(ctx, issue, source, fallback) {
 			enqueued[agentID] = result
 		}
 		for agentID, result := range fallbackSteered {
@@ -2707,7 +2753,14 @@ func (h *Handler) triggerTasksForComment(ctx context.Context, issue db.Issue, co
 	noAgentRoute := comment.Type == "comment" && len(comment.Question) == 0 && !toPeople &&
 		!named && len(enqueued) == 0 && len(suppressAgentIDs) == 0 &&
 		len(handoffPlan.records) == 0 && !handoffPlan.guestToPerson
-	return outcomes, noAgentRoute
+	// Include implicit and fallback recipients, which have no public
+	// mention outcome. A failed admission still needs the handoff marker.
+	for _, delivery := range enqueued {
+		if delivery.admissionErr != nil {
+			return outcomes, noAgentRoute, delivery.admissionErr
+		}
+	}
+	return outcomes, noAgentRoute, nil
 }
 
 // commentMissedAgent reports whether an agent other than the author had a stake
@@ -2788,9 +2841,10 @@ func filterSuppressedCommentAgentTriggers(triggers []commentAgentTrigger, suppre
 // leader can be reported honestly as coalesced rather than as if its own leader
 // context ran.
 type commentEnqueueResult struct {
-	status      DispatchStatus
-	reason      DispatchReasonCode
-	execSquadID string
+	status       DispatchStatus
+	reason       DispatchReasonCode
+	execSquadID  string
+	admissionErr error
 }
 
 // enqueueCommentAgentTriggers enqueues each resolved trigger (already deduped by
@@ -2801,16 +2855,16 @@ type commentEnqueueResult struct {
 // was handled, no duplicate task); only a real enqueue failure is blocked.
 func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issue, source commentDeliverySource, triggers []commentAgentTrigger) map[string]commentEnqueueResult {
 	results := make(map[string]commentEnqueueResult, len(triggers))
-	record := func(trigger commentAgentTrigger, status DispatchStatus, reason DispatchReasonCode) {
+	record := func(trigger commentAgentTrigger, status DispatchStatus, reason DispatchReasonCode, err error) {
 		execSquadID := ""
 		if trigger.Squad != nil {
 			execSquadID = uuidToString(trigger.Squad.ID)
 		}
-		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID}
+		results[uuidToString(trigger.Agent.ID)] = commentEnqueueResult{status: status, reason: reason, execSquadID: execSquadID, admissionErr: err}
 	}
 	for _, trigger := range triggers {
-		status, reason := h.resolveCommentTriggerEnqueue(ctx, issue, trigger, source)
-		record(trigger, status, reason)
+		status, reason, err := h.resolveCommentTriggerEnqueue(ctx, issue, trigger, source)
+		record(trigger, status, reason, err)
 	}
 	return results
 }
@@ -2819,7 +2873,7 @@ func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issu
 // Producers and background replay share a claim for the same comment revision.
 // A queued task may merge input only at the same reviewed head; otherwise the
 // durable record retains responsibility until delivery or withdrawal.
-func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (DispatchStatus, DispatchReasonCode, error) {
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	comment := source.Comment
@@ -2833,12 +2887,12 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 	}
 	obligation, err := h.Queries.UpsertCommentDeliveryObligation(ctx, db.UpsertCommentDeliveryObligationParams{
 		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
-		SourceRevision: comment.Revision, SourceContent: comment.Content,
+		SourceRevision: comment.Revision, SourceContent: comment.Content, PostRevision: source.PostRevision,
 		ActorType: source.ActorType, ActorID: actorID, OriginatorUserID: originatorID, AuthoringTaskID: comment.SourceTaskID,
 	})
 	if err != nil {
 		slog.Error("persist comment input failed", "issue_id", uuidToString(issue.ID), "error", err)
-		return DispatchBlocked, ReasonInternalError
+		return DispatchBlocked, ReasonInternalError, err
 	}
 	obligation, err = h.Queries.TryClaimCommentDeliveryObligation(ctx, db.TryClaimCommentDeliveryObligationParams{
 		WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
@@ -2848,30 +2902,31 @@ func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Iss
 		if _, err := h.Queries.GetCommentDeliveryObligation(ctx, db.GetCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID,
 		}); err != nil {
-			return DispatchBlocked, ReasonInternalError
+			return DispatchBlocked, ReasonInternalError, err
 		}
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, nil
 	}
 	if err != nil {
-		return DispatchBlocked, ReasonInternalError
+		return DispatchBlocked, ReasonInternalError, err
 	}
 	defer h.releaseCommentDeliveryObligation(ctx, obligation)
 	coverage, err := h.commentDeliveryCoverage(ctx, obligation)
 	if err != nil {
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, nil
 	}
 	if coverage.Settled.Valid && coverage.Settled.Bool {
 		if err := h.Queries.DeleteCommentDeliveryObligation(ctx, db.DeleteCommentDeliveryObligationParams{
 			WorkspaceID: issue.WorkspaceID, CommentID: triggerCommentID, AgentID: trigger.Agent.ID, CommentRevision: obligation.CommentRevision,
 		}); err != nil {
-			return DispatchDeferred, ReasonDeferred
+			return DispatchDeferred, ReasonDeferred, nil
 		}
-		return DispatchCoalesced, ReasonCoalesced
+		return DispatchCoalesced, ReasonCoalesced, nil
 	}
 	if coverage.Planned {
-		return DispatchDeferred, ReasonDeferred
+		return DispatchDeferred, ReasonDeferred, nil
 	}
-	return h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+	status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+	return status, reason, nil
 }
 
 func (h *Handler) resolveCommentTriggerEnqueueNow(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation) (status DispatchStatus, reason DispatchReasonCode, retry bool) {
@@ -3546,7 +3601,7 @@ func commentMentionsAllRefused(targets []commentMentionTarget, outcomes []Commen
 		return false
 	}
 	for _, res := range enqueued {
-		if res.status != DispatchBlocked {
+		if res.admissionErr != nil || res.status != DispatchBlocked {
 			return false
 		}
 	}

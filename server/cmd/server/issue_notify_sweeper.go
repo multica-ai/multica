@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -26,6 +27,26 @@ const (
 // after it. The request then settles on that reply, never on the draft before it
 // (MUL-12028). It runs ahead of sweepPendingIssueNotifications in the same job.
 func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService) error {
+	// Leave the rest of this one-minute job for regular reports. The
+	// backoff outlasts this budget, so no draft is tried twice in a pass.
+	drafts, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	for range issueNotifySweepBatch {
+		draft, err := queries.ClaimUnreservedTaskCommentDraft(drafts)
+		if errors.Is(err, pgx.ErrNoRows) || drafts.Err() != nil {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		attempt, stop := context.WithTimeout(drafts, 5*time.Second)
+		err = tasks.RetryTaskCommentDraft(attempt, draft)
+		stop()
+		if err != nil {
+			slog.Warn("issue notify sweep: retry unreserved reply failed",
+				"issue_id", util.UUIDToString(draft.IssueID), "task_id", util.UUIDToString(draft.TaskID), "error", err)
+		}
+	}
 	overdue, err := queries.ListOverdueReplies(ctx, issueNotifySweepMaxRows)
 	if err != nil {
 		return err
@@ -46,7 +67,7 @@ func postOverdueReplies(ctx context.Context, pool *pgxpool.Pool, queries *db.Que
 // server that owes the reply may be going on by now. So each step decides on what
 // is there, and does nothing that has been done.
 func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, tasks *service.TaskService, owed db.IssuePendingReport) error {
-	reply, err := queries.GetComment(ctx, owed.CommentID)
+	reply, err := queries.GetCommentInWorkspace(ctx, db.GetCommentInWorkspaceParams{WorkspaceID: owed.WorkspaceID, ID: owed.CommentID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -55,7 +76,10 @@ func postOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Queri
 	}
 	if err == nil || owed.ReplyPosted {
 		// Somebody deleted it, or the issue with it.
-		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{IssueID: owed.IssueID, CommentID: owed.CommentID})
+		return queries.DeletePendingReport(ctx, db.DeletePendingReportParams{WorkspaceID: owed.WorkspaceID, IssueID: owed.IssueID, CommentID: owed.CommentID})
+	}
+	if handled, err := tasks.RetryPendingIssueReply(ctx, owed); handled || err != nil {
+		return err
 	}
 	// A server from before issue_pending_report posts the reply under an id of
 	// its own.
@@ -94,7 +118,7 @@ func announceOverdueReply(ctx context.Context, pool *pgxpool.Pool, queries *db.Q
 		event:   events.Event{Type: protocol.EventCommentCreated, WorkspaceID: workspaceID, ActorType: "agent", ActorID: authorID},
 		issueID: issueID, issueTitle: issue.Title, issueStatus: issue.Status,
 		commentID: util.UUIDToString(reply.ID), content: reply.Content, mentions: mentions,
-		sourceTaskID: util.UUIDToString(reply.SourceTaskID),
+		sourceTaskID: util.UUIDToString(reply.SourceTaskID), reserved: true,
 	})
 	subscribeCommentMentionedMembers(tasks.Bus, queries, workspaceID, issueID, authorID, mentions)
 	return nil

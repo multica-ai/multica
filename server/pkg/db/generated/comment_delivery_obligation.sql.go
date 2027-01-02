@@ -511,13 +511,13 @@ func (q *Queries) TryClaimCommentDeliveryObligation(ctx context.Context, arg Try
 const upsertCommentDeliveryObligation = `-- name: UpsertCommentDeliveryObligation :one
 WITH admission_agent AS MATERIALIZED (
     SELECT a.id, a.workspace_id FROM agent a
-    WHERE a.id = $5 AND a.workspace_id = $6
+    WHERE a.id = $6 AND a.workspace_id = $7
     FOR KEY SHARE OF a
 ), admission_owners AS MATERIALIZED (
     SELECT a.id, a.workspace_id,
            lock_task_owner_rows(a.id, (
                SELECT c.issue_id FROM comment c
-               WHERE c.id = $7 AND c.workspace_id = a.workspace_id
+               WHERE c.id = $8 AND c.workspace_id = a.workspace_id
            ), NULL)::boolean AS locked
     FROM admission_agent a
 ), admission_source AS MATERIALIZED (
@@ -526,8 +526,8 @@ WITH admission_agent AS MATERIALIZED (
     SELECT c.id, c.issue_id, c.author_type, c.author_id, c.content, c.type, c.created_at, c.updated_at, c.parent_id, c.workspace_id, c.resolved_at, c.resolved_by_type, c.resolved_by_id, c.source_task_id, c.quick_action_id, c.via_plugin_id, c.revision, c.recovery_settled_at, c.deleted_at, c.suppressed_agent_ids, c.pinned_at, c.pinned_by_type, c.pinned_by_id, c.actor_source, c.actor_source_label, c.question, c.question_answer, c.question_answered_at, c.question_answer_comment_id, c.reply_actions FROM comment c
     JOIN admission_owners a ON a.workspace_id = c.workspace_id AND a.locked
     JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
-    WHERE c.id = $7
-      AND c.revision = $8 AND c.content = $9
+    WHERE c.id = $8
+      AND c.revision = $9 AND c.content = $10
       AND c.deleted_at IS NULL
     FOR SHARE OF c
 )
@@ -535,8 +535,10 @@ INSERT INTO comment_delivery_obligation (
     workspace_id, issue_id, comment_id, agent_id, comment_revision, comment_content, input_updated_at,
     actor_type, actor_id, originator_user_id, authoring_task_id
 )
-SELECT c.workspace_id, c.issue_id, c.id, a.id, c.revision, c.content, c.updated_at,
-       $1, $2::uuid, $3::uuid, $4::uuid
+SELECT c.workspace_id, c.issue_id, c.id, a.id,
+       COALESCE($1::bigint, c.revision), c.content,
+       CASE WHEN $1::bigint IS NULL THEN c.updated_at ELSE c.created_at END,
+       $2, $3::uuid, $4::uuid, $5::uuid
 FROM admission_source c
 JOIN admission_agent a ON a.workspace_id = c.workspace_id
 ON CONFLICT (comment_id, agent_id) DO UPDATE
@@ -588,6 +590,7 @@ RETURNING workspace_id, issue_id, comment_id, agent_id, comment_revision, commen
 `
 
 type UpsertCommentDeliveryObligationParams struct {
+	PostRevision     pgtype.Int8 `json:"post_revision"`
 	ActorType        string      `json:"actor_type"`
 	ActorID          pgtype.UUID `json:"actor_id"`
 	OriginatorUserID pgtype.UUID `json:"originator_user_id"`
@@ -601,8 +604,11 @@ type UpsertCommentDeliveryObligationParams struct {
 
 // Only persist references in the selected workspace. An old admission racing
 // an edit cannot replace a newer revision or reset its retry schedule.
+// Pinning changes the locked row's revision and timestamp. An interrupted
+// POST still delivers the original input, including any cancellation of it.
 func (q *Queries) UpsertCommentDeliveryObligation(ctx context.Context, arg UpsertCommentDeliveryObligationParams) (CommentDeliveryObligation, error) {
 	row := q.db.QueryRow(ctx, upsertCommentDeliveryObligation,
+		arg.PostRevision,
 		arg.ActorType,
 		arg.ActorID,
 		arg.OriginatorUserID,

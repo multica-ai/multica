@@ -16,6 +16,7 @@ import (
 
 type commentDeliverySource struct {
 	Comment          db.Comment
+	PostRevision     pgtype.Int8 // Set only for a task's durable POST handoff.
 	ActorType        string
 	ActorID          string
 	OriginatorUserID string
@@ -68,6 +69,33 @@ func (h *Handler) DrainCommentDeliveryObligations(ctx context.Context, maxPerTic
 		stop()
 		if err != nil {
 			failures = append(failures, fmt.Errorf("replay comment %s for agent %s: %w", uuidToString(obligation.CommentID), uuidToString(obligation.AgentID), err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// DrainTaskCommentHandoffs resumes a saved comment interrupted before
+// admission of the first recipient or between two recipients.
+func (h *Handler) DrainTaskCommentHandoffs(ctx context.Context, maxPerTick int32) error {
+	if maxPerTick <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	var failures []error
+	for range min(maxPerTick, 50) {
+		item, err := h.Queries.ClaimTaskCommentHandoff(ctx)
+		if errors.Is(err, pgx.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return errors.Join(append(failures, fmt.Errorf("claim task comment handoff: %w", err))...)
+		}
+		attempt, stop := context.WithTimeout(ctx, 5*time.Second)
+		err = h.retryTaskCommentHandoff(attempt, item)
+		stop()
+		if err != nil {
+			failures = append(failures, fmt.Errorf("handoff comment %s: %w", uuidToString(item.CommentID), err))
 		}
 	}
 	return errors.Join(failures...)
@@ -287,14 +315,16 @@ func (h *Handler) commentDeliveryActorAllowed(ctx context.Context, obligation db
 			return false, err
 		}
 		if obligation.AuthoringTaskID.Valid {
-			parent, err := h.Queries.GetAgentTask(ctx, obligation.AuthoringTaskID)
+			parent, err := h.Queries.GetAgentTaskInWorkspace(ctx, db.GetAgentTaskInWorkspaceParams{
+				ID: obligation.AuthoringTaskID, WorkspaceID: obligation.WorkspaceID,
+			})
 			if errors.Is(err, pgx.ErrNoRows) {
 				return false, nil
 			}
 			if err != nil {
 				return false, err
 			}
-			if parent.AgentID != obligation.ActorID || parent.OriginatorUserID != obligation.OriginatorUserID {
+			if parent.Status == "cancelled" || parent.AgentID != obligation.ActorID || parent.OriginatorUserID != obligation.OriginatorUserID {
 				return false, nil
 			}
 		}

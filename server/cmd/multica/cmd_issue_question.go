@@ -80,6 +80,7 @@ func init() {
 	f.StringArray("attachment", nil, "File path to attach (one literal path per flag; repeat --attachment for multiple files). To show an image at a specific spot, reference the same path in the text (e.g. ![shot](./a.png)); that link is rewritten to the uploaded file before posting")
 	f.Bool("allow-external-file", false, "Allow --file / --content-file / --attachment to read a path outside the current working directory (MUL-4252).")
 	f.String("parent", "", "Comment ID to ask under. A comment-triggered agent run asks under its trigger comment, or under the --parent listed for the thread when it answers several")
+	f.Bool("replace-pending", false, "On success replace earlier unconfirmed plain replies to this parent in the current agent run")
 	f.String("idempotency-key", "", "Key that makes resending this question safe. Inside an agent run the CLI derives one from the run, issue, parent, text, questions and attachments")
 	f.String("output", "json", "Output format: table or json")
 }
@@ -146,6 +147,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 		// As in `comment add`: a rerun of a question that already landed must
 		// not upload its files again.
 		if saved, ok := lookupIdempotentComment(ctx, client, issueRef.ID, parentID, idempotencyKey); ok {
+			if saved["question"] != nil {
+				confirmIssueReplyReplacement(cmd, client, issueRef.ID, parentID, "")
+			}
 			return finishIssueQuestionAsk(cmd, issueRef.Display, saved, true)
 		}
 	}
@@ -177,6 +181,9 @@ func runIssueQuestionAsk(cmd *cobra.Command, args []string) error {
 			fmt.Fprintln(os.Stderr, "The question may have been posted. Rerunning this exact command is safe: the server returns the question already posted instead of posting it twice.")
 		}
 		return fmt.Errorf("ask question: %w", err)
+	}
+	if result["question"] != nil {
+		confirmIssueReplyReplacement(cmd, client, issueRef.ID, parentID, "")
 	}
 	return finishIssueQuestionAsk(cmd, issueRef.Display, result, respHeaders.Get("Idempotent-Replayed") == "true")
 }

@@ -2444,6 +2444,19 @@ type SysCronExecution struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type TaskCommentDelivery struct {
+	CommentID       pgtype.UUID        `json:"comment_id"`
+	WorkspaceID     pgtype.UUID        `json:"workspace_id"`
+	IssueID         pgtype.UUID        `json:"issue_id"`
+	TaskID          pgtype.UUID        `json:"task_id"`
+	ParentID        pgtype.UUID        `json:"parent_id"`
+	Draft           pgtype.Text        `json:"draft"`
+	CommentRevision pgtype.Int8        `json:"comment_revision"`
+	ContentHash     []byte             `json:"content_hash"`
+	Confirmed       bool               `json:"confirmed"`
+	NextAttemptAt   pgtype.Timestamptz `json:"next_attempt_at"`
+}
+
 type TaskContextReceipt struct {
 	TaskID      pgtype.UUID        `json:"task_id"`
 	WorkspaceID pgtype.UUID        `json:"workspace_id"`

@@ -68,7 +68,7 @@ func TestCommentDeliveryObligationStorageFailureDoesNotDispatch(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				status, reason := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee}, commentDeliverySourceForTest(t, parseUUID(commentID)))
+				status, reason, _ := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee}, commentDeliverySourceForTest(t, parseUUID(commentID)))
 				if status != DispatchBlocked || reason != ReasonInternalError {
 					t.Fatalf("unpersisted input acknowledged as %s/%s", status, reason)
 				}
@@ -115,7 +115,7 @@ func TestCommentDeliveryObligationHeadReadFailureDoesNotMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, reason := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee, AlreadyPending: true}, commentDeliverySourceForTest(t, parseUUID(followup)))
+	status, reason, _ := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: commentTriggerSourceIssueAssignee, AlreadyPending: true}, commentDeliverySourceForTest(t, parseUUID(followup)))
 	if status != DispatchDeferred || reason != ReasonDeferred {
 		t.Errorf("head read failure returned %s/%s, want durable deferral", status, reason)
 	}
@@ -214,7 +214,7 @@ func TestCommentDeliveryObligationFreshHeadReadFailureDoesNotEnqueue(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			status, reason := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: triggerSource}, commentDeliverySourceForTest(t, parseUUID(commentID)))
+			status, reason, _ := h.resolveCommentTriggerEnqueue(t.Context(), issue, commentAgentTrigger{Agent: agent, Source: triggerSource}, commentDeliverySourceForTest(t, parseUUID(commentID)))
 			if status != DispatchDeferred || reason != ReasonDeferred {
 				t.Errorf("fresh head read failure returned %s/%s, want durable deferral", status, reason)
 			}

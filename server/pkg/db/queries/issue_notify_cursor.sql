@@ -185,10 +185,13 @@ SET owed_by_task_id = NULL,
     created_at = EXCLUDED.created_at;
 
 -- name: InsertOwedReply :exec
--- Reserves the comment for a completed run's final reply. Its id is derived from
--- the run, so a run is only ever reserved once.
+-- Legacy sweepers only understand the one summary named after the run.
+-- Keep a recovered post out of their age-based scan while it is owed.
+-- InsertPendingReport replaces infinity with the real comment timestamp
+-- as soon as its notifications commit.
 INSERT INTO issue_pending_report (issue_id, comment_id, workspace_id, request_task_id, owed_by_task_id, created_at)
-SELECT issue.id, @comment_id, issue.workspace_id, @request_task_id, sqlc.arg('task_id')::uuid, @completed_at
+SELECT issue.id, @comment_id, issue.workspace_id, @request_task_id, sqlc.arg('task_id')::uuid,
+       CASE WHEN @recovered::boolean THEN 'infinity'::timestamptz ELSE @completed_at::timestamptz END
 FROM issue
 WHERE issue.id = @issue_id
 ON CONFLICT (issue_id, comment_id) DO NOTHING;
@@ -224,19 +227,24 @@ SELECT (EXISTS (
 ))::boolean AS taken_up;
 
 -- name: IsReplyOwed :one
--- Whether a final reply is still to be posted, or to be handled once posted.
+-- Whether a final or recovered reply is still to be posted or handled.
 SELECT EXISTS (
     SELECT 1 FROM issue_pending_report
-    WHERE issue_id = @issue_id AND comment_id = @comment_id AND owed_by_task_id IS NOT NULL
+    WHERE workspace_id = @workspace_id AND issue_id = @issue_id
+      AND comment_id = @comment_id AND owed_by_task_id IS NOT NULL
 );
 
 -- name: ListOverdueReplies :many
 -- The server posts and handles a final reply right after the run is marked
 -- completed. One still here after a minute failed, or its server stopped.
-SELECT * FROM issue_pending_report
-WHERE owed_by_task_id IS NOT NULL
-  AND created_at < now() - interval '1 minute'
-ORDER BY created_at, comment_id
+-- For recovered posts use the run's completion time. If the task has
+-- since been collected, handle the posted comment without waiting.
+SELECT p.* FROM issue_pending_report p
+LEFT JOIN agent_task_queue t ON p.created_at = 'infinity'
+    AND t.id = p.owed_by_task_id AND t.issue_id = p.issue_id
+WHERE p.owed_by_task_id IS NOT NULL
+  AND COALESCE(NULLIF(p.created_at, 'infinity'), t.completed_at, '-infinity') < now() - interval '1 minute'
+ORDER BY COALESCE(NULLIF(p.created_at, 'infinity'), t.completed_at) NULLS FIRST, p.comment_id
 LIMIT @row_limit;
 
 -- name: ListPendingReports :many
@@ -246,7 +254,7 @@ ORDER BY created_at, comment_id;
 
 -- name: DeletePendingReport :exec
 DELETE FROM issue_pending_report
-WHERE issue_id = @issue_id AND comment_id = @comment_id;
+WHERE workspace_id = @workspace_id AND issue_id = @issue_id AND comment_id = @comment_id;
 
 -- name: DeletePendingReportsOfIssue :exec
 -- For an issue that is gone. Deleting one clears its reports, but a server from
