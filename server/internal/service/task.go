@@ -1569,6 +1569,27 @@ func (s *TaskService) enqueueIssueTask(ctx context.Context, issue db.Issue, trig
 	return s.enqueueIssueTaskWithCommentPlan(ctx, issue, triggerCommentID, nil, forceFreshSession, handoffNote, actor, rerunOfTaskID, fireAt, origin, false, false, nil)
 }
 
+// ErrIssueAgentConsecutiveFailures pauses automatic dispatch until the agent
+// completes a run for the issue. An explicit human action can start that run.
+var ErrIssueAgentConsecutiveFailures = errors.New("automatic dispatch paused after three consecutive failures for this issue and agent. Complete a manual run to resume")
+
+func guardIssueAgentFailureStreak(ctx context.Context, q *db.Queries, issueID, agentID pgtype.UUID, humanAction bool) error {
+	if humanAction || !issueID.Valid {
+		return nil
+	}
+	paused, err := q.IssueAgentHasConsecutiveRunFailures(ctx, db.IssueAgentHasConsecutiveRunFailuresParams{
+		IssueID: issueID,
+		AgentID: agentID,
+	})
+	if err != nil {
+		return fmt.Errorf("check issue agent failure streak: %w", err)
+	}
+	if paused {
+		return ErrIssueAgentConsecutiveFailures
+	}
+	return nil
+}
+
 func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actor RunActor, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun, workflowHandoff bool, acceptedComment *db.CommentDeliveryObligation) (db.AgentTaskQueue, error) {
 	if !issue.AssigneeID.Valid {
 		slog.Error("task enqueue failed", "issue_id", util.UUIDToString(issue.ID), "error", "issue has no assignee")
@@ -1616,6 +1637,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 	if err := s.guardRunProjectAccess(ctx, issue, agent, attr.UserID, attr.AccountableUserID); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
+	if err := guardIssueAgentFailureStreak(ctx, s.Queries, issue.ID, agent.ID, attr.HumanAction); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	var headSha pgtype.Text
 	if acceptedComment != nil {
 		headSha, err = commentDeliveryReviewHead(ctx, s.Queries, issue.ID)
@@ -1649,6 +1673,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		RuleVersionID:        attr.RuleVersionID,
 		RerunOfTaskID:        rerunOfTaskID,
 		FreshRerun:           pgtype.Bool{Bool: freshRerun, Valid: true},
+		ManualIssueDispatch:  pgtype.Bool{Bool: attr.HumanAction, Valid: attr.HumanAction},
 		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
@@ -1702,6 +1727,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 				return q.CreateDeferredChannelIssueTask(ctx, db.CreateDeferredChannelIssueTaskParams{
 					ID:                   dbid.NewV7(),
 					AgentID:              createParams.AgentID,
+					ManualIssueDispatch:  createParams.ManualIssueDispatch,
 					RuntimeID:            createParams.RuntimeID,
 					IssueID:              createParams.IssueID,
 					Priority:             createParams.Priority,
@@ -1854,6 +1880,9 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 	if err := s.guardRunProjectAccess(ctx, issue, agent, attr.UserID, attr.AccountableUserID); err != nil {
 		return db.AgentTaskQueue{}, err
 	}
+	if err := guardIssueAgentFailureStreak(ctx, s.Queries, issue.ID, agent.ID, attr.HumanAction); err != nil {
+		return db.AgentTaskQueue{}, err
+	}
 	var headSha pgtype.Text
 	if acceptedComment != nil {
 		headSha, err = commentDeliveryReviewHead(ctx, s.Queries, issue.ID)
@@ -1889,6 +1918,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		RuleVersionID:        attr.RuleVersionID,
 		RerunOfTaskID:        rerunOfTaskID,
 		FreshRerun:           pgtype.Bool{Bool: freshRerun, Valid: true},
+		ManualIssueDispatch:  pgtype.Bool{Bool: attr.HumanAction, Valid: attr.HumanAction},
 		RuntimeMcpOverlay:    runtimeMCPOverlay.Overlay,
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
@@ -6417,7 +6447,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 		// 'running' — so both a Triage issue and an unreadable status skip the
 		// retry instead of returning, exactly as the ErrNoRows case below does.
 		if createRetry {
-			if gerr := guardAutoRetry(ctx, qtx, t); gerr != nil {
+			if gerr := guardAutomaticIssueRetry(ctx, qtx, t); gerr != nil {
 				slog.Info("fail task auto-retry skipped: issue does not run",
 					"task_id", util.UUIDToString(taskID),
 					"issue_id", util.UUIDToString(t.IssueID),
@@ -6868,6 +6898,13 @@ func hasRunnableSuccessor(ctx context.Context, q *db.Queries, task db.AgentTaskQ
 	})
 }
 
+func guardAutomaticIssueRetry(ctx context.Context, q *db.Queries, parent db.AgentTaskQueue) error {
+	if err := guardAutoRetry(ctx, q, parent); err != nil {
+		return err
+	}
+	return guardIssueAgentFailureStreak(ctx, q, parent.IssueID, parent.AgentID, false)
+}
+
 // MaybeRetryFailedTask spawns a fresh queued attempt for a recently-failed
 // task when the failure was infrastructure-shaped (daemon crash, runtime
 // went offline, dispatch/run timeout) and the task hasn't exhausted its
@@ -6993,8 +7030,8 @@ func (s *TaskService) MaybeRetryFailedTask(ctx context.Context, parent db.AgentT
 			return nil, nil
 		}
 	}
-	if err := guardAutoRetry(ctx, qtx, parent); err != nil {
-		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) {
+	if err := guardAutomaticIssueRetry(ctx, qtx, parent); err != nil {
+		if errors.Is(err, ErrIssueInTriage) || errors.Is(err, ErrIssueHasBlockers) || errors.Is(err, ErrIssueAgentConsecutiveFailures) {
 			slog.Info("task auto-retry skipped: issue does not run",
 				"parent_task_id", util.UUIDToString(parent.ID),
 				"issue_id", util.UUIDToString(parent.IssueID),
@@ -8328,6 +8365,12 @@ func (s *TaskService) dispatchDelegatedFailureRecovery(ctx context.Context, targ
 		// The signal stays pending, so a later sweep recovers once access is back.
 		if err := s.guardRunProjectAccess(ctx, target.issue, target.agent, originator, accountable); err != nil {
 			if errors.Is(err, ErrProjectAccessDenied) {
+				return delegatedFailureRecoveryCovered, nil
+			}
+			return delegatedFailureRecoveryCovered, err
+		}
+		if err := guardIssueAgentFailureStreak(ctx, s.Queries, target.issue.ID, target.agent.ID, false); err != nil {
+			if errors.Is(err, ErrIssueAgentConsecutiveFailures) {
 				return delegatedFailureRecoveryCovered, nil
 			}
 			return delegatedFailureRecoveryCovered, err

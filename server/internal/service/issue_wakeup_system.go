@@ -959,6 +959,17 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	if err = guardIssueNotInTriage(ctx, q, issue.ID, OriginDerived); err != nil {
 		return err
 	}
+	if err = guardIssueAgentFailureStreak(ctx, q, issue.ID, agent.ID, false); err != nil {
+		if !errors.Is(err, ErrIssueAgentConsecutiveFailures) {
+			return err
+		}
+		if err = q.NoteWakeupFailure(ctx, db.NoteWakeupFailureParams{
+			ID: w.ID, LastError: pgtype.Text{String: ErrIssueAgentConsecutiveFailures.Error(), Valid: true},
+		}); err != nil {
+			return err
+		}
+		return commit()
+	}
 	overlay, err := s.Tasks.buildRuntimeMCPOverlayWithQueries(ctx, q, attr.UserID, agent)
 	if err != nil {
 		return err

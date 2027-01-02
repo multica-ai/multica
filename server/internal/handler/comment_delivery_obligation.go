@@ -174,13 +174,18 @@ func (h *Handler) drainCommentDeliveryObligation(ctx context.Context, obligation
 	// Route like the other replays of accepted input: an answer keeps its
 	// asker, and an agent hand-off accepted through the fallback route keeps
 	// that route.
-	triggers, _ := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts)
+	triggers, targets := reader.computeCommentAgentTriggers(ctx, issue, comment.Content, parent, obligation.ActorType, actorID, opts)
 	if reads.err != nil {
 		return reads.err
 	}
 	for _, trigger := range triggers {
 		if trigger.Agent.ID == obligation.AgentID {
-			h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+			status, reason := h.dispatchClaimedCommentDelivery(ctx, obligation, issue, trigger)
+			if reason == ReasonIssueAgentConsecutiveFailures {
+				h.notePausedCommentReplay(ctx, issue, comment, targets, map[string]commentEnqueueResult{
+					uuidToString(obligation.AgentID): {status: status, reason: reason},
+				})
+			}
 			return nil
 		}
 	}

@@ -581,7 +581,7 @@ LIMIT @page_limit;
 -- head_sha stamps the commit under review into the task's context JSONB so the
 -- reviewer-loop dedup (HasPendingTaskForIssueAndAgent) can tell a pending run
 -- against an OLD head apart from a fresh request against a NEW head (TEN-356).
--- Empty/absent head_sha leaves context NULL unless fresh_rerun is requested.
+-- Manual issue dispatch is recorded independently of attribution and rerun lineage.
 -- fresh_rerun disables source session/workdir reuse without losing rerun lineage.
 -- Issue-linked tasks never hit quick-create context
 -- parsing (parseQuickCreateContext short-circuits on IssueID.Valid), so this
@@ -635,6 +635,10 @@ SELECT
     END || CASE
         WHEN COALESCE(sqlc.narg('fresh_rerun')::boolean, FALSE)
         THEN '{"fresh_rerun":true}'::jsonb
+        ELSE '{}'::jsonb
+    END || CASE
+        WHEN COALESCE(sqlc.narg(manual_issue_dispatch)::boolean, FALSE)
+        THEN '{"manual_issue_dispatch":true}'::jsonb
         ELSE '{}'::jsonb
     END || CASE
         WHEN sqlc.narg(workflow_handoff_revision)::bigint IS NOT NULL
@@ -705,7 +709,8 @@ SELECT
     sqlc.narg(usage_squad_id),
     jsonb_strip_nulls(jsonb_build_object(
         'head_sha', NULLIF(COALESCE(sqlc.narg('head_sha')::text, ''), ''),
-        'channel_issue_media_pending', TRUE
+        'channel_issue_media_pending', TRUE,
+        'manual_issue_dispatch', NULLIF(sqlc.narg(manual_issue_dispatch)::boolean, FALSE)
     )),
     sqlc.narg(originator_user_id),
     sqlc.narg(accountable_user_id),
@@ -1046,7 +1051,7 @@ SELECT
                 THEN '{"wakeup_supplement_inherited":true}'::jsonb
                 ELSE '{}'::jsonb
             END
-        )
+        ) - 'manual_issue_dispatch'
     END,
     CASE WHEN p.failure_reason IS NOT DISTINCT FROM 'codex_semantic_inactivity'
               OR COALESCE((p.context->>'isolated_session')::boolean, FALSE)
@@ -1837,6 +1842,13 @@ RETURNING *;
 -- pointing at the same id resurrects it on the next run.
 UPDATE agent_task_queue
 SET status = 'completed', completed_at = now(), result = $2,
+    context = CASE
+        WHEN issue_id IS NOT NULL
+          AND COALESCE(context->>'type', '') <> 'triage'
+          AND COALESCE(context->>'manual_issue_dispatch', '') <> 'true'
+        THEN COALESCE(context, '{}'::jsonb) || '{"issue_automatic_completion":true}'::jsonb
+        ELSE context
+    END,
     session_id = CASE WHEN sqlc.arg('session_rollout_missing') THEN NULL ELSE $3 END,
     work_dir = $4,
     durable_work_dir = COALESCE(sqlc.narg('durable_work_dir'), durable_work_dir),
@@ -1957,6 +1969,31 @@ WHERE session_id NOT IN (SELECT session_id FROM retired_sessions)
   )
 ORDER BY terminal_at DESC
 LIMIT 1;
+
+-- name: IssueAgentHasConsecutiveRunFailures :one
+-- Use committed outcomes. A regular automatic success breaks a streak before
+-- it reaches three, but only a manual success clears an existing pause. A
+-- completion written before the pause feature is the legacy history boundary.
+SELECT EXISTS (
+    SELECT 1
+    FROM (
+        SELECT status,
+               lag(status, 1) OVER outcome_order AS next_status,
+               lag(status, 2) OVER outcome_order AS second_next_status,
+               bool_or(status = 'completed' AND
+                       COALESCE(context->>'issue_automatic_completion', '') <> 'true')
+                   OVER (outcome_order ROWS UNBOUNDED PRECEDING) AS reset_seen
+        FROM agent_task_queue
+        WHERE issue_id = $1 AND agent_id = $2
+          AND status IN ('completed', 'failed')
+          AND COALESCE(context->>'type', '') <> 'triage'
+        WINDOW outcome_order AS (
+            ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC, id DESC
+        )
+    ) outcomes
+    WHERE NOT reset_seen
+      AND status = 'failed' AND next_status = 'failed' AND second_next_status = 'failed'
+);
 
 -- name: GetLatestTaskRolloutMissing :one
 -- Reports whether the most recent terminal task for (agent_id, issue_id)
@@ -3074,22 +3111,33 @@ WITH open_signal AS MATERIALIZED (
           WHEN source_issue.status = 'cancelled' THEN 'closed'
           ELSE source_status.category
       END IN ('unstarted', 'started')
+), unretried_signal AS MATERIALIZED (
+    -- Exclude retries before evaluating the failure streak. Otherwise the
+    -- planner can scan an agent's entire issue history for each covered signal.
+    SELECT open_signal.*
+    FROM open_signal
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM agent_task_queue retry
+        WHERE retry.parent_task_id = open_signal.source_task_id
+          AND retry.status <> 'cancelled'
+    )
 )
 SELECT recovery.*
-FROM open_signal
-JOIN agent_task_queue failed ON failed.id = open_signal.source_task_id
+FROM unretried_signal signal
+JOIN agent_task_queue failed ON failed.id = signal.source_task_id
 JOIN agent_task_queue source
   ON source.id = failed.delegated_from_task_id
- AND source.issue_id = open_signal.issue_id
+ AND source.issue_id = signal.issue_id
 -- A member turn on a direct-handoff squad's own issue recovers to the squad
 -- leader, not to the member that handed the work over. Must match
 -- squadDirectHandoffLeader, which picks the same target at dispatch.
 LEFT JOIN squad direct_squad
   ON NOT source.is_leader_task
- AND failed.issue_id = open_signal.issue_id
- AND open_signal.assignee_type = 'squad'
- AND direct_squad.id = open_signal.assignee_id
- AND direct_squad.workspace_id = open_signal.workspace_id
+ AND failed.issue_id = signal.issue_id
+ AND signal.assignee_type = 'squad'
+ AND direct_squad.id = signal.assignee_id
+ AND direct_squad.workspace_id = signal.workspace_id
  AND direct_squad.archived_at IS NULL
  AND direct_squad.handoff_mode = 'direct'
  AND direct_squad.leader_id <> source.agent_id
@@ -3102,7 +3150,7 @@ LEFT JOIN squad direct_squad
        AND direct_member.member_id = source.agent_id
  )
 JOIN agent source_agent ON source_agent.id = COALESCE(direct_squad.leader_id, source.agent_id)
-JOIN comment recovery ON recovery.id = open_signal.id
+JOIN comment recovery ON recovery.id = signal.id
 WHERE failed.status = 'failed'
   AND failed.delegated_from_task_id IS NOT NULL
   AND failed.autopilot_run_id IS NULL
@@ -3113,17 +3161,41 @@ WHERE failed.status = 'failed'
   AND source_agent.id <> failed.agent_id
   AND source_agent.archived_at IS NULL
   AND source_agent.runtime_id IS NOT NULL
-  AND source_agent.workspace_id = open_signal.workspace_id
-  AND NOT EXISTS (
+  AND source_agent.workspace_id = signal.workspace_id
+  -- A pause blocks another run, but exhausted signals still need their
+  -- terminal explanation and settlement. Use the same ordered outcomes as
+  -- IssueAgentHasConsecutiveRunFailures, and skip two attempts of the budget
+  -- delegatedFailureRecoveryMaxTaskAttempts before checking for exhaustion.
+  AND CASE WHEN EXISTS (
       SELECT 1
-      FROM agent_task_queue retry
-      WHERE retry.parent_task_id = failed.id
-        AND retry.status <> 'cancelled'
-  )
+      FROM (
+          SELECT status,
+                 lag(status, 1) OVER outcome_order AS next_status,
+                 lag(status, 2) OVER outcome_order AS second_next_status,
+                 bool_or(status = 'completed' AND
+                         COALESCE(context->>'issue_automatic_completion', '') <> 'true')
+                     OVER (outcome_order ROWS UNBOUNDED PRECEDING) AS reset_seen
+          FROM agent_task_queue
+          WHERE issue_id = signal.issue_id AND agent_id = source_agent.id
+            AND status IN ('completed', 'failed')
+            AND COALESCE(context->>'type', '') <> 'triage'
+          WINDOW outcome_order AS (
+              ORDER BY COALESCE(completed_at, started_at, dispatched_at, created_at) DESC, id DESC
+          )
+      ) outcomes
+      WHERE NOT reset_seen
+        AND status = 'failed' AND next_status = 'failed' AND second_next_status = 'failed'
+  ) THEN EXISTS (
+      SELECT 1
+      FROM agent_task_queue attempt
+      WHERE attempt.trigger_evidence_kind = 'delegated_failure'
+        AND attempt.trigger_evidence_ref_id = failed.id
+      OFFSET 2
+  ) ELSE TRUE END
   AND NOT EXISTS (
       SELECT 1
       FROM agent_task_queue covering
-      WHERE covering.issue_id = open_signal.issue_id
+      WHERE covering.issue_id = signal.issue_id
         AND covering.agent_id = source_agent.id
         AND (
             recovery.id = ANY(covering.delivered_comment_ids)
