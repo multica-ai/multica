@@ -319,14 +319,18 @@ function renderWorkbench(options?: {
   openTasks?: boolean;
   openPanel?: "overview" | "activity";
   withSidebar?: boolean;
+  seedProjectLinks?: boolean;
 }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: linkTestScope.enabled ? Infinity : 0 } } });
   qc.setQueryData(issueListOptions("ws-1").queryKey, {
     byStatus: {
       started: { issues: ISSUES, total: ISSUES.length },
     },
   });
   const activeProject = options?.project ?? PROJECT;
+  if (options?.seedProjectLinks) {
+    qc.setQueryData(["links", "ws-1", "list", activeProject.id], []);
+  }
   const ui = (overrides?: Partial<NonNullable<typeof options>>) => {
     const merged = { ...options, ...overrides };
     return (
@@ -360,6 +364,25 @@ function renderWorkbench(options?: {
 }
 
 describe("ProjectWorkbench link preference", () => {
+  it("rechecks an empty cached catalog before discarding a saved link", async () => {
+    window.localStorage.clear();
+    linkTestScope.enabled = true;
+    linkTestScope.list.mockImplementation(async (projectId?: string) => {
+      if (!projectId) throw new ApiError("Workspace catalog unavailable", 503, "Unavailable");
+      return [{ id: "saved", projectId, name: "Launch dashboard", openMode: "embed", urlTemplate: "https://example.com/launch" }];
+    });
+    try {
+      saveWorkbenchTab(PROJECT.id, "link:saved");
+      const { qc } = renderWorkbench({ seedProjectLinks: true });
+      await waitFor(() => expect(qc.getQueryState(["links", "ws-1", "list", null])?.status).toBe("error"));
+      expect(readSavedWorkbenchTab(PROJECT.id)).toBe("link:saved");
+      expect((await screen.findByRole("tab", { name: "Launch dashboard" })).getAttribute("aria-selected")).toBe("true");
+    } finally {
+      linkTestScope.list.mockReset();
+      linkTestScope.enabled = false;
+    }
+  });
+
   it.each([
     [503, 200, "link:saved"],
     [403, 200, "issues"],

@@ -381,8 +381,12 @@ export function ProjectWorkbench({
   const workspace = useCurrentWorkspace();
   const { role, isLoading: roleLoading, isError: roleError } = useCurrentMember(wsId);
   const canReadLinks = Boolean(workspace && role && role !== "guest");
-  const projectLinkQuery = useQuery({ ...linkListOptions(wsId, project.id), enabled: canReadLinks });
-  const workspaceLinkQuery = useQuery({ ...linkListOptions(wsId), enabled: canReadLinks });
+  const projectLinkQuery = useQuery({
+    ...linkListOptions(wsId, project.id), enabled: canReadLinks, refetchOnMount: "always",
+  });
+  const workspaceLinkQuery = useQuery({
+    ...linkListOptions(wsId), enabled: canReadLinks, refetchOnMount: "always",
+  });
   const projectLinks = canReadLinks && !projectLinkQuery.isError ? (projectLinkQuery.data ?? []).filter(
     (link) => link.projectId === project.id && !validateLinkUrl(link.urlTemplate, true),
   ) : [];
@@ -417,8 +421,14 @@ export function ProjectWorkbench({
   // Never render a stale destination. While the catalog loads the native
   // tasks pane remains usable; after a definitive miss the preference resets.
   const rightTab = isWorkbenchLinkTab(savedTab) && !activeLink ? "issues" : savedTab;
-  const catalogSettled = (query: { isSuccess: boolean; error: Error | null }) =>
-    query.isSuccess || (query.error !== null && query.error instanceof ApiError && [403, 404].includes(query.error.status));
+  const catalogSettled = (query: {
+    isFetchedAfterMount: boolean;
+    isFetching: boolean;
+    isSuccess: boolean;
+    error: Error | null;
+  }) => query.isFetchedAfterMount && !query.isFetching && (
+    query.isSuccess || (query.error !== null && query.error instanceof ApiError && [403, 404].includes(query.error.status))
+  );
   const linksSettled = catalogSettled(projectLinkQuery)
     && (!projectLinks.length || catalogSettled(workspaceLinkQuery));
   useEffect(() => {
