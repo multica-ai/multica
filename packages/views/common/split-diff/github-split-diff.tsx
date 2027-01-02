@@ -807,8 +807,9 @@ function useLineSelection({
         lineSelection.onCommit(committed);
         return;
       }
-      if (event.key === "Escape" && (range || lineSelection.onCancel)) {
+      if (event.key === "Escape" && range) {
         event.preventDefault();
+        event.stopPropagation();
         lineSelection.onRangeChange(null);
         lineSelection.onCancel?.();
       }
