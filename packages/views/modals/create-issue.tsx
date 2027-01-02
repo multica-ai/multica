@@ -103,6 +103,7 @@ import { stepHandlerActor, useStepHandlerLabel } from "../workflows/step-handler
 import { useIssueDraftStore, type IssueCreateDraft } from "@multica/core/issues/stores/draft-store";
 import { useQuickCreateStore } from "@multica/core/issues/stores/quick-create-store";
 import {
+  selectDefaultProjectId,
   useIssueCreateSettingsStore,
   type IssueCreateField,
 } from "@multica/core/issues/stores/issue-create-settings-store";
@@ -256,6 +257,10 @@ export function CreateIssuePanel({
   const keepOpen = useQuickCreateStore((s) => s.keepOpen);
   const setKeepOpen = useQuickCreateStore((s) => s.setKeepOpen);
   const visibleFields = useIssueCreateSettingsStore((s) => s.issueCreateFields);
+  const userId = useAuthStore((s) => s.user?.id);
+  const defaultProjectId = useIssueCreateSettingsStore(
+    selectDefaultProjectId(userId),
+  );
 
   const sendShortcut = useShortcut("send");
 
@@ -373,7 +378,6 @@ export function CreateIssuePanel({
     return draft.assigneeId;
   });
 
-  const userId = useAuthStore((s) => s.user?.id);
   const recordAssigneePick = useRecordAssigneePick();
   // The draft's pending hand pick that the request in flight submits.
   const submittedPickRef = useRef<IssueCreateDraft["assigneePick"]>(undefined);
@@ -386,16 +390,37 @@ export function CreateIssuePanel({
   const [customPropertyPickerId, setCustomPropertyPickerId] = useState<string | null>(null);
   const [propertyErrorId, setPropertyErrorId] = useState<string | null>(null);
   const [unavailablePropertyRemoved, setUnavailablePropertyRemoved] = useState(false);
-  const [projectId, setProjectId] = useState<string | undefined>(() => {
-    if (data && "project_id" in data) {
-      return (data.project_id as string | null) ?? undefined;
-    }
-    return draft.projectId;
+  const explicitProjectContext = !!data && "project_id" in data;
+  const explicitProjectId =
+    explicitProjectContext && typeof data?.project_id === "string" && data.project_id
+      ? data.project_id
+      : undefined;
+  const [chosenProjectId, setChosenProjectId] = useState<string | undefined>(() => {
+    if (explicitProjectContext) return explicitProjectId;
+    return typeof draft.projectId === "string" && draft.projectId
+      ? draft.projectId
+      : undefined;
+  });
+  const [projectCleared, setProjectCleared] = useState<boolean>(() => {
+    if (explicitProjectContext) return !explicitProjectId;
+    return draft.projectCleared === true;
   });
   const [parentChoice, setParentChoice] = useState<string | Issue | undefined>(
     (data?.parent_issue_id as string) || draft.parentIssueId,
   );
   const parentIssueId = typeof parentChoice === "string" ? parentChoice : parentChoice?.id;
+  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(projectListOptions(wsId));
+  const liveDefaultProjectId =
+    projectsLoaded &&
+    defaultProjectId &&
+    projects.some(
+      (project) => project.id === defaultProjectId && !isProjectArchived(project),
+    )
+      ? defaultProjectId
+      : undefined;
+  const projectId =
+    chosenProjectId ??
+    (!projectCleared && !parentIssueId ? liveDefaultProjectId : undefined);
   const parentIssueLocked =
     anchorCommentId !== null &&
     typeof data?.parent_issue_id === "string" &&
@@ -496,20 +521,21 @@ export function CreateIssuePanel({
     });
   };
   const updateProject = (id?: string) => {
-    setProjectId(id);
-    setDraft({ projectId: id });
+    setChosenProjectId(id);
+    setProjectCleared(id === undefined);
+    setDraft({ projectId: id, projectCleared: id === undefined });
   };
 
-  // Stale-id sweep: once the project list resolves, clear a deleted or archived project.
-  const { data: projects = [], isSuccess: projectsLoaded } = useQuery(projectListOptions(wsId));
+  // Stale-id sweep: once the project list resolves, clear a deleted or archived choice.
   useEffect(() => {
-    if (!projectsLoaded || projectId === undefined) return;
-    if (projects.some((proj) => proj.id === projectId && !isProjectArchived(proj))) return;
-    setProjectId(undefined);
-    if (useDraft.getState().draft.projectId === projectId) {
-      setDraft({ projectId: undefined });
+    if (!projectsLoaded || chosenProjectId === undefined) return;
+    if (projects.some((proj) => proj.id === chosenProjectId && !isProjectArchived(proj))) return;
+    setChosenProjectId(undefined);
+    setProjectCleared(true);
+    if (useDraft.getState().draft.projectId === chosenProjectId) {
+      setDraft({ projectId: undefined, projectCleared: true });
     }
-  }, [projectsLoaded, projects, projectId, setDraft, useDraft]);
+  }, [projectsLoaded, projects, chosenProjectId, setDraft, useDraft]);
 
   const updateParent = (parent?: Issue) => {
     if (tab) setDraft({ parentIssueId: parent?.id, stage: null });
@@ -587,7 +613,8 @@ export function CreateIssuePanel({
       assigneeId,
       startDate: null,
       dueDate: null,
-      projectId,
+      projectId: chosenProjectId,
+      projectCleared,
       labelIds: [],
       propertyValues: {},
       attachments: [],
@@ -940,7 +967,13 @@ export function CreateIssuePanel({
         // Complete against the originating session even after switching tabs.
         // Remount a visible continuation so editor-local state resets too.
         if (keepOpen) {
-          setDraft({ status, projectId, assigneeType, assigneeId });
+          setDraft({
+            status,
+            projectId: chosenProjectId,
+            projectCleared,
+            assigneeType,
+            assigneeId,
+          });
           useDraft.setState((s) => ({ tabBatch: (s.tabBatch ?? 0) + 1 }));
         } else if (createdIssue.current) {
           tab.onCreated(createdIssue.current);

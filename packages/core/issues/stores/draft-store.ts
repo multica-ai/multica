@@ -34,6 +34,9 @@ export interface IssueCreateDraft {
    *  it once; a prefilled or remembered assignee never matches it. */
   assigneePick?: { type: IssueAssigneeType; id: string };
   projectId?: string;
+  /** True when the user explicitly cleared the project, so a default-project
+   *  preference must not refill it when the draft is reopened. */
+  projectCleared?: boolean;
   labelIds: string[];
   propertyValues: IssuePropertyValues;
   /** Coordinator-owned uploads for the description editor (MUL-5181 L2): a
@@ -53,6 +56,7 @@ const emptyDraft = (): IssueCreateDraft => ({
   assigneeId: undefined,
   assigneePick: undefined,
   projectId: undefined,
+  projectCleared: undefined,
   labelIds: [],
   propertyValues: {},
   attachments: [],
@@ -204,6 +208,7 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
       assigneeId,
       assigneePick,
       projectId: shared.projectId as string | undefined,
+      projectCleared: false,
       labelIds: Array.isArray(manual.labelIds) ? (manual.labelIds as string[]) : [],
       propertyValues:
         manual.propertyValues && typeof manual.propertyValues === "object"
@@ -230,6 +235,7 @@ function migrateDraft(raw: unknown): IssueCreateDraft {
     assigneeId: d.assigneeId as string | undefined,
     assigneePick: d.assigneePick as IssueCreateDraft["assigneePick"],
     projectId: d.projectId as string | undefined,
+    projectCleared: d.projectCleared === true,
     labelIds: Array.isArray(d.labelIds) ? (d.labelIds as string[]) : [],
     propertyValues:
       d.propertyValues && typeof d.propertyValues === "object"
@@ -270,7 +276,7 @@ function draftValuesEqual(a: unknown, b: unknown): boolean {
 
 function outsideBatch(draft: IssueCreateDraft, baseline?: IssueCreateDraft): IssueCreateDraft {
   return baseline && draftValuesEqual(draft, baseline)
-    ? { ...draft, status: "todo", projectId: undefined }
+    ? { ...draft, status: "todo", projectId: undefined, projectCleared: undefined }
     : draft;
 }
 

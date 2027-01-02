@@ -197,6 +197,11 @@
     "classic_layout": "使用舊版配置",
     "classic_layout_description": "僅影響目前裝置，專案仍使用新版。舊版配置將在日後移除。",
     "region_title": "語言與時間",
+    "default_project": {
+      "title": "預設專案",
+      "hint": "建立任務時自動預選，你仍可隨時變更或清除。",
+      "clear": "清除預設專案"
+    },
     "issue_fields_title": "建立任務時顯示的欄位",
     "issue_fields": {
       "field": "欄位",

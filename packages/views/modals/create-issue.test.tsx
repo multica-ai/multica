@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { recentProjectIds } from "@multica/core/projects";
+import { projectKeys, recentProjectIds } from "@multica/core/projects";
 import { useModalStore } from "@multica/core/modals";
 import { configStore } from "@multica/core/config";
 import type { Issue } from "@multica/core/types";
@@ -150,6 +150,7 @@ const emptyIssueDraft = () => ({
   assigneeId: undefined as string | undefined,
   assigneePick: undefined as { type: "agent" | "squad" | "member"; id: string } | undefined,
   projectId: undefined as string | undefined,
+  projectCleared: undefined as boolean | undefined,
   labelIds: [] as string[],
   propertyValues: {} as Record<string, string | number | boolean | string[]>,
   attachments: [] as DraftUploadEntry[],
@@ -204,6 +205,7 @@ const DEFAULT_ISSUE_CREATE_FIELDS: IssueCreateField[] = [
 
 const mockCreateSettingsStore = {
   issueCreateFields: DEFAULT_ISSUE_CREATE_FIELDS as IssueCreateField[],
+  defaultProjectByUser: {} as Record<string, string>,
 };
 
 // The real handle mints an id when it inserts the placeholder and hands it to
@@ -290,6 +292,9 @@ vi.mock("@multica/core/issues/stores/quick-create-store", () => ({
 }));
 
 vi.mock("@multica/core/issues/stores/issue-create-settings-store", () => ({
+  selectDefaultProjectId: (userId?: string | null) =>
+    (state: typeof mockCreateSettingsStore) =>
+      userId ? state.defaultProjectByUser[userId] : undefined,
   useIssueCreateSettingsStore: (
     selector?: (state: typeof mockCreateSettingsStore) => unknown,
   ) => (selector ? selector(mockCreateSettingsStore) : mockCreateSettingsStore),
@@ -567,15 +572,24 @@ vi.mock("../issues/components/pickers/custom-property-picker", () => ({
 
 vi.mock("../projects/components/project-picker", () => ({
   ProjectPicker: ({ projectId, onUpdate, recordPicks }: any) => (
-    <button
-      type="button"
-      data-testid="project-picker"
-      data-record-picks={recordPicks}
-      data-project-id={projectId ?? "none"}
-      onClick={() => onUpdate({ project_id: "proj-1" })}
-    >
-      Project {projectId ?? "none"}
-    </button>
+    <>
+      <button
+        type="button"
+        data-testid="project-picker"
+        data-record-picks={recordPicks}
+        data-project-id={projectId ?? "none"}
+        onClick={() => onUpdate({ project_id: "proj-1" })}
+      >
+        Project {projectId ?? "none"}
+      </button>
+      <button
+        type="button"
+        data-testid="project-picker-clear"
+        onClick={() => onUpdate({ project_id: null })}
+      >
+        Clear project
+      </button>
+    </>
   ),
 }));
 
@@ -701,16 +715,39 @@ import {
   CreateIssuePanel,
 } from "./create-issue";
 
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+}
+
 function renderModal(element: React.ReactElement, queryClient?: QueryClient) {
-  const qc =
-    queryClient ??
-    new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
+  const qc = queryClient ?? createQueryClient();
   return render(
     <I18nWrapper>
       <QueryClientProvider client={qc}>{element}</QueryClientProvider>
     </I18nWrapper>,
+  );
+}
+
+type TestProject = { id: string; title?: string; archived_at?: string | null };
+
+function renderWithProjects(element: React.ReactElement, projects: TestProject[]) {
+  const queryClient = createQueryClient();
+  queryClient.setQueryDefaults(projectKeys.list("ws-test"), { staleTime: Infinity });
+  queryClient.setQueryData(projectKeys.list("ws-test"), {
+    projects,
+    total: projects.length,
+  });
+  return {
+    queryClient,
+    view: renderModal(element, queryClient),
+  };
+}
+
+async function waitForProjectsLoaded(queryClient: QueryClient) {
+  await waitFor(() =>
+    expect(queryClient.getQueryState(projectKeys.list("ws-test"))?.status).toBe("success"),
   );
 }
 
@@ -721,6 +758,7 @@ describe("CreateIssueModal", () => {
     mockParentIssue.value = null;
     mockQuickCreateStore.keepOpen = false;
     mockCreateSettingsStore.issueCreateFields = DEFAULT_ISSUE_CREATE_FIELDS;
+    mockCreateSettingsStore.defaultProjectByUser = {};
     configStore.getState().setIssueAutoTitleConfig({
       supported: false,
       llmEnabled: false,
@@ -1297,6 +1335,7 @@ describe("CreateIssueModal", () => {
       assigneeType: "member",
       assigneeId: "alice",
       projectId: undefined,
+      projectCleared: false,
       startDate: null,
       dueDate: null,
       labelIds: [],
@@ -1918,7 +1957,10 @@ describe("CreateIssueModal", () => {
     await waitFor(() =>
       expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
     );
-    expect(mockSetDraft).toHaveBeenCalledWith({ projectId: undefined });
+    expect(mockSetDraft).toHaveBeenCalledWith({
+      projectId: undefined,
+      projectCleared: true,
+    });
   });
 
   it("clears an archived project passed in by the opener, and keeps a live one", async () => {
@@ -1960,12 +2002,351 @@ describe("CreateIssueModal", () => {
     expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
 
     await user.click(screen.getByTestId("project-picker"));
-    expect(mockSetDraft).toHaveBeenCalledWith({ projectId: "proj-1" });
+    expect(mockSetDraft).toHaveBeenCalledWith({ projectId: "proj-1", projectCleared: false });
 
     firstOpen.unmount();
     renderModal(<CreateIssueModal onClose={vi.fn()} />);
 
     expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-1");
+  });
+
+  it("preselects and submits the member's live default project", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default");
+    await user.type(screen.getByPlaceholderText("Issue title"), "Default project issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Default project issue", project_id: "proj-default" }),
+      ),
+    );
+  });
+
+  it.each([
+    ["archived", [{ id: "proj-default", title: "Old", archived_at: "2026-12-01T00:00:00Z" }]],
+    ["missing", []],
+  ])("ignores an %s default project", async (_kind, projects) => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, projects);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "No stale project");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "No stale project",
+      project_id: undefined,
+    });
+  });
+
+  it("does not submit the default project while the project list is still loading", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    let resolveProjects!: (value: unknown) => void;
+    mockListProjects.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveProjects = resolve; }),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryDefaults(projectKeys.list("ws-test"), { staleTime: Infinity });
+    renderModal(<CreateIssueModal onClose={vi.fn()} />, queryClient);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+    await user.type(screen.getByPlaceholderText("Issue title"), "Before projects load");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "Before projects load",
+      project_id: undefined,
+    });
+
+    await act(async () => {
+      resolveProjects({
+        projects: [{ id: "proj-default", title: "Default", archived_at: null }],
+        total: 1,
+      });
+    });
+    await waitForProjectsLoaded(queryClient);
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default"),
+    );
+  });
+
+  it("keeps an explicit project context over the preference and draft", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    mockDraftStore.draft.projectId = "proj-draft";
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-context" }} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+      { id: "proj-draft", title: "Draft", archived_at: null },
+      { id: "proj-context", title: "Context", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-context");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Context project issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: "proj-context" }),
+      ),
+    );
+  });
+
+  it("keeps an explicit no-project context over the preference and draft", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    mockDraftStore.draft.projectId = "proj-draft";
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} data={{ project_id: null }} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+      { id: "proj-draft", title: "Draft", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "No project issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "No project issue",
+      project_id: undefined,
+    });
+  });
+
+  it("prefers a drafted project over the default preference", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    mockDraftStore.draft.projectId = "proj-draft";
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+      { id: "proj-draft", title: "Draft", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-draft");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Draft project issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: "proj-draft" }),
+      ),
+    );
+  });
+
+  it("does not reapply the default after a manual clear, including on reopen", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    const projects = [
+      { id: "proj-default", title: "Default", archived_at: null },
+      { id: "proj-1", title: "Other", archived_at: null },
+    ];
+    const { view } = renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, projects);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default");
+    await user.click(screen.getByTestId("project-picker-clear"));
+    expect(mockSetDraft).toHaveBeenCalledWith({ projectId: undefined, projectCleared: true });
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+
+    view.unmount();
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, projects);
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Cleared default issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "Cleared default issue",
+      project_id: undefined,
+    });
+  });
+
+  it("does not reapply the default after a manual override while the list is loading", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    let resolveProjects!: (value: unknown) => void;
+    mockListProjects.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveProjects = resolve; }),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryDefaults(projectKeys.list("ws-test"), { staleTime: Infinity });
+    renderModal(<CreateIssueModal onClose={vi.fn()} />, queryClient);
+
+    await user.click(screen.getByTestId("project-picker"));
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-1");
+
+    await act(async () => {
+      resolveProjects({
+        projects: [
+          { id: "proj-default", title: "Default", archived_at: null },
+          { id: "proj-1", title: "Other", archived_at: null },
+        ],
+        total: 2,
+      });
+    });
+    await waitForProjectsLoaded(queryClient);
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-1");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Overridden default issue");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() =>
+      expect(mockCreateIssue).toHaveBeenCalledWith(
+        expect.objectContaining({ project_id: "proj-1" }),
+      ),
+    );
+  });
+
+  it("keeps a cleared project through keep-open when a default exists", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+      { id: "proj-1", title: "Other", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default");
+    await user.click(screen.getByTestId("project-picker-clear"));
+    await user.type(screen.getByPlaceholderText("Issue title"), "First cleared");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByPlaceholderText("Issue title")).toHaveValue(""));
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+    expect(mockDraftStore.draft.projectCleared).toBe(true);
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Second cleared");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(2));
+    expect(mockCreateIssue.mock.calls[1]?.[0]).toMatchObject({
+      title: "Second cleared",
+      project_id: undefined,
+    });
+  });
+
+  it("keeps an untouched default through keep-open", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(<CreateIssueModal onClose={vi.fn()} />, [
+      { id: "proj-default", title: "Default", archived_at: null },
+    ]);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default");
+    await user.type(screen.getByPlaceholderText("Issue title"), "First default");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "First default",
+      project_id: "proj-default",
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("Issue title")).toHaveValue(""));
+    expect(mockDraftStore.draft).toMatchObject({
+      projectId: undefined,
+      projectCleared: false,
+    });
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default");
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "Second default");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(2));
+    expect(mockCreateIssue.mock.calls[1]?.[0]).toMatchObject({
+      title: "Second default",
+      project_id: "proj-default",
+    });
+  });
+
+  it("applies the default to the next keep-open issue after a pre-load submit", async () => {
+    const user = userEvent.setup();
+    mockQuickCreateStore.keepOpen = true;
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    let resolveProjects!: (value: unknown) => void;
+    mockListProjects.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveProjects = resolve; }),
+    );
+    const queryClient = createQueryClient();
+    queryClient.setQueryDefaults(projectKeys.list("ws-test"), { staleTime: Infinity });
+    renderModal(<CreateIssueModal onClose={vi.fn()} />, queryClient);
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+    await user.type(screen.getByPlaceholderText("Issue title"), "Before projects load");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "Before projects load",
+      project_id: undefined,
+    });
+    await waitFor(() => expect(screen.getByPlaceholderText("Issue title")).toHaveValue(""));
+    expect(mockDraftStore.draft).toMatchObject({
+      projectId: undefined,
+      projectCleared: false,
+    });
+
+    await act(async () => {
+      resolveProjects({
+        projects: [{ id: "proj-default", title: "Default", archived_at: null }],
+        total: 1,
+      });
+    });
+    await waitForProjectsLoaded(queryClient);
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "proj-default"),
+    );
+
+    await user.type(screen.getByPlaceholderText("Issue title"), "After projects load");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(2));
+    expect(mockCreateIssue.mock.calls[1]?.[0]).toMatchObject({
+      title: "After projects load",
+      project_id: "proj-default",
+    });
+  });
+
+  it("does not apply the default while a parent issue is set", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(
+      <CreateIssueModal onClose={vi.fn()} data={{ parent_issue_id: "parent-1" }} />,
+      [{ id: "proj-default", title: "Default", archived_at: null }],
+    );
+
+    expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none");
+    await user.type(screen.getByPlaceholderText("Issue title"), "Child without project");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "Child without project",
+      parent_issue_id: "parent-1",
+      project_id: undefined,
+    });
+  });
+
+  it("drops an archived explicit project to none instead of the default", async () => {
+    const user = userEvent.setup();
+    mockCreateSettingsStore.defaultProjectByUser = { "user-1": "proj-default" };
+    renderWithProjects(
+      <CreateIssueModal onClose={vi.fn()} data={{ project_id: "proj-archived" }} />,
+      [
+        { id: "proj-archived", title: "Old", archived_at: "2026-12-01T00:00:00Z" },
+        { id: "proj-default", title: "Default", archived_at: null },
+      ],
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("project-picker")).toHaveAttribute("data-project-id", "none"),
+    );
+    await user.type(screen.getByPlaceholderText("Issue title"), "Archived explicit project");
+    await user.click(screen.getByRole("button", { name: "Create issue" }));
+    await waitFor(() => expect(mockCreateIssue).toHaveBeenCalledTimes(1));
+    expect(mockCreateIssue.mock.calls[0]?.[0]).toMatchObject({
+      title: "Archived explicit project",
+      project_id: undefined,
+    });
   });
 
   it("keeps captured context separate from the upstream description scroller", () => {
