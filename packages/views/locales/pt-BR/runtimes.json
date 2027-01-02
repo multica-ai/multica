@@ -745,6 +745,19 @@
     "short_session_hours": "{{hours}} h",
     "partial_limit": "Limite parcial",
     "synced_ago": "Sincronizado {{ago}}",
-    "verdict_ahead_short": "Acima do ritmo · acaba em ~{{duration}}"
+    "verdict_ahead_short": "Acima do ritmo · acaba em ~{{duration}}",
+    "hide_runtime": "Ocultar cota deste ambiente",
+    "hidden_group_one": "{{count}} oculto",
+    "hidden_group_other": "{{count}} ocultos",
+    "restore": "Mostrar",
+    "restore_all": "Mostrar todos",
+    "hidden_empty_title": "Todos os ambientes estão ocultos",
+    "hidden_empty_hint": "A verificação de cota e o agendamento de tarefas não são afetados",
+    "hide_in_panel": "Ocultar no painel de cotas",
+    "show_in_panel": "Mostrar no painel de cotas",
+    "hidden_announce": "\"{{name}}\" oculto",
+    "restored_announce": "\"{{name}}\" restaurado",
+    "restored_all_announce": "Todos os ambientes restaurados",
+    "save_failed": "Não foi possível salvar. Tente novamente."
   }
 }

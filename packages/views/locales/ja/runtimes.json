@@ -728,6 +728,18 @@
     "short_session_hours": "{{hours}}時間",
     "partial_limit": "一部上限",
     "synced_ago": "{{ago}}に同期",
-    "verdict_ahead_short": "ペース超過 · 約{{duration}}で到達"
+    "verdict_ahead_short": "ペース超過 · 約{{duration}}で到達",
+    "hide_runtime": "このランタイムの残量を非表示",
+    "hidden_group_other": "非表示 {{count}} 件",
+    "restore": "再表示",
+    "restore_all": "すべて再表示",
+    "hidden_empty_title": "すべてのランタイムが非表示です",
+    "hidden_empty_hint": "残量チェックやタスク実行には影響しません",
+    "hide_in_panel": "残量パネルから非表示",
+    "show_in_panel": "残量パネルに表示",
+    "hidden_announce": "「{{name}}」を非表示にしました",
+    "restored_announce": "「{{name}}」を再表示しました",
+    "restored_all_announce": "すべてのランタイムを再表示しました",
+    "save_failed": "保存できませんでした。もう一度お試しください"
   }
 }

@@ -745,6 +745,19 @@
     "short_session_hours": "{{hours}}h",
     "partial_limit": "Partial limit",
     "synced_ago": "Synced {{ago}}",
-    "verdict_ahead_short": "Ahead of pace · runs out in ~{{duration}}"
+    "verdict_ahead_short": "Ahead of pace · runs out in ~{{duration}}",
+    "hide_runtime": "Hide this runtime's quota",
+    "hidden_group_one": "{{count}} hidden",
+    "hidden_group_other": "{{count}} hidden",
+    "restore": "Show",
+    "restore_all": "Show all",
+    "hidden_empty_title": "All runtimes hidden",
+    "hidden_empty_hint": "Quota checks and task scheduling are unaffected",
+    "hide_in_panel": "Hide from quota panel",
+    "show_in_panel": "Show in quota panel",
+    "hidden_announce": "Hidden \"{{name}}\"",
+    "restored_announce": "Restored \"{{name}}\"",
+    "restored_all_announce": "Restored all runtimes",
+    "save_failed": "Couldn't save. Please try again."
   }
 }

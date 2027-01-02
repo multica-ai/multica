@@ -2,8 +2,9 @@
 
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Toaster } from "sonner";
 import type { AgentRuntime, RuntimeRateLimitsResponse } from "@multica/core/types";
 import { I18nProvider } from "@multica/core/i18n/react";
 import enCommon from "../../locales/en/common.json";
@@ -12,8 +13,26 @@ import enRuntimes from "../../locales/en/runtimes.json";
 const TEST_RESOURCES = { en: { common: enCommon, runtimes: enRuntimes } };
 
 const getRuntimeRateLimits = vi.hoisted(() => vi.fn());
+const getIssueViewPreference = vi.hoisted(() => vi.fn());
+const putIssueViewPreference = vi.hoisted(() => vi.fn());
+const memberState = vi.hoisted(() => ({
+  role: "member" as "owner" | "admin" | "member" | "guest" | null,
+}));
 vi.mock("@multica/core/api", () => ({
-  api: { getRuntimeRateLimits },
+  api: {
+    getRuntimeRateLimits,
+    getIssueViewPreference,
+    putIssueViewPreference,
+  },
+}));
+
+vi.mock("@multica/core/permissions", () => ({
+  useCurrentMember: () => ({
+    userId: "user-1",
+    role: memberState.role,
+    member: memberState.role ? { user_id: "user-1", role: memberState.role } : null,
+    isLoading: memberState.role === null,
+  }),
 }));
 
 vi.mock("../../common/use-viewing-timezone", () => ({
@@ -62,6 +81,7 @@ function Wrapper({ children }: { children: ReactNode }) {
     <QueryClientProvider client={client}>
       <I18nProvider locale="en" resources={TEST_RESOURCES}>
         {children}
+        <Toaster />
       </I18nProvider>
     </QueryClientProvider>
   );
@@ -70,7 +90,24 @@ function Wrapper({ children }: { children: ReactNode }) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(NOW);
+  memberState.role = "member";
   getRuntimeRateLimits.mockReset();
+  let storedPref = {
+    scope_type: "runtime_quota",
+    scope_id: "user-1",
+    prefs: { hidden: [], order: [], hidden_runtime_ids: [] as string[] },
+    updated_at: "2026-11-16T11:00:00Z",
+  };
+  getIssueViewPreference.mockReset().mockImplementation(async () => storedPref);
+  putIssueViewPreference.mockReset().mockImplementation(async (data: { prefs: Record<string, unknown> }) => {
+    storedPref = {
+      scope_type: "runtime_quota",
+      scope_id: "user-1",
+      prefs: { hidden: [], order: [], hidden_runtime_ids: [], ...data.prefs },
+      updated_at: "2026-11-16T11:46:00Z",
+    };
+    return storedPref;
+  });
 });
 
 afterEach(() => {
@@ -206,6 +243,76 @@ describe("RateLimitSection", () => {
     render(<RateLimitSection runtime={{ ...RUNTIME, provider: "copilot" }} />, { wrapper: Wrapper });
     expect(await screen.findByText("Premium")).toBeInTheDocument();
     expect(screen.getByText("75% left")).toBeInTheDocument();
+  });
+
+  it("toggles hiding a shared runtime in the quota panel using personal preferences", async () => {
+    getRuntimeRateLimits.mockResolvedValue(SNAPSHOT);
+    render(
+      <RateLimitSection runtime={{ ...RUNTIME, id: "rt-shared", owner_id: "other-user", visibility: "public" }} />,
+      { wrapper: Wrapper },
+    );
+
+    const hideBtn = await screen.findByRole("button", { name: "Hide from quota panel" });
+    fireEvent.click(hideBtn);
+
+    expect(await screen.findByRole("button", { name: "Show in quota panel" })).toBeInTheDocument();
+    expect(putIssueViewPreference).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope_type: "runtime_quota",
+        prefs: { hidden_runtime_ids: ["rt-shared"] },
+        changed_keys: ["hidden_runtime_ids"],
+      }),
+      undefined,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Show in quota panel" }));
+    expect(await screen.findByRole("button", { name: "Hide from quota panel" })).toBeInTheDocument();
+    expect(putIssueViewPreference).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope_type: "runtime_quota",
+        prefs: { hidden_runtime_ids: [] },
+        changed_keys: ["hidden_runtime_ids"],
+      }),
+      undefined,
+    );
+  });
+
+  it("rolls back the detail toggle and shows an error toast when saving fails", async () => {
+    getRuntimeRateLimits.mockResolvedValue(SNAPSHOT);
+    putIssueViewPreference.mockRejectedValueOnce(new Error("boom"));
+    render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Hide from quota panel" }));
+    expect(await screen.findByText("Couldn't save. Please try again.")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Hide from quota panel" })).toBeInTheDocument(),
+    );
+  });
+
+  it("hides the toggle when there is no quota data and not hidden, but keeps show when already hidden", async () => {
+    getRuntimeRateLimits.mockResolvedValue({ rate_limits: null });
+    const { unmount } = render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(await screen.findByText("No limit data yet")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /quota panel/i })).not.toBeInTheDocument();
+    unmount();
+
+    getIssueViewPreference.mockResolvedValue({
+      scope_type: "runtime_quota",
+      scope_id: "user-1",
+      prefs: { hidden: [], order: [], hidden_runtime_ids: [RUNTIME.id] },
+      updated_at: "2026-11-16T11:00:00Z",
+    });
+    render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(await screen.findByRole("button", { name: "Show in quota panel" })).toBeInTheDocument();
+  });
+
+  it("does not query quota prefs or show the toggle for guests", async () => {
+    memberState.role = "guest";
+    getRuntimeRateLimits.mockResolvedValue(SNAPSHOT);
+    render(<RateLimitSection runtime={RUNTIME} />, { wrapper: Wrapper });
+    expect(await screen.findByText("5-hour session")).toBeInTheDocument();
+    expect(getIssueViewPreference).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /quota panel/i })).not.toBeInTheDocument();
   });
 });
 

@@ -745,6 +745,19 @@
     "short_session_hours": "{{hours}} h",
     "partial_limit": "Limite partielle",
     "synced_ago": "Synchronisé {{ago}}",
-    "verdict_ahead_short": "Rythme élevé · épuisé dans ~{{duration}}"
+    "verdict_ahead_short": "Rythme élevé · épuisé dans ~{{duration}}",
+    "hide_runtime": "Masquer le quota de cet environnement",
+    "hidden_group_one": "{{count}} masqué",
+    "hidden_group_other": "{{count}} masqués",
+    "restore": "Afficher",
+    "restore_all": "Tout afficher",
+    "hidden_empty_title": "Tous les environnements sont masqués",
+    "hidden_empty_hint": "La vérification des quotas et la planification des tâches ne sont pas affectées",
+    "hide_in_panel": "Masquer dans le panneau des quotas",
+    "show_in_panel": "Afficher dans le panneau des quotas",
+    "hidden_announce": "\"{{name}}\" masqué",
+    "restored_announce": "\"{{name}}\" affiché à nouveau",
+    "restored_all_announce": "Tous les environnements sont affichés à nouveau",
+    "save_failed": "Enregistrement impossible. Veuillez réessayer."
   }
 }
