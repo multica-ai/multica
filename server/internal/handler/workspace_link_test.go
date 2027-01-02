@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -420,6 +421,92 @@ func TestWorkspaceLinkCrossWorkspaceProject(t *testing.T) {
 	req = newRequest("GET", "/api/links?workspace_id="+ws+"&project_id="+project.ID, nil)
 	req.Header.Set("X-Workspace-ID", ws)
 	testutil.Call(t, testHandler.ListWorkspaceLinks, req).Want(http.StatusNotFound)
+}
+
+func TestWorkspaceLinkCleanupDoesNotInvertProjectLock(t *testing.T) {
+	for _, tc := range []struct {
+		name, method string
+		project      bool
+		want         int
+		run          func(*Handler, http.ResponseWriter, *http.Request)
+	}{
+		{"patch link", http.MethodPatch, false, http.StatusOK, (*Handler).UpdateWorkspaceLink},
+		{"delete link", http.MethodDelete, false, http.StatusNoContent, (*Handler).DeleteWorkspaceLink},
+		{"delete project", http.MethodDelete, true, http.StatusNoContent, (*Handler).DeleteProject},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ws := dbfx.Workspace(t, "Link cleanup", "link-cleanup-"+uuid.NewString())
+			dbfx.Member(t, ws, testUserID, "owner")
+			project := dbfx.Insert(t, "project", testutil.Cols{"workspace_id": ws, "title": "Launch"})
+			link := dbfx.Insert(t, "workspace_link", testutil.Cols{
+				"workspace_id": ws, "project_id": project, "name": "Dashboard",
+				"url_template": "https://example.com/dashboard",
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cfg := testPool.Config()
+			cfg.MaxConns = 1
+			pool, err := pgxpool.NewWithConfig(ctx, cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			conn, err := pool.Acquire(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := int32(conn.Conn().PgConn().PID())
+			conn.Release()
+			teardown, err := testPool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer teardown.Rollback(t.Context())
+			q := testHandler.Queries.WithTx(teardown)
+			if _, err := q.LockWorkspaceForDelete(ctx, parseUUID(ws)); err != nil {
+				t.Fatal(err)
+			}
+			// Pause workspace teardown after its link sweep and before it takes
+			// the project lock. Only the new fixture's row is touched.
+			if _, err := teardown.Exec(ctx, "DELETE FROM workspace_link WHERE id = $1", link); err != nil {
+				t.Fatal(err)
+			}
+			id, path := link, "/api/links/"+link
+			if tc.project {
+				id, path = project, "/api/projects/"+project
+			}
+			req := newRequest(tc.method, path, map[string]any{"name": "Release dashboard"})
+			req.Header.Set("X-Workspace-ID", ws)
+			req = withURLParam(req.WithContext(ctx), "id", id)
+			h := &Handler{Queries: db.New(pool), TxStarter: pool, Bus: events.New()}
+			done := make(chan *httptest.ResponseRecorder, 1)
+			var worker sync.WaitGroup
+			worker.Go(func() {
+				w := httptest.NewRecorder()
+				tc.run(h, w, req)
+				done <- w
+			})
+			defer func() {
+				cancel()
+				worker.Wait()
+			}()
+			waitForBlockedWriter(t, ctx, pid)
+			if _, err := teardown.Exec(ctx, "SELECT id FROM project WHERE id = $1 FOR UPDATE NOWAIT", project); err != nil {
+				t.Fatalf("workspace cleanup cannot lock the project while the concurrent write is waiting: %v", err)
+			}
+			if err := teardown.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case w := <-done:
+				if w.Code != tc.want {
+					t.Fatalf("want %d after teardown releases locks, got %d: %s", tc.want, w.Code, w.Body.String())
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
 }
 
 func TestWorkspaceLinkProjectDeletion(t *testing.T) {
