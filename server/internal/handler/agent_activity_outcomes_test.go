@@ -112,14 +112,14 @@ func TestWorkspaceAgentActivity30dOriginatorFilter(t *testing.T) {
 	const callerB = "5b1f6e1a-0000-4000-8000-0000000000d4"
 	mkTask := func(caller string) {
 		dbfx.Task(t, agentID, testutil.Cols{
-			"issue_id":             issueID,
-			"runtime_id":           runtimeID,
-			"status":               "completed",
-			"originator_user_id":   caller,
-			"accountable_user_id":  caller,
-			"started_at":           testutil.Raw("now() - interval '5 minutes'"),
-			"completed_at":         testutil.Raw("now()"),
-			"created_at":           testutil.Raw("now()"),
+			"issue_id":            issueID,
+			"runtime_id":          runtimeID,
+			"status":              "completed",
+			"originator_user_id":  caller,
+			"accountable_user_id": caller,
+			"started_at":          testutil.Raw("now() - interval '5 minutes'"),
+			"completed_at":        testutil.Raw("now()"),
+			"created_at":          testutil.Raw("now()"),
 		})
 	}
 	mkTask(callerA)
