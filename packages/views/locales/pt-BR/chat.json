@@ -314,7 +314,7 @@
   "no_agent_banner": "Você precisa de um agente para começar a conversar.",
   "archived_agent_banner": "{{name}} está arquivado, então este chat é somente leitura.",
   "archived_session_banner": "Esta conversa está arquivada e é somente leitura.",
-  "archived_project_banner": "Este projeto está arquivado e é somente leitura.",
+  "archived_project_banner": "Este projeto está arquivado, então este chat é somente leitura.",
   "agent_access_revoked_banner": "Você não tem mais permissão para executar {{name}} — esta conversa é somente leitura. Peça ao proprietário do agente para restaurar o acesso.",
   "runtime_required_banner": {
     "fallback_name": "O agente",

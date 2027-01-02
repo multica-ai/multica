@@ -56,7 +56,7 @@ describe("chat status banners", () => {
 
     renderWithI18n(<ArchivedSessionBanner variant="project" />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      "This project is archived and read-only.",
+      "This project is archived, so this chat is read-only.",
     );
   });
 
@@ -75,7 +75,7 @@ describe("chat status banners", () => {
     );
     unmount();
 
-    renderWithI18n(
+    const { unmount: unmountNoPerm } = renderWithI18n(
       <NavigationProvider value={makeAdapter()}>
         <RuntimeRequiredBanner agentId="agent-1" agentName="Lambda" canEditAgent={false} />
       </NavigationProvider>,
@@ -83,6 +83,19 @@ describe("chat status banners", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       "Lambda needs a runtime before it can reply. Ask the agent owner or a workspace admin to bind one.",
     );
+    expect(screen.queryByRole("button", { name: "Bind runtime" })).toBeNull();
+    unmountNoPerm();
+
+    renderWithI18n(
+      <NavigationProvider value={makeAdapter()}>
+        <RuntimeRequiredBanner agentId="agent-1" agentName="Lambda" canEditAgent={null} />
+      </NavigationProvider>,
+    );
+    const pendingBanner = screen.getByRole("status");
+    expect(pendingBanner).toHaveTextContent(
+      "Lambda needs a runtime before it can reply.",
+    );
+    expect(pendingBanner).not.toHaveTextContent(/ask the agent owner/i);
     expect(screen.queryByRole("button", { name: "Bind runtime" })).toBeNull();
   });
 });

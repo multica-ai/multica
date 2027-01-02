@@ -74,10 +74,10 @@ vi.mock("./archived-session-banner", () => ({
   ),
 }));
 vi.mock("./runtime-required-banner", () => ({
-  RuntimeRequiredBanner: ({ canEditAgent }: { canEditAgent?: boolean }) => (
+  RuntimeRequiredBanner: ({ canEditAgent }: { canEditAgent?: boolean | null }) => (
     <div
       data-testid="banner-runtime"
-      data-can-edit-agent={String(canEditAgent ?? true)}
+      data-can-edit-agent={canEditAgent === null ? "null" : String(canEditAgent ?? true)}
     />
   ),
 }));
@@ -107,6 +107,7 @@ function makeConversation(overrides: Partial<ChatConversation> = {}): ChatConver
     noAgent: false,
     isAgentArchived: false,
     isAgentAccessRevoked: false,
+    isPermissionPending: false,
     isAgentRuntimeBound: true,
     isAgentRuntimeRequired: false,
     canEditAgent: true,
@@ -256,12 +257,53 @@ describe("ChatConversationBody", () => {
       inputDisabled: true,
       statusBannerKind: "runtime_required",
     });
-    renderStage(runtimeConv);
+    const { unmount: unmountRuntime } = renderStage(runtimeConv);
     expect(screen.getByTestId("banner-runtime")).toHaveAttribute(
       "data-can-edit-agent",
       "false",
     );
+    expect(captured.chatInputProps?.agentRuntimeRequired).toBe(true);
     expect(captured.chatInputProps?.canEditAgent).toBe(false);
+    unmountRuntime();
+
+    // Archived chat with an unbound agent keeps the archived reason instead of
+    // passing agentRuntimeRequired into ChatInput.
+    const archivedUnboundConv = makeConversation({
+      isReadOnly: true,
+      isAgentRuntimeBound: false,
+      isAgentRuntimeRequired: true,
+      canEditAgent: true,
+      canSend: false,
+      inputDisabled: true,
+      statusBannerKind: "session_archived",
+    });
+    const { unmount: unmountArchivedUnbound } = renderStage(archivedUnboundConv);
+    expect(screen.getByTestId("banner-session-archived")).toHaveAttribute(
+      "data-variant",
+      "session",
+    );
+    expect(captured.chatInputProps?.agentRuntimeRequired).toBe(false);
+    expect(captured.chatInputProps?.permissionPending).toBe(false);
+    unmountArchivedUnbound();
+
+    // While role is unknown, RuntimeRequiredBanner and ChatInput both get
+    // canEditAgent: null and permissionPending: true.
+    const unknownRoleRuntimeConv = makeConversation({
+      isAgentRuntimeBound: false,
+      isAgentRuntimeRequired: true,
+      isPermissionPending: true,
+      canEditAgent: null,
+      canSend: false,
+      inputDisabled: true,
+      statusBannerKind: "runtime_required",
+    });
+    renderStage(unknownRoleRuntimeConv);
+    expect(screen.getByTestId("banner-runtime")).toHaveAttribute(
+      "data-can-edit-agent",
+      "null",
+    );
+    expect(captured.chatInputProps?.canEditAgent).toBeNull();
+    expect(captured.chatInputProps?.permissionPending).toBe(true);
   });
 
   it("supports floating Chat unmountMessagesWhenInactive and enables ImageReplyContext while open", () => {

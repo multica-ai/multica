@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   listChatMessagesPage: vi.fn(),
   getPendingChatTask: vi.fn(),
   listChatSessionWakeups: vi.fn(),
+  listMembers: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
 }));
@@ -57,6 +58,7 @@ vi.mock("@multica/core/api", async (importOriginal) => {
       listChatMessagesPage: (...args: unknown[]) => mocks.listChatMessagesPage(...args),
       getPendingChatTask: (...args: unknown[]) => mocks.getPendingChatTask(...args),
       listChatSessionWakeups: (...args: unknown[]) => mocks.listChatSessionWakeups(...args),
+      listMembers: (...args: unknown[]) => mocks.listMembers(...args),
     },
   };
 });
@@ -272,6 +274,9 @@ describe("useChatConversation shared engine", () => {
     mocks.listChatMessagesPage.mockResolvedValue({ messages: [], limit: 50, has_more: false });
     mocks.getPendingChatTask.mockResolvedValue(null);
     mocks.listChatSessionWakeups.mockResolvedValue([]);
+    mocks.listMembers.mockResolvedValue([
+      { user_id: "user-1", role: "member" } as unknown as MemberWithUser,
+    ]);
   });
 
   it("gates revoked invoke permissions up front and clears slash skills", async () => {
@@ -317,12 +322,24 @@ describe("useChatConversation shared engine", () => {
     expect(archivedResult.current.inputDisabled).toBe(true);
     expect(archivedResult.current.canEditAgent).toBe(true);
 
+    const { result: archivedUnboundResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedUnboundAgent,
+      isReadOnly: true,
+      memberRole: "admin",
+    });
+    expect(archivedUnboundResult.current.statusBannerKind).toBe("session_archived");
+    expect(archivedUnboundResult.current.isAgentRuntimeRequired).toBe(false);
+    expect(archivedUnboundResult.current.canSend).toBe(false);
+    expect(archivedUnboundResult.current.inputDisabled).toBe(true);
+
     const { result: memberResult } = renderConversation(qc, {
       sessionId: SESSION_ID,
       agent: sharedUnboundAgent,
       memberRole: "member",
     });
     expect(memberResult.current.statusBannerKind).toBe("runtime_required");
+    expect(memberResult.current.isAgentRuntimeRequired).toBe(true);
     expect(memberResult.current.canEditAgent).toBe(false);
 
     const { result: adminResult } = renderConversation(qc, {
@@ -331,7 +348,147 @@ describe("useChatConversation shared engine", () => {
       memberRole: "admin",
     });
     expect(adminResult.current.statusBannerKind).toBe("runtime_required");
+    expect(adminResult.current.isAgentRuntimeRequired).toBe(true);
     expect(adminResult.current.canEditAgent).toBe(true);
+  });
+
+  it("blocks sending without showing permission messages or bind access while the member list is delayed", async () => {
+    const sharedBoundAgent = {
+      ...ownedAgent,
+      id: "agent-shared-bound",
+      owner_id: "other-user",
+      runtime_id: "rt-1",
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace", target_id: "ws-1" }],
+    } as unknown as Agent;
+    const sharedUnboundAgent = {
+      ...sharedBoundAgent,
+      id: "agent-shared-unbound",
+      runtime_id: null,
+    } as unknown as Agent;
+
+    let resolveMembers!: (value: MemberWithUser[]) => void;
+    mocks.listMembers.mockImplementation(
+      () =>
+        new Promise<MemberWithUser[]>((resolve) => {
+          resolveMembers = resolve;
+        }),
+    );
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    qc.setQueryData(chatKeys.messagesPage(SESSION_ID), {
+      pages: [{ messages: [], limit: 50, has_more: false }],
+      pageParams: [null],
+    });
+    qc.setQueryData(chatKeys.wakeups(SESSION_ID), []);
+
+    const { result: boundResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedBoundAgent,
+    });
+    const { result: unboundResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedUnboundAgent,
+    });
+
+    // While members are still loading, neither agent shows a permission error
+    // or bind access, and sending stays blocked.
+    expect(boundResult.current.isPermissionPending).toBe(true);
+    expect(boundResult.current.isAgentAccessRevoked).toBe(false);
+    expect(boundResult.current.statusBannerKind).toBeNull();
+    expect(boundResult.current.canSend).toBe(false);
+    expect(boundResult.current.inputDisabled).toBe(true);
+
+    expect(unboundResult.current.isPermissionPending).toBe(true);
+    expect(unboundResult.current.isAgentAccessRevoked).toBe(false);
+    expect(unboundResult.current.statusBannerKind).toBe("runtime_required");
+    expect(unboundResult.current.canEditAgent).toBeNull();
+    expect(unboundResult.current.canSend).toBe(false);
+    expect(unboundResult.current.inputDisabled).toBe(true);
+
+    let accepted = true;
+    await act(async () => {
+      accepted = await boundResult.current.handleSend("hello while loading");
+    });
+    expect(accepted).toBe(false);
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
+
+    // Once the member list arrives, admin gets bind access and bound agent unlocks.
+    await act(async () => {
+      resolveMembers([{ user_id: "user-1", role: "admin" } as unknown as MemberWithUser]);
+    });
+
+    await waitFor(() => {
+      expect(boundResult.current.isPermissionPending).toBe(false);
+      expect(boundResult.current.isAgentAccessRevoked).toBe(false);
+      expect(boundResult.current.canSend).toBe(true);
+      expect(boundResult.current.inputDisabled).toBe(false);
+      expect(unboundResult.current.isPermissionPending).toBe(false);
+      expect(unboundResult.current.canEditAgent).toBe(true);
+    });
+  });
+
+  it("keeps sending blocked without false permission messages when the member list request fails", async () => {
+    const sharedBoundAgent = {
+      ...ownedAgent,
+      id: "agent-shared-bound-fail",
+      owner_id: "other-user",
+      runtime_id: "rt-1",
+      permission_mode: "public_to",
+      invocation_targets: [{ target_type: "workspace", target_id: "ws-1" }],
+    } as unknown as Agent;
+    const sharedUnboundAgent = {
+      ...sharedBoundAgent,
+      id: "agent-shared-unbound-fail",
+      runtime_id: null,
+    } as unknown as Agent;
+
+    mocks.listMembers.mockRejectedValue(new Error("members unavailable"));
+
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    qc.setQueryData(chatKeys.messagesPage(SESSION_ID), {
+      pages: [{ messages: [], limit: 50, has_more: false }],
+      pageParams: [null],
+    });
+    qc.setQueryData(chatKeys.wakeups(SESSION_ID), []);
+
+    const { result: boundResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedBoundAgent,
+    });
+    const { result: unboundResult } = renderConversation(qc, {
+      sessionId: SESSION_ID,
+      agent: sharedUnboundAgent,
+    });
+
+    await waitFor(() => expect(mocks.listMembers).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(qc.getQueryState(memberListOptions("ws-1").queryKey)?.status).toBe("error"),
+    );
+
+    expect(boundResult.current.isPermissionPending).toBe(true);
+    expect(boundResult.current.isAgentAccessRevoked).toBe(false);
+    expect(boundResult.current.statusBannerKind).toBeNull();
+    expect(boundResult.current.canSend).toBe(false);
+    expect(boundResult.current.inputDisabled).toBe(true);
+
+    expect(unboundResult.current.isPermissionPending).toBe(true);
+    expect(unboundResult.current.isAgentAccessRevoked).toBe(false);
+    expect(unboundResult.current.statusBannerKind).toBe("runtime_required");
+    expect(unboundResult.current.canEditAgent).toBeNull();
+    expect(unboundResult.current.canSend).toBe(false);
+    expect(unboundResult.current.inputDisabled).toBe(true);
+
+    let accepted = true;
+    await act(async () => {
+      accepted = await boundResult.current.handleSend("hello after failure");
+    });
+    expect(accepted).toBe(false);
+    expect(mocks.sendChatMessage).not.toHaveBeenCalled();
   });
 
   it("defers Stop pressed while a send is in flight and restores the draft to draftKeyOverride", async () => {

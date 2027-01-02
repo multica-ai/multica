@@ -306,7 +306,7 @@
   "no_agent_banner": "チャットを始めるにはエージェントが必要です。",
   "archived_agent_banner": "{{name}} はアーカイブされているため、このチャットは読み取り専用です。",
   "archived_session_banner": "この会話はアーカイブされており、読み取り専用です。",
-  "archived_project_banner": "このプロジェクトはアーカイブされており、読み取り専用です。",
+  "archived_project_banner": "このプロジェクトはアーカイブされているため、このチャットは読み取り専用です。",
   "agent_access_revoked_banner": "{{name}} を実行する権限がありません。この会話は読み取り専用です。エージェントの所有者にアクセスの復元を依頼してください。",
   "runtime_required_banner": {
     "fallback_name": "このエージェント",

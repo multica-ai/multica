@@ -482,32 +482,35 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
   const internalInputRef = useRef<ChatInputHandle>(null);
   const inputRef = externalInputRef ?? internalInputRef;
 
-  const { data: members = [] } = useQuery({
+  const { data: members } = useQuery({
     ...memberListOptions(wsId),
     enabled: memberRoleOverride === undefined,
   });
+  const isMemberRoleKnown = memberRoleOverride !== undefined || members !== undefined;
   const memberRole =
     memberRoleOverride !== undefined
       ? memberRoleOverride
-      : members.find((m) => m.user_id === user?.id)?.role;
+      : members?.find((m) => m.user_id === user?.id)?.role;
 
   const isAgentArchived = Boolean(agent?.archived_at);
   const isAgentRuntimeBound = Boolean(agent && hasAgentRuntime(agent));
+  const isPermissionPending = Boolean(agent && !isMemberRoleKnown);
   const isAgentAccessRevoked = Boolean(
-    agent && !canAssignAgent(agent, user?.id, memberRole),
+    agent && isMemberRoleKnown && !canAssignAgent(agent, user?.id, memberRole),
   );
-  const canEditAgent = Boolean(
-    agent &&
-      canEditAgentPermission(agent, {
-        userId: user?.id ?? null,
-        role: (memberRole as MemberRole | undefined) ?? null,
-      }).allowed,
-  );
+  const canEditAgent: boolean | null = !agent
+    ? false
+    : !isMemberRoleKnown
+      ? null
+      : canEditAgentPermission(agent, {
+          userId: user?.id ?? null,
+          role: (memberRole as MemberRole | undefined) ?? null,
+        }).allowed;
 
   const resolvedSlashSkillAgent =
     slashSkillAgentProp !== undefined
       ? slashSkillAgentProp
-      : agent && !agent.archived_at && !isAgentAccessRevoked
+      : agent && !agent.archived_at && isMemberRoleKnown && !isAgentAccessRevoked
         ? agent
         : null;
   const slashSkills = useMemo(
@@ -536,6 +539,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     !isReadOnly &&
     !isAgentArchived &&
     !isAgentAccessRevoked &&
+    !isPermissionPending &&
     isAgentRuntimeBound &&
     !noAgent &&
     Boolean(agent);
@@ -543,9 +547,10 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     isReadOnly ||
     isAgentArchived ||
     isAgentAccessRevoked ||
+    isPermissionPending ||
     !isAgentRuntimeBound;
   const inputNoAgent = inputNoAgentOverride ?? noAgent;
-  const isAgentRuntimeRequired = Boolean(agent && !isAgentRuntimeBound);
+  const isAgentRuntimeRequired = statusBannerKind === "runtime_required";
   const uploadEnabled = Boolean(agent) && !inputDisabled && !inputNoAgent;
 
   const { data: rawPendingTask, isLoading: pendingTaskLoading } = useQuery(
@@ -1084,6 +1089,13 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
         });
         return false;
       }
+      if (!isMemberRoleKnown) {
+        apiLogger.warn("sendChatMessage skipped: workspace member role not loaded", {
+          sessionId,
+          agentId: agent.id,
+        });
+        return false;
+      }
       // Snapshot current live pending state (preferring rawPendingTaskRef and
       // checking cache only when a chained FIFO send already updated it) so
       // rapid back-to-back sends never act on stale render state.
@@ -1460,6 +1472,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
       isAgentAccessRevoked,
       isAgentArchived,
       isAgentRuntimeBound,
+      isMemberRoleKnown,
       isReadOnly,
       onSendAccepted,
       qc,
@@ -1524,6 +1537,7 @@ export function useChatConversationCore(options: UseChatConversationCoreOptions)
     noAgent,
     isAgentArchived,
     isAgentAccessRevoked,
+    isPermissionPending,
     isAgentRuntimeBound,
     isAgentRuntimeRequired,
     canEditAgent,

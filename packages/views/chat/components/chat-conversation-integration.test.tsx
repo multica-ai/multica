@@ -1193,5 +1193,28 @@ describe("Shared conversation integration (in-flight Stop & messagesPage observe
       await waitFor(() => expect(mocks.sendChatMessage).toHaveBeenCalledTimes(1));
       expect(mocks.sendChatMessage.mock.calls[0]![3].quotedMessage).toBeUndefined();
     });
+
+    it("keeps banner, placeholder, and Send tooltip in agreement when an archived chat has an unbound agent", async () => {
+      const qc = makeQueryClient();
+      qc.setQueryData(agentListOptions("ws-1").queryKey, [
+        { ...agent, runtime_id: "" },
+      ]);
+      qc.setQueryData(chatSessionsOptions("ws-1").queryKey, [
+        { ...sessionA, status: "archived" },
+        sessionB,
+      ]);
+
+      renderWithProviders(qc, <ChatPage />);
+
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "This conversation is archived and read-only.",
+      );
+      expect(composer()).toHaveAttribute("placeholder", "This chat is archived");
+      const sendButton = screen.getByRole("button", { name: /^Send/ });
+      expect(sendButton).toHaveAttribute("aria-disabled", "true");
+      act(() => sendButton.focus());
+      expect(await screen.findByText("This chat is archived")).toBeInTheDocument();
+      expect(screen.queryByText("Bind a runtime to continue")).toBeNull();
+    });
   });
 });

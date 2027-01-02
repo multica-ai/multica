@@ -656,7 +656,7 @@ describe("ProjectWorkbenchChat Round 3 regressions", () => {
     });
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "This project is archived and read-only.",
+      "This project is archived, so this chat is read-only.",
     );
     expect(screen.getByRole("status")).not.toHaveTextContent(
       "This conversation is archived and read-only.",

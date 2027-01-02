@@ -306,7 +306,7 @@
   "no_agent_banner": "需要先有一个智能体才能开始对话。",
   "archived_agent_banner": "{{name}} 已归档，此对话为只读。",
   "archived_session_banner": "此会话已归档，当前为只读状态。",
-  "archived_project_banner": "此项目已归档，当前为只读状态。",
+  "archived_project_banner": "此项目已归档，此对话为只读。",
   "agent_access_revoked_banner": "你已没有运行 {{name}} 的权限，此会话为只读。请联系该智能体所有者恢复权限。",
   "runtime_required_banner": {
     "fallback_name": "该智能体",

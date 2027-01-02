@@ -314,7 +314,7 @@
   "no_agent_banner": "You need an agent to start chatting.",
   "archived_agent_banner": "{{name}} is archived, so this chat is read-only.",
   "archived_session_banner": "This conversation is archived and read-only.",
-  "archived_project_banner": "This project is archived and read-only.",
+  "archived_project_banner": "This project is archived, so this chat is read-only.",
   "agent_access_revoked_banner": "You no longer have permission to run {{name}} — this conversation is read-only. Ask the agent owner to restore access.",
   "runtime_required_banner": {
     "fallback_name": "The agent",

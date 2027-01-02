@@ -2544,12 +2544,16 @@ describe("ChatInput send disabled reason", () => {
     expect(sendButton()).not.toHaveAttribute("aria-disabled");
   });
 
-  it("marks the composer surface read-only when disabled without blocking draft selection", () => {
-    const { container } = renderInput({ disabled: true, agentArchived: true });
+  it("keeps the editor free of aria-disabled ancestors when only sending is blocked, while locking noAgent", () => {
+    const { container, rerender } = renderInput({ disabled: true, agentArchived: true });
     const surface = container.querySelector('[data-slot="chat-input-surface"]');
-    expect(surface).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByTestId("editor").closest('[aria-disabled="true"]')).toBeNull();
     expect(surface?.className).toContain("bg-muted/40");
     expect(surface?.className).not.toContain("pointer-events-none");
+    expect(sendButton()).toHaveAttribute("aria-disabled", "true");
+
+    rerender(element({ noAgent: true }));
+    expect(screen.getByTestId("editor").closest('[aria-disabled="true"]')).not.toBeNull();
   });
 });
 
@@ -2718,5 +2722,50 @@ describe("ChatInput session-scoped attachment uploads (MUL-12470)", () => {
       }),
     );
     expect(editorProps.last?.placeholder).toBe("This project is archived");
+
+    rerender(
+      element({
+        disabled: true,
+        agentRuntimeRequired: false,
+      }),
+    );
+    expect(editorProps.last?.placeholder).toBe("This chat is archived");
+    act(() => sendButton.blur());
+    act(() => sendButton.focus());
+    expect(await screen.findByText("This chat is archived")).toBeInTheDocument();
+  });
+
+  it("keeps sending disabled without showing archived or permission copy while role is unknown", () => {
+    const { rerender } = renderInput({
+      disabled: true,
+      permissionPending: true,
+      agentName: "Lambda",
+    });
+    fireEvent.change(screen.getByTestId("editor"), { target: { value: "unsent draft" } });
+    expect(editorProps.last?.placeholder).toBe("Message Lambda...");
+    const buttons = screen.getAllByRole("button");
+    const sendButton = buttons[buttons.length - 1]!;
+    expect(sendButton).toBeDisabled();
+    act(() => sendButton.focus());
+    expect(screen.queryByText("This chat is archived")).toBeNull();
+    expect(screen.queryByText(/no longer have permission/i)).toBeNull();
+
+    rerender(
+      element({
+        disabled: true,
+        agentRuntimeRequired: true,
+        canEditAgent: null,
+        permissionPending: true,
+        agentName: "Lambda",
+      }),
+    );
+    expect(editorProps.last?.placeholder).toBe("Message Lambda...");
+    expect(sendButton).toBeDisabled();
+    act(() => sendButton.blur());
+    act(() => sendButton.focus());
+    expect(screen.queryByText("Bind a runtime to continue")).toBeNull();
+    expect(
+      screen.queryByText("Ask the agent owner or a workspace admin to bind a runtime"),
+    ).toBeNull();
   });
 });

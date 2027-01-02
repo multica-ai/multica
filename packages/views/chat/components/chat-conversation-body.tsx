@@ -56,7 +56,7 @@ function ChatStatusBanner({
   kind: ChatStatusBannerKind;
   agentId?: string;
   agentName?: string;
-  canEditAgent?: boolean;
+  canEditAgent?: boolean | null;
 }) {
   switch (kind) {
     case "access_revoked":
@@ -545,8 +545,13 @@ export function ChatConversationBody({
             agentArchived={conversation.isAgentArchived}
             projectArchived={conversation.isProjectArchived}
             agentAccessRevoked={conversation.isAgentAccessRevoked}
-            agentRuntimeRequired={conversation.isAgentRuntimeRequired}
+            agentRuntimeRequired={statusBannerKind === "runtime_required"}
             canEditAgent={conversation.canEditAgent}
+            permissionPending={Boolean(
+              conversation.isPermissionPending &&
+                !conversation.isReadOnly &&
+                !conversation.isAgentArchived,
+            )}
             agentName={agent?.name}
             slashSkills={conversation.slashSkills}
             leftAdornment={inputLeftAdornment}

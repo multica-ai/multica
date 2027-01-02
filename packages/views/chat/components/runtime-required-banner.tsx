@@ -15,7 +15,8 @@ export function RuntimeRequiredBanner({
 }: {
   agentId: string;
   agentName?: string;
-  canEditAgent?: boolean;
+  /** `null` while the viewer's workspace role is unknown (loading or failed). */
+  canEditAgent?: boolean | null;
 }) {
   const { t } = useT("chat");
   const paths = useWorkspacePaths();
@@ -32,11 +33,11 @@ export function RuntimeRequiredBanner({
       >
         <Server className="size-3.5 shrink-0 text-warning" aria-hidden />
         <span className="min-w-0 flex-1 leading-snug">
-          {canEditAgent
-            ? t(($) => $.runtime_required_banner.message, { name })
-            : t(($) => $.runtime_required_banner.message_no_permission, { name })}
+          {canEditAgent === false
+            ? t(($) => $.runtime_required_banner.message_no_permission, { name })
+            : t(($) => $.runtime_required_banner.message, { name })}
         </span>
-        {canEditAgent && (
+        {canEditAgent === true && (
           <Button
             variant="outline"
             size="xs"
