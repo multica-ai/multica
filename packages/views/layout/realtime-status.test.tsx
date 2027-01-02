@@ -152,7 +152,7 @@ describe("RealtimeConnectionStatus", () => {
     ).toBeInTheDocument();
   });
 
-  it("forces a socket reconnect and refreshes active non-errored queries on click", async () => {
+  it.each([false, true])("forces a socket reconnect and refreshes active non-errored queries on click (icon only: %s)", async (iconOnly) => {
     const qc = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity, retry: false } },
     });
@@ -163,7 +163,7 @@ describe("RealtimeConnectionStatus", () => {
     renderWithI18n(
       <QueryClientProvider client={qc}>
         <ActiveQueries healthyFn={healthyFn} erroredFn={erroredFn} />
-        <RealtimeConnectionStatus />
+        <RealtimeConnectionStatus iconOnly={iconOnly} />
       </QueryClientProvider>,
     );
 

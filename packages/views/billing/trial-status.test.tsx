@@ -26,7 +26,7 @@ vi.mock("@multica/core/paths", () => ({
   useWorkspacePaths: () => ({ settings: () => "/acme/settings" }),
 }));
 
-function renderStatus() {
+function renderStatus(iconOnly = false) {
   const adapter: NavigationAdapter = {
     push: vi.fn(),
     replace: vi.fn(),
@@ -38,7 +38,7 @@ function renderStatus() {
   };
   return renderWithI18n(
     <NavigationProvider value={adapter}>
-      <TrialStatus wsId="ws-1" />
+      <TrialStatus wsId="ws-1" iconOnly={iconOnly} />
     </NavigationProvider>,
   );
 }
@@ -74,6 +74,16 @@ describe("TrialStatus", () => {
     expect(link).toHaveTextContent("Business trial9 days left");
     expect(link.querySelector(".icon-clock")).toBeInTheDocument();
     expect(link).not.toHaveAttribute("data-warning");
+  });
+
+  it("keeps the link, its name and the warning on the icon rail", () => {
+    h.trial = active(2, true);
+    renderStatus(true);
+
+    const link = screen.getByRole("link", { name: "Business trial, 2 days left. Open Billing." });
+    expect(link).toHaveAttribute("href", "/acme/settings?tab=billing");
+    expect(link).toHaveAttribute("data-warning");
+    expect(link).toHaveTextContent("");
   });
 
   it("warns for the last three days", () => {

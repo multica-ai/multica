@@ -682,6 +682,7 @@ export function DesktopShell() {
   // Every previewed style is built on the classic shell.
   const v1Enabled = v1LayoutEnabled && !previewStyle;
   const isV1Shell = Boolean(slug && v1Enabled);
+  const hasBottomBar = !isV1Shell && !navStyle && previewStyle !== "fused";
   const renderedPathname = useRenderedRouteStore((s) => s.pathname);
   const hasWindowOverlay = useWindowOverlayStore((s) => s.overlay !== null);
 
@@ -793,7 +794,7 @@ export function DesktopShell() {
                           railMounted={Boolean(slug)}
                           showWorkspaceLoading={!slug}
                           v1={isV1Shell}
-                          bottomInset={isV1Shell || navStyle !== null}
+                          bottomInset={!hasBottomBar}
                           leadingSlot={
                             isV1Shell ? (
                               <>
@@ -823,7 +824,7 @@ export function DesktopShell() {
                             />
                           )}
                         </MainCanvas>
-                        {slug && !isV1Shell && !navStyle && <AppBottomBar />}
+                        {slug && hasBottomBar && <AppBottomBar />}
                       </div>
                     </div>
                   </div>

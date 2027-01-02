@@ -115,6 +115,7 @@ function DashboardShellBody({
   navStyle: NavRailStyle | null;
   fused: boolean;
 }) {
+  const hasBottomBar = !v1Enabled && !navStyle && !fused;
   return (
     <AppShellProvider v1Enabled={v1Enabled} workspaceV1={workspaceV1} navStyle={navStyle} fused={fused}>
       <ShellRouteDataPrefetch>
@@ -137,7 +138,7 @@ function DashboardShellBody({
           </>
         )}
         <div className="flex min-w-0 flex-1 flex-col">
-          <AppShellCard v1={v1Enabled} bottomInset={navStyle !== null}>
+          <AppShellCard v1={v1Enabled} bottomInset={!v1Enabled && !hasBottomBar}>
             <NavigationProgress />
             <WorkspaceTrialNotices />
             {children}
@@ -145,7 +146,7 @@ function DashboardShellBody({
             <SourceBackfillModal />
             {extra}
           </AppShellCard>
-          {!v1Enabled && !navStyle && <AppBottomBar />}
+          {hasBottomBar && <AppBottomBar />}
         </div>
       </ShellRouteDataPrefetch>
     </AppShellProvider>

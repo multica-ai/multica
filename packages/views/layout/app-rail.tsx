@@ -50,6 +50,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { TrialStatus } from "../billing/trial-status";
 import { useChatUnreadCount } from "../chat/use-chat-unread-count";
 import { useRowMenu } from "../common/point-menu";
 import { ActionShortcutKeycaps } from "../common/shortcut-keycaps";
@@ -59,6 +60,7 @@ import { AccountMenu } from "./account-menu";
 import { useAppShell } from "./app-shell-context";
 import { NewIssueButton, SearchButton } from "./global-actions";
 import { HelpLauncher } from "./help-launcher";
+import { RealtimeConnectionStatus } from "./realtime-status";
 import { RuntimeQuotaStatus } from "../runtimes/components/runtime-quota-popover";
 import { isPathWithin } from "./panel-nav";
 import { useOwnOfflineRunsAlert } from "./panels/team-status";
@@ -543,6 +545,14 @@ export function AppRail({
       )}
       <div className="mt-auto flex flex-col items-center gap-1 pt-2">
         {footerSlot}
+        {/* The fused preview has no bottom bar to carry these. Offline runs
+            already mark the Team entry. */}
+        {shell?.fusedCard && !showLabels && !isLoading && !guest && wsId && (
+          <>
+            <RealtimeConnectionStatus iconOnly />
+            <TrialStatus wsId={wsId} iconOnly />
+          </>
+        )}
         {!guest && wsId && (
           <RuntimeQuotaStatus
             wsId={wsId}
