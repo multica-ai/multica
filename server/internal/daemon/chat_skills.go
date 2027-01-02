@@ -107,11 +107,11 @@ func memberSkillTexts(task Task) []memberSkillText {
 	}
 	var texts []memberSkillText
 	for _, cc := range task.CoalescedComments {
-		if cc.AuthorType == "member" && cc.Content != "" {
+		if cc.typedByMember() && cc.Content != "" {
 			texts = append(texts, memberSkillText{text: cc.Content, matches: activeSlashSkillMatches(cc.Content)})
 		}
 	}
-	if task.TriggerAuthorType == "member" && task.TriggerCommentContent != "" {
+	if task.triggerTypedByMember() && task.TriggerCommentContent != "" {
 		texts = append(texts, memberSkillText{text: task.TriggerCommentContent, matches: activeSlashSkillMatches(task.TriggerCommentContent)})
 	}
 	return texts
@@ -258,11 +258,11 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 	// rewritten comment there would hide its links from the second pass.
 	task.CoalescedComments = append([]CoalescedCommentData(nil), task.CoalescedComments...)
 	for i, cc := range task.CoalescedComments {
-		if cc.AuthorType == "member" && cc.Content != "" {
+		if cc.typedByMember() && cc.Content != "" {
 			task.CoalescedComments[i].Content = rewritten(cc.Content)
 		}
 	}
-	if task.TriggerAuthorType == "member" && task.TriggerCommentContent != "" {
+	if task.triggerTypedByMember() && task.TriggerCommentContent != "" {
 		content := rewritten(task.TriggerCommentContent)
 		if strings.TrimSpace(content) == "" {
 			// A pure skill-capsule comment strips to nothing. The comment
@@ -295,11 +295,11 @@ func issueRuntimePrompt(task Task, texts []memberSkillText, selected map[string]
 			return label
 		}
 		for i, cc := range task.CoalescedComments {
-			if cc.AuthorType == "member" {
+			if cc.typedByMember() {
 				task.CoalescedComments[i].Content = reference(cc.Content)
 			}
 		}
-		if task.TriggerAuthorType == "member" {
+		if task.triggerTypedByMember() {
 			task.TriggerCommentContent = reference(task.TriggerCommentContent)
 		}
 		options = append(options, func(o *promptOpts) { o.memberAsksInCommand = true })

@@ -55,12 +55,12 @@ func buildMinimalIssuePrompt(task Task, opts promptOpts) string {
 			verb = "edited a comment on"
 		}
 		fmt.Fprintf(&b, "%s %s Multica issue %s:\n\n", minimalPromptAuthor(task.TriggerAuthorType, task.TriggerAuthorName), verb, issue)
-		writeMinimalPromptQuote(&b, task.TriggerCommentContent)
+		writeMinimalPromptComment(&b, task.triggerTypedByMember(), task.TriggerCommentContent)
 		if len(task.CoalescedComments) > 0 {
 			b.WriteString("Earlier comments this run also covers, oldest first:\n\n")
 			for _, cc := range task.CoalescedComments {
 				fmt.Fprintf(&b, "%s:\n\n", minimalPromptAuthor(cc.AuthorType, cc.AuthorName))
-				writeMinimalPromptQuote(&b, cc.Content)
+				writeMinimalPromptComment(&b, cc.typedByMember(), cc.Content)
 			}
 		}
 	} else {
@@ -105,6 +105,17 @@ func minimalPromptAuthor(authorType, name string) string {
 	default:
 		return "A user"
 	}
+}
+
+// writeMinimalPromptComment writes one comment: what a member typed as the
+// user's own words, anything else as a quote.
+func writeMinimalPromptComment(b *strings.Builder, typedByMember bool, text string) {
+	if typedByMember {
+		writeMemberComment(b, text)
+		b.WriteString("\n")
+		return
+	}
+	writeMinimalPromptQuote(b, text)
 }
 
 // writeMinimalPromptQuote writes text as a Markdown block quote, every line

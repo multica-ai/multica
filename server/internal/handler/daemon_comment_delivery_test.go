@@ -1292,3 +1292,28 @@ func TestClaimTasksByRuntime_CommentReadFailureKeepsDeliveryWindow(t *testing.T)
 		}
 	})
 }
+
+// The claim tells question card answers from typed comments, both as the
+// trigger and when folded in.
+func TestClaimTask_MarksQuestionAnswers(t *testing.T) {
+	if testHandler == nil || testPool == nil {
+		t.Skip("database unavailable")
+	}
+	f := createCommentDeliveryFixture(t, "Question answer provenance")
+	answered := map[string]bool{f.commentID[0]: true, f.commentID[2]: true}
+	for id := range answered {
+		dbfx.Exec(t, `UPDATE comment SET question_answer = '{"answers":[]}' WHERE id = $1`, id)
+	}
+	task := claimCommentDeliveryFixture(t, f, protocol.DaemonCapabilityCoalescedCommentsV1)
+	if task.TriggerCommentID == nil || !answered[*task.TriggerCommentID] || !task.TriggerIsQuestionAnswer {
+		t.Fatalf("trigger answer not marked: %+v", task)
+	}
+	if len(task.CoalescedComments) != 2 {
+		t.Fatalf("want 2 folded comments, got %+v", task.CoalescedComments)
+	}
+	for _, cc := range task.CoalescedComments {
+		if cc.IsQuestionAnswer != answered[cc.ID] {
+			t.Errorf("comment %s: is_question_answer=%v, want %v", cc.ID, cc.IsQuestionAnswer, answered[cc.ID])
+		}
+	}
+}

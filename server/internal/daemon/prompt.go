@@ -738,7 +738,14 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		if quote == "" {
 			quote = "(explicit skill selection only — the selected link was consumed by the skill invocation)"
 		}
-		fmt.Fprintf(&b, "> %s\n\n", quote)
+		if task.triggerTypedByMember() {
+			writeMemberComment(&b, quote)
+			b.WriteString("\n")
+		} else if task.TriggerIsQuestionAnswer {
+			writeMinimalPromptQuote(&b, quote)
+		} else {
+			fmt.Fprintf(&b, "> %s\n\n", quote)
+		}
 		if editedSinceResume {
 			b.WriteString(buildEditedTriggerNote(task, !hasEditedCoalesced))
 		}
@@ -784,7 +791,13 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 					b.WriteString(" — current version]")
 				}
 				b.WriteString(":\n")
-				fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
+				if cc.typedByMember() {
+					writeMemberComment(&b, cc.Content)
+				} else if cc.IsQuestionAnswer {
+					writeMinimalPromptQuote(&b, cc.Content)
+				} else {
+					fmt.Fprintf(&b, "  > %s\n", strings.ReplaceAll(strings.TrimSpace(cc.Content), "\n", "\n  > "))
+				}
 			}
 			if editedCoalesced > 0 {
 				leadIn := ""
@@ -938,6 +951,27 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		b.WriteString(execenv.BuildCommentReplyInstructions(provider, task.IssueID, replyParentID, taskIsSquadLeader(task)))
 	}
 	return b.String()
+}
+
+// triggerTypedByMember reports whether the triggering comment is the member's
+// own words. A question card answer also carries the card's text, so it is kept
+// as quoted context instead.
+func (t Task) triggerTypedByMember() bool {
+	return t.TriggerAuthorType == "member" && !t.TriggerIsQuestionAnswer
+}
+
+// typedByMember is triggerTypedByMember for a folded comment.
+func (c CoalescedCommentData) typedByMember() bool {
+	return c.AuthorType == "member" && !c.IsQuestionAnswer
+}
+
+// writeMemberComment writes a member's own comment into the prompt, delimited
+// but not as a Markdown block quote. Claude Code reads a block quote as quoted
+// material rather than something the user typed, and then refuses a skill only
+// the user may invoke (disable-model-invocation) even though the member typed
+// its /command. Use it only for text a member typed; quote everything else.
+func writeMemberComment(b *strings.Builder, text string) {
+	fmt.Fprintf(b, "<user-comment>\n%s\n</user-comment>\n", strings.TrimSpace(text))
 }
 
 // commentReplyThreads groups this run's trigger + coalesced comments by their

@@ -9,7 +9,7 @@ import (
 )
 
 // TestMinimalPromptCommentTurn pins the minimal comment turn byte for byte:
-// the comment, quoted on every line, and the command that reads the issue.
+// the member's comment, delimited but not quoted, and the command that reads the issue.
 func TestMinimalPromptCommentTurn(t *testing.T) {
 	t.Parallel()
 	task := Task{
@@ -20,7 +20,7 @@ func TestMinimalPromptCommentTurn(t *testing.T) {
 		TriggerCommentContent: "Fix the login page.\n\nKeep the old route working.",
 	}
 	want := "A user commented on Multica issue MUL-1:\n\n" +
-		"> Fix the login page.\n>\n> Keep the old route working.\n\n" +
+		"<user-comment>\nFix the login page.\n\nKeep the old route working.\n</user-comment>\n\n" +
 		"Read the issue with `multica issue get issue-1 --compact --output json`.\n"
 	if got := BuildPrompt(task, "codex", WithMinimalBrief()); got != want {
 		t.Errorf("minimal comment turn:\n got: %q\nwant: %q", got, want)
@@ -45,7 +45,7 @@ func TestMinimalPromptCarriesEveryCoveredComment(t *testing.T) {
 		"> Also update the docs.\n\n" +
 		"Earlier comments this run also covers, oldest first:\n\n" +
 		"A user:\n\n" +
-		"> Rename the flag.\n\n" +
+		"<user-comment>\nRename the flag.\n</user-comment>\n\n" +
 		"Read the issue with `multica issue get issue-1 --compact --output json`.\n"
 	if got := BuildPrompt(task, "codex", WithMinimalBrief()); got != want {
 		t.Errorf("minimal comment turn:\n got: %q\nwant: %q", got, want)

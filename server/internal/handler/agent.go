@@ -586,8 +586,11 @@ type AgentTaskResponse struct {
 	TriggerSummary        *string                `json:"trigger_summary,omitempty"`         // canonical short description snapshot — comment text / autopilot title — taken at task creation; survives source edits/deletes
 	TriggerAuthorType     string                 `json:"trigger_author_type,omitempty"`     // "agent" or "member" — author kind of the triggering comment
 	TriggerAuthorName     string                 `json:"trigger_author_name,omitempty"`     // display name of the triggering comment author
-	NewCommentCount       int                    `json:"new_comment_count,omitempty"`       // ISSUE-WIDE comments since this agent's last run — every thread, not just the triggering one (CountNewCommentsSince); excludes the injected trigger and the agent's own comments; omitempty so old daemons ignore it
-	NewCommentsSince      string                 `json:"new_comments_since,omitempty"`      // RFC3339 anchor (last run's started_at) the count is measured from; omitempty so old daemons ignore it. Suppressed with the count when the delta is zero — NewCommentsDeltaKnown, not this field, is what says the server looked
+	// The trigger is a member's answer to a question card, which the daemon
+	// keeps as quoted context.
+	TriggerIsQuestionAnswer bool   `json:"trigger_is_question_answer,omitempty"`
+	NewCommentCount         int    `json:"new_comment_count,omitempty"`  // ISSUE-WIDE comments since this agent's last run — every thread, not just the triggering one (CountNewCommentsSince); excludes the injected trigger and the agent's own comments; omitempty so old daemons ignore it
+	NewCommentsSince        string `json:"new_comments_since,omitempty"` // RFC3339 anchor (last run's started_at) the count is measured from; omitempty so old daemons ignore it. Suppressed with the count when the delta is zero — NewCommentsDeltaKnown, not this field, is what says the server looked
 
 	ProcessCleanupCapability string `json:"process_cleanup_capability,omitempty"`
 
@@ -659,6 +662,7 @@ type AgentTaskResponse struct {
 	DocThreadQuote           string               `json:"doc_thread_quote,omitempty"`            // claim only: the text the discussion is about
 	DocCommentContent        string               `json:"doc_comment_content,omitempty"`         // claim only: the triggering comment
 	DocCommentAuthorName     string               `json:"doc_comment_author_name,omitempty"`     // claim only: who wrote it
+	DocCommentAuthorType     string               `json:"doc_comment_author_type,omitempty"`     // claim only: "agent" or "member"
 	QuickCreatePrompt        string               `json:"quick_create_prompt,omitempty"`         // user's natural-language input for quick-create tasks
 	QuickCreatePriority      string               `json:"quick_create_priority,omitempty"`       // explicit priority selected in quick-create
 	QuickCreateDueDate       string               `json:"quick_create_due_date,omitempty"`       // explicit calendar due date selected in quick-create
@@ -924,6 +928,7 @@ type CoalescedCommentData struct {
 	Revision            int64  `json:"revision,omitempty"`
 	ReplyParentOverride bool   `json:"reply_parent_override,omitempty"`
 	ReplyParentID       string `json:"reply_parent_id,omitempty"`
+	IsQuestionAnswer    bool   `json:"is_question_answer,omitempty"` // see AgentTaskResponse.TriggerIsQuestionAnswer
 
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.

@@ -4233,6 +4233,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 				resp.TriggerReplyParentID = comment.ReplyParentID
 				resp.TriggerAuthorType = comment.AuthorType
 				resp.TriggerAuthorName = comment.AuthorName
+				resp.TriggerIsQuestionAnswer = comment.IsQuestionAnswer
 				continue
 			}
 			resp.CoalescedCommentIDs = append(resp.CoalescedCommentIDs, comment.ID)
@@ -4279,6 +4280,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 					}
 				}
 				resp.TriggerAuthorType = comment.AuthorType
+				resp.TriggerIsQuestionAnswer = comment.QuestionAnswer != nil
 				// Preserve the direct trigger actor independently from the human
 				// whose authority this run uses. They can differ on delegated runs
 				// and manual reruns of comment-triggered tasks.
@@ -6423,6 +6425,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 			ID: uuidToString(comment.ID), ThreadID: uuidToString(row.ThreadID),
 			AuthorType: comment.AuthorType, AuthorName: row.AuthorName,
 			Content: comment.Content, CreatedAt: timestampToString(comment.CreatedAt), source: comment,
+			IsQuestionAnswer: comment.QuestionAnswer != nil,
 		}
 		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
 			data.Content = promptContent

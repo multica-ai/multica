@@ -241,6 +241,7 @@ func (h *Handler) applyDocCommentClaim(r *http.Request, task *db.AgentTaskQueue,
 	// A trigger reply deleted before the claim leaves the discussion to read.
 	if trigger, err := h.Queries.GetDocComment(ctx, db.GetDocCommentParams{ID: task.DocCommentID, DocID: doc.ID, WorkspaceID: wsUUID}); err == nil {
 		resp.DocCommentContent = trigger.Content
+		resp.DocCommentAuthorType = trigger.AuthorType
 		resp.DocCommentAuthorName = h.actorDisplayName(ctx, wsUUID, trigger.AuthorType, trigger.AuthorID)
 	}
 
