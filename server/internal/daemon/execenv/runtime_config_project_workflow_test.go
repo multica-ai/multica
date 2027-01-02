@@ -5,171 +5,94 @@ import (
 	"testing"
 )
 
-// The built-in status rules a project workflow replaces (MUL-8145): each one
-// names a status the workflow may not list, or moves the issue into a step
-// that hands it to someone else.
-var builtInStatusRules = []string{
-	"set `in_progress` FIRST",
-	"always lands here",
-	"→ `in_review`",
-	"a dispatch turn leaves the parent `in_progress`",
-	"5. Before exiting, confirm the status still matches where things actually stand.",
-	catalogBridgeBullet,
-}
-
-func TestBriefWithProjectWorkflowDropsBuiltInStatusRules(t *testing.T) {
-	t.Parallel()
-	catalog := []IssueStatusForEnv{{Key: "code_review", Name: "Code review", Category: "in_review"}}
-	for name, ctx := range map[string]TaskContextForEnv{
-		"agent":                {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true},
-		"squad leader":         {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, IsSquadLeader: true},
-		"custom catalog":       {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, IssueStatuses: catalog},
-		"comment-triggered":    {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, TriggerCommentID: "c-1"},
-		"leader with comments": {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, IsSquadLeader: true, TriggerCommentID: "c-1"},
-	} {
-		out := buildMetaSkillContent("claude", ctx)
-		for _, rule := range builtInStatusRules {
-			if strings.Contains(out, rule) {
-				t.Errorf("%s: workflow brief still carries built-in rule %q", name, rule)
-			}
-		}
-		for _, want := range []string{
-			"3. Complete the task within your Agent Identity boundaries",
-			"5. Before exiting, confirm the issue sits where things actually stand: you ran the matching command from `[Project workflow]`",
-			"**Issue status — this issue follows its project workflow**",
-			"Move this issue only with its commands.",
-			"run its Step done command",
-			"— flip status. This issue's statuses and commands are in `[Project workflow]`; for other issues, an invalid status errors with the full valid list.",
-			// The duplicate-mark bullet still rides on the status command.
-			"--duplicate-of",
-			// The no-write default for question-only turns survives the swap.
-			"questions, discussion, and acknowledgements never touch status",
-		} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%s: workflow brief missing %q\n---\n%s", name, want, out)
-			}
-		}
-		// No status key list competes with [Project workflow]: neither the
-		// built-in line nor the custom catalog.
-		for _, list := range []string{"(todo / in_progress / in_review", "Available statuses by lifecycle category", "`later`", "`code_review`"} {
-			if strings.Contains(out, list) {
-				t.Errorf("%s: workflow brief still lists statuses (%q)", name, list)
-			}
-		}
-		// Nothing else in the brief asks for in_progress / in_review on this
-		// issue, so nothing has to forbid them either (MUL-8145).
-		for _, word := range []string{"`in_progress`", "`in_review`"} {
-			if strings.Contains(out, word) {
-				t.Errorf("%s: workflow brief still names %s", name, word)
-			}
-		}
-		if got := strings.Count(out, "**Issue status"); got != 1 {
-			t.Errorf("%s: brief has %d issue-status sections, want 1", name, got)
-		}
-	}
-}
-
-func TestBriefWithProjectWorkflowKeepsSquadLeaderDispatchRule(t *testing.T) {
-	t.Parallel()
-	leader := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", HasProjectWorkflow: true, IsSquadLeader: true})
-	if !strings.Contains(leader, "a dispatch turn leaves the parent at its current step, and you run Step done only on the later turn") {
-		t.Errorf("leader workflow brief must keep dispatch-is-not-delivery in workflow terms\n---\n%s", leader)
-	}
-	member := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", HasProjectWorkflow: true})
-	if strings.Contains(member, "Squad leader:") {
-		t.Errorf("non-leader workflow brief must not carry the squad leader bullet")
-	}
-}
-
-// The flag is the only switch: without it the brief keeps the built-in rules,
-// so issues outside a handoff workflow (and old servers) see no change.
-func TestBriefWithoutProjectWorkflowKeepsBuiltInStatusRules(t *testing.T) {
-	t.Parallel()
-	out := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"})
-	for _, want := range []string{"set `in_progress` FIRST", "always lands here", "5. Before exiting, confirm the status still matches where things actually stand."} {
-		if !strings.Contains(out, want) {
-			t.Errorf("brief without a workflow lost built-in rule %q", want)
-		}
-	}
-	for _, leak := range []string{"[Project workflow]", "follows its project workflow"} {
-		if strings.Contains(out, leak) {
-			t.Errorf("brief without a workflow must not mention %q", leak)
-		}
-	}
-}
-
-// A status-map [Project workflow] block lists no commands (MUL-9913): the
-// brief states how to choose from the map instead, and keeps every invariant
-// of the command form — no built-in moves, no competing status list.
-func TestBriefWithStatusMapStatesTheMapRules(t *testing.T) {
+// TestBriefStatusRulesPerWorkflow: a project workflow replaces the built-in
+// status rules (MUL-8145). A built-in key left behind moves the issue into a
+// step that hands it to someone else, and a second status list competes with
+// the [Project workflow] block.
+func TestBriefStatusRulesPerWorkflow(t *testing.T) {
 	t.Parallel()
 	catalog := []IssueStatusForEnv{{Key: "wont_fix", Name: "Won't Fix", Category: "closed"}}
-	for name, ctx := range map[string]TaskContextForEnv{
-		"agent":          {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true},
-		"squad leader":   {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IsSquadLeader: true},
-		"custom catalog": {IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IssueStatuses: catalog},
+	// Spelled out instead of reusing the brief's constants, so a mistyped flag
+	// or a dropped rule fails here.
+	const (
+		duplicateCommand = "`multica issue status <id> cancelled --duplicate-of <original>`"
+		duplicateRule    = "always `cancelled` with `--duplicate-of <original>`"
+		closedBuiltIn    = "a status in the closed category that fits (`cancelled`"
+		closedFromMap    = "a closed-category status from the map"
+	)
+	builtIn := []string{"`in_progress`", "`in_review`"}
+	workflow := []string{"[Project workflow]"}
+	// The command form names its commands; the map form lists none (MUL-9913).
+	commands := []string{"Step done command", "Needs changes command", "Can't proceed line"}
+
+	for _, tc := range []struct {
+		name               string
+		workflow, mapped   bool
+		want, deny         []string
+		withCatalog        []string
+		withCatalogMissing []string
+	}{
+		{name: "built-in", want: append([]string{closedBuiltIn, duplicateRule}, builtIn...), deny: append(workflow, commands...),
+			withCatalog: []string{"`wont_fix`", catalogBridgeBullet}},
+		// The map flag means nothing without a workflow.
+		{name: "map flag alone", mapped: true, want: append([]string{closedBuiltIn, duplicateRule}, builtIn...), deny: append(workflow, commands...),
+			withCatalog: []string{"`wont_fix`", catalogBridgeBullet}},
+		{name: "commands", workflow: true, want: append(workflow, commands...), deny: append(builtIn, closedBuiltIn, closedFromMap),
+			withCatalogMissing: []string{"`wont_fix`", catalogBridgeBullet}},
+		{name: "status map", workflow: true, mapped: true, want: append(workflow, closedFromMap, duplicateRule, "Routes line", "status map is in"),
+			deny:               append(append(builtIn, commands...), closedBuiltIn),
+			withCatalogMissing: []string{"`wont_fix`", catalogBridgeBullet}},
 	} {
-		out := buildMetaSkillContent("claude", ctx)
-		for _, rule := range builtInStatusRules {
-			if strings.Contains(out, rule) {
-				t.Errorf("%s: status-map brief still carries built-in rule %q", name, rule)
+		for _, leader := range []bool{false, true} {
+			for _, statuses := range [][]IssueStatusForEnv{nil, catalog} {
+				brief := buildMetaSkillContent("claude", TaskContextForEnv{
+					IssueID: "issue-1", IsSquadLeader: leader, IssueStatuses: statuses,
+					HasProjectWorkflow: tc.workflow, ProjectWorkflowStatusMap: tc.mapped,
+				})
+				want := append([]string{"acknowledgements never touch status", "skip any status call your Agent Identity forbids", duplicateCommand}, tc.want...)
+				deny := append([]string(nil), tc.deny...)
+				if statuses != nil {
+					want, deny = append(want, tc.withCatalog...), append(deny, tc.withCatalogMissing...)
+				} else {
+					deny = append(deny, catalogBridgeBullet)
+				}
+				// A leader that dispatched work has not delivered it.
+				if dispatch := "- Squad leader: dispatching members is not delivery"; leader {
+					want = append(want, dispatch)
+				} else {
+					deny = append(deny, dispatch)
+				}
+				assertBrief(t, brief, want, deny)
+				if got := strings.Count(brief, "**Issue status"); got != 1 {
+					t.Errorf("%d issue-status sections, want 1", got)
+				}
+				if t.Failed() {
+					t.Fatalf("workflow=%s leader=%v catalog=%v", tc.name, leader, statuses != nil)
+				}
 			}
 		}
-		for _, want := range []string{
-			"3. Complete the task within your Agent Identity boundaries",
-			"5. Before exiting, confirm the issue's status in `[Project workflow]` matches where things actually stand.",
-			"`[Project workflow]` is this issue's status map.",
-			"Entering a status that hands off reassigns the issue and starts its handler's run",
-			"A status without a handler hands nothing off: the work stays yours",
-			"At a step you handle, follow its Routes line.",
-			"leave done-category statuses to a human unless Routes leads there",
-			"comment why first, then a closed-category status from the map that fits.",
-			"A duplicate → the same comment, then always `cancelled` with `--duplicate-of <original>`",
-			"add no wakeup for that",
-			// A stuck step goes back to whoever can supply what is missing when
-			// it cannot park the issue: at a terminal status, whose author
-			// routed only the send-back, or without a blocked column.
-			"at a done- or closed-category status, its send-back route if it has one; elsewhere `blocked` when the map has it, else your step's send-back route when it has one",
-			"This issue's status map is in `[Project workflow]`",
-			"--duplicate-of",
-			"questions, discussion, and acknowledgements never touch status",
-		} {
-			if !strings.Contains(out, want) {
-				t.Errorf("%s: status-map brief missing %q\n---\n%s", name, want, out)
-			}
-		}
-		// The command form's wording would point at lines the map lacks.
-		// The map is the only status list, and no built-in key is named.
-		for _, stale := range []string{
-			"Step done", "Needs changes", "Can't proceed  →", "Move this issue only with its commands", "statuses and commands are in",
-			"`wont_fix`", "`in_progress`", "`in_review`",
-			// The map lists no catalog, so whether custom statuses exist
-			// cannot be told from it (MUL-10467).
-			"when there are no custom statuses",
-		} {
-			if strings.Contains(out, stale) {
-				t.Errorf("%s: status-map brief carries %q", name, stale)
-			}
-		}
-		if got := strings.Count(out, "**Issue status"); got != 1 {
-			t.Errorf("%s: brief has %d issue-status sections, want 1", name, got)
-		}
-	}
-	leader := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IsSquadLeader: true})
-	if !strings.Contains(leader, "dispatching members is not delivery — move the parent on only on a later turn") {
-		t.Errorf("leader status-map brief must keep dispatch-is-not-delivery\n---\n%s", leader)
 	}
 }
 
-// The status map flag only applies with a workflow block, and an issue
-// without one picks closed statuses by the catalog form of the rule.
-func TestStatusMapFlagNeedsAWorkflowAndKeepsTheClosedRule(t *testing.T) {
+// TestSubIssueParkingFollowsTheWorkspace: a status parks a child only when the
+// workspace says so. Naming one that starts the agent launches work that was
+// meant to wait for review.
+func TestSubIssueParkingFollowsTheWorkspace(t *testing.T) {
 	t.Parallel()
-	plain := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", ProjectWorkflowStatusMap: true})
-	if plain != buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1"}) {
-		t.Fatal("the status map flag must not change a brief without a project workflow")
-	}
-	if !strings.Contains(plain, issueStatusClosedRule) {
-		t.Errorf("brief without a workflow must carry the closed-status rule\n---\n%s", plain)
+	const backlogParks, parked = "`--status backlog` parks it", "parked statuses ("
+	for _, tc := range []struct {
+		name       string
+		keys       *[]string
+		want, deny []string
+	}{
+		{"old server", nil, []string{backlogParks}, []string{parked}},
+		{"some", &[]string{"backlog", "bad key!", "icebox"}, []string{parked + "`backlog`, `icebox`)"}, []string{backlogParks, "bad key"}},
+		{"none", &[]string{}, []string{"`backlog`, which auto-starts"}, []string{backlogParks, parked}},
+		{"only invalid keys", &[]string{"bad key!"}, []string{"unassigned"}, []string{backlogParks, parked, "bad key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			brief := buildMetaSkillContent("claude", TaskContextForEnv{IssueID: "issue-1", ParkedStatusKeys: tc.keys})
+			assertBrief(t, briefSection(t, brief, "## Sub-issue Creation"), append(tc.want, "`--status todo`", "`--stage <N>`"), tc.deny)
+		})
 	}
 }

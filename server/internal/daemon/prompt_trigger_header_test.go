@@ -1,54 +1,48 @@
 package daemon
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
-// GH #11978: Azure OpenAI's prompt-attack filter rejected every
-// comment-triggered run because the trigger header read "Focus on THIS comment
-// — do not confuse it with previous ones". Changing only the capitalization
-// decided whether the request was blocked. Each header that introduces the
-// triggering comment keeps pointing at it without capitalized emphasis.
-func TestTriggerCommentHeadersAvoidCapitalizedEmphasis(t *testing.T) {
+// The header names who wrote the triggering comment. It must not stress the
+// comment in capitals: "Focus on THIS comment" made Azure OpenAI's
+// prompt-attack filter reject every comment-triggered run (GH #11978). When
+// the run also covers earlier comments, they are requests to answer, and the
+// header must not call them context (MUL-10754).
+func TestTriggerCommentHeaders(t *testing.T) {
 	t.Parallel()
-	comment := Task{
-		IssueID:               "issue-1",
-		TriggerCommentID:      "comment-1",
-		TriggerCommentContent: "OK",
+	comment := Task{IssueID: "issue-1", TriggerCommentID: "comment-1", TriggerCommentContent: "OK"}
+	with := func(mutate func(*Task)) string {
+		task := comment
+		mutate(&task)
+		return buildCommentPrompt(task, "codex")
 	}
-	edited := comment
-	edited.PriorSessionID = "session-1"
-	edited.TriggerCommentEditedAt = "2026-12-03T04:00:00Z"
-	edited.TriggerCommentRevision = 2
-	// MUL-10754: comments folded into the run are work to address, not
-	// context, so the header names them when they exist.
-	coalesced := comment
-	coalesced.CoalescedComments = []CoalescedCommentData{{ID: "comment-0", ThreadID: "thread-0", AuthorType: "member", Content: "earlier ask"}}
-	coalescedIDs := comment
-	coalescedIDs.CoalescedCommentIDs = []string{"comment-0"}
-	editedCoalesced := edited
-	editedCoalesced.CoalescedComments = coalesced.CoalescedComments
-	const coalescedFocus = "Focus on the comment below and the earlier comments this run also covers (listed after it); other comments are context:"
-
+	edit := func(task *Task) {
+		task.PriorSessionID, task.TriggerCommentEditedAt = "session-1", "2026-12-03T04:00:00Z"
+	}
+	cover := func(task *Task) {
+		task.CoalescedComments = []CoalescedCommentData{{ID: "comment-0", ThreadID: "comment-0", Content: "First ask"}}
+	}
 	for name, tc := range map[string]struct {
-		prompt string
-		header string
+		prompt, header string
+		covers         bool // earlier comments are part of the work
 	}{
-		"new comment":               {buildCommentPrompt(comment, "codex"), "[NEW COMMENT] A user just left a new comment. Focus on the comment below; earlier comments are context:"},
-		"edited comment":            {buildCommentPrompt(edited, "codex"), "[EDITED COMMENT] A user edited a comment after your previous run in this session started. Focus on the comment below; earlier comments are context:"},
-		"new comment, coalesced":    {buildCommentPrompt(coalesced, "codex"), "[NEW COMMENT] A user just left a new comment. " + coalescedFocus},
-		"new comment, ids only":     {buildCommentPrompt(coalescedIDs, "codex"), "[NEW COMMENT] A user just left a new comment. " + coalescedFocus},
-		"edited comment, coalesced": {buildCommentPrompt(editedCoalesced, "codex"), "[EDITED COMMENT] A user edited a comment after your previous run in this session started. " + coalescedFocus},
-		"doc discussion":            {buildDocCommentPrompt(Task{DocID: "doc-1", DocThreadID: "thread-1", DocCommentAuthorName: "Ada", DocCommentContent: "OK"}), "[NEW COMMENT] Ada just wrote this in the discussion. Focus on the comment below; earlier ones are context:"},
+		"member":               {with(func(task *Task) { task.TriggerAuthorType = "member" }), "[NEW COMMENT] A user ", false},
+		"agent":                {with(func(task *Task) { task.TriggerAuthorType, task.TriggerAuthorName = "agent", "Reviewer" }), "[NEW COMMENT] Another agent (Reviewer) ", false},
+		"platform":             {with(func(task *Task) { task.TriggerAuthorType = "system" }), "[NEW COMMENT] The platform ", false},
+		"edited":               {with(edit), "[EDITED COMMENT] A user ", false},
+		"coalesced":            {with(cover), "[NEW COMMENT] A user ", true},
+		"coalesced, ids only":  {with(func(task *Task) { task.CoalescedCommentIDs = []string{"comment-0"} }), "[NEW COMMENT] A user ", true},
+		"coalesced and edited": {with(func(task *Task) { edit(task); cover(task) }), "[EDITED COMMENT] A user ", true},
+		"doc discussion":       {buildDocCommentPrompt(Task{DocID: "doc-1", DocThreadID: "thread-1", DocCommentAuthorName: "Ada", DocCommentContent: "OK"}), "[NEW COMMENT] Ada ", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if !strings.Contains(tc.prompt, tc.header) {
-				t.Errorf("prompt missing header %q:\n%s", tc.header, tc.prompt)
+			want, deny := []string{tc.header}, []string{"THIS comment"}
+			covered := []string{"and the earlier comments this run also covers", "must read and address"}
+			if tc.covers {
+				want, deny = append(want, covered...), append(deny, "earlier comments are context")
+			} else {
+				deny = append(deny, covered...)
 			}
-			if strings.Contains(tc.prompt, "THIS comment") {
-				t.Errorf("prompt still emphasizes the trigger with capitals:\n%s", tc.prompt)
-			}
+			assertPrompt(t, tc.prompt, want, deny)
 		})
 	}
 }

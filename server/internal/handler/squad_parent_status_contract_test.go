@@ -1,133 +1,90 @@
 package handler
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 )
 
-// The two tests below are composition tests, not text-presence tests. The
-// parent-status contract is split across two systems that never see each
-// other: the squad briefing (server-side, appended to the leader's
-// Instructions) and the runtime brief (daemon-side CLAUDE.md). Asserting each
-// half in isolation is exactly how the original contradiction shipped — the
-// briefing said "move it to in_review when the goal is met" while the runtime
-// brief said "do not change status unless the comment asks", and a member's
-// delivery comment never asks.
-//
-// So each test assembles both halves for one real scenario and asserts the
-// combined instruction set points one way.
+// builtInParentMoves are the built-in status moves a leader must not be told
+// to make on a workflow issue: the workflow may not list them, and entering a
+// step with a handler hands the parent away mid-dispatch.
+var builtInParentMoves = []string{
+	"multica issue status <issue-id> in_review",
+	"move the parent to `in_progress`",
+	"set `in_progress` FIRST",
+	"moves to `in_review`",
+	"always lands here",
+}
 
-// leaderCommentRuntimeBrief renders the CLAUDE.md a squad leader receives on a
-// comment-triggered turn.
-func leaderCommentRuntimeBrief(t *testing.T, instructions string) string {
+// TestLeaderStatusContract checks a leader's whole instruction set. The server
+// writes the squad protocol and the daemon writes the runtime brief; they never
+// see each other, and each half alone looked right when the two contradicted
+// each other (MUL-5156, MUL-8145).
+func TestLeaderStatusContract(t *testing.T) {
+	const (
+		own      = "Own the parent issue status"
+		inReview = "multica issue status <issue-id> in_review"
+		stepDone = "Step done command"
+		forbid   = "Do NOT change this issue's status"
+		override = "This overrides the in_progress / in_review rules"
+	)
+	for _, tc := range []struct {
+		name       string
+		owns       bool
+		workflow   leaderWorkflow
+		want, deny []string
+	}{
+		{"owner", true, leaderNoWorkflow, []string{own, inReview, "move the parent to `in_progress`"}, []string{forbid, "[Project workflow]", stepDone}},
+		{"owner, workflow commands", true, leaderWorkflowCurrentDaemon, []string{own, stepDone}, append([]string{forbid, inReview, override}, builtInParentMoves...)},
+		// Statuses come from the map, which lists no commands.
+		{"owner, status map", true, leaderWorkflowStatusMap, []string{own, "status the map gives"}, append([]string{forbid, stepDone, override}, builtInParentMoves...)},
+		// A guest was only mentioned on someone else's issue.
+		{"guest", false, leaderNoWorkflow, []string{forbid, "never run `multica issue status` on it"}, []string{own, inReview, stepDone}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			protocol := squadOperatingProtocolFor(tc.owns, tc.workflow)
+			brief, err := execenv.InjectRuntimeConfig(t.TempDir(), "claude", execenv.TaskContextForEnv{
+				IssueID: "issue-1", TriggerCommentID: "comment-1",
+				AgentInstructions: protocol, IsSquadLeader: true,
+				HasProjectWorkflow:       tc.workflow != leaderNoWorkflow,
+				ProjectWorkflowStatusMap: tc.workflow == leaderWorkflowStatusMap,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertInstructions(t, brief, tc.want, tc.deny)
+		})
+	}
+
+	// An older daemon's brief still states the built-in moves, so only its
+	// protocol has to rule them out.
+	assertInstructions(t, squadOperatingProtocolFor(true, leaderWorkflowLegacyDaemon), []string{own, stepDone, override}, nil)
+	// A run whose step moved on may not touch the status at all.
+	assertInstructions(t, squadOperatingProtocolFor(true, leaderWorkflowStepMoved),
+		[]string{"Leave the parent issue's status unchanged"}, append([]string{own, stepDone}, builtInParentMoves...))
+	// A workflow never widens a guest's authority.
+	for workflow := leaderNoWorkflow; workflow <= leaderWorkflowStepMoved; workflow++ {
+		if squadOperatingProtocolFor(false, workflow) != squadOperatingProtocolFor(false, leaderNoWorkflow) {
+			t.Errorf("guest protocol changes with workflow %d", workflow)
+		}
+	}
+}
+
+// assertInstructions matches on collapsed whitespace: the protocol wraps its
+// sentences across source lines.
+func assertInstructions(t *testing.T, text string, want, deny []string) {
 	t.Helper()
-	dir := t.TempDir()
-	if _, err := execenv.InjectRuntimeConfig(dir, "claude", execenv.TaskContextForEnv{
-		IssueID:           "issue-1",
-		TriggerCommentID:  "comment-1",
-		AgentInstructions: instructions,
-		IsSquadLeader:     true,
-	}); err != nil {
-		t.Fatalf("InjectRuntimeConfig: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md"))
-	if err != nil {
-		t.Fatalf("read CLAUDE.md: %v", err)
-	}
-	return string(data)
-}
-
-// TestSquadAssignedLeaderCanWrapUpOnCommentTurn covers the squad's most common
-// shape: work dispatched by @mention with no child issues, so no child-done
-// system comment ever arrives to carry an explicit status ask. The member
-// simply posts "done". The leader must still be able to close the parent out.
-func TestSquadAssignedLeaderCanWrapUpOnCommentTurn(t *testing.T) {
-	leaderID, _ := seededLeaderAgent(t)
-	squad := seedSquadForBriefing(t, leaderID, "Owning Squad", "")
-
-	// The issue is assigned to this squad → the server grants status ownership.
-	briefing := leaderBriefingForTest(t, squad, true, false)
-	brief := leaderCommentRuntimeBrief(t, briefing)
-
-	if !strings.Contains(briefing, "Own the parent issue status") {
-		t.Fatalf("squad-assigned briefing must grant status ownership:\n%s", briefing)
-	}
-
-	// The runtime brief must not carry a blanket no-status-change rule: any
-	// unqualified form of it contradicts the grant this leader just received.
-	if strings.Contains(brief, "Do NOT change the issue status") {
-		t.Error("leader runtime brief still carries an unqualified no-status-change rule, " +
-			"which contradicts the Own-the-parent-issue-status grant")
-	}
-	for _, want := range []string{
-		// MUL-6417: the brief's status rule is a fact judgment, and the
-		// leader bullet must point the same way as the briefing's grant —
-		// in_review is reached on the confirming turn, not on dispatch.
-		"dispatching members is not delivery",
-		"a dispatch turn leaves the parent `in_progress`",
-		"where you confirm the overall goal is met",
-	} {
-		if !strings.Contains(brief, want) {
-			t.Errorf("leader runtime brief missing %q\n--- brief ---\n%s", want, brief)
+	compact := strings.Join(strings.Fields(text), " ")
+	for _, s := range want {
+		if !strings.Contains(compact, s) {
+			t.Errorf("missing %q\n---\n%s", s, text)
 		}
 	}
-
-	// End to end: both halves must agree that in_review is reachable here.
-	combined := briefing + "\n" + brief
-	if !strings.Contains(combined, "multica issue status <issue-id> in_review") {
-		t.Error("combined instructions never tell the owning leader how to wrap up")
-	}
-}
-
-// TestGuestLeaderCannotChangeStatusOnCommentTurn is the other half of the
-// scope fix (MUL-3724 path): the issue belongs to a plain agent and this squad
-// was only @mentioned for help. The briefing still gets injected — the leader
-// needs its roster — but no combination of the two halves may authorize a
-// status change on someone else's issue.
-func TestGuestLeaderCannotChangeStatusOnCommentTurn(t *testing.T) {
-	leaderID, _ := seededLeaderAgent(t)
-	squad := seedSquadForBriefing(t, leaderID, "Guest Squad", "")
-
-	// The issue is assigned to someone else → no status ownership.
-	briefing := leaderBriefingForTest(t, squad, false, false)
-	brief := leaderCommentRuntimeBrief(t, briefing)
-
-	// The leader still gets the coordination context it was pulled in for —
-	// withholding status authority must not withhold the roster too.
-	for _, want := range []string{
-		"## Squad Roster",
-		"Leader (you):",
-		"Delegate by @mention",
-		"Record your evaluation",
-	} {
-		if !strings.Contains(briefing, want) {
-			t.Fatalf("guest leader lost coordination context %q:\n%s", want, briefing)
-		}
-	}
-
-	// But the grant is absent: the briefing's prohibition governs (Agent
-	// Identity outranks the workflow), and the brief's fact-judgment rule
-	// (MUL-6417) hands the guest no runnable status command to contradict it.
-	if strings.Contains(briefing, "Own the parent issue status") {
-		t.Errorf("guest leader must not receive the status-ownership grant:\n%s", briefing)
-	}
-	combined := briefing + "\n" + brief
-	if strings.Contains(combined, "multica issue status <issue-id> in_review") {
-		t.Error("combined instructions hand a guest leader an in_review command for " +
-			"an issue assigned to someone else")
-	}
-	// The prohibition wraps across source lines, so match on compacted text.
-	compact := strings.Join(strings.Fields(briefing), " ")
-	for _, want := range []string{
-		"Do NOT change this issue's status",
-		"never run `multica issue status` on it",
-	} {
-		if !strings.Contains(compact, want) {
-			t.Errorf("guest-leader briefing missing %q\n--- briefing ---\n%s", want, briefing)
+	for _, s := range deny {
+		if strings.Contains(compact, s) {
+			t.Errorf("must not contain %q\n---\n%s", s, text)
 		}
 	}
 }

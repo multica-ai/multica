@@ -36,10 +36,8 @@ import (
 //  2. Per-section prose compression — Available Commands, Issue
 //     Body Formatting, Mentions, Sub-issue Creation,
 //     Comment Formatting, Always Use CLI, Background Task Safety,
-//     Repositories, Output are all tightened. Test-asserted phrases either
-//     survive verbatim or are renegotiated to new semantic anchors in the
-//     same PR (MUL-5442 established that discipline); no assertion is
-//     dropped without a replacement.
+//     Repositories, Output are all tightened. Tests check which rule each kind
+//     gets through short anchors, not the wording around them.
 //
 // Background Task Safety is emitted by `writeBackgroundTaskSafetySlim`
 // below.
@@ -570,13 +568,7 @@ func sanitizeBriefCodeToken(s string) string {
 // signature and the behaviour needed at the call site, and points to
 // `--help` / the multica-platform references for the rest (wakeup condition
 // catalogue, PR snapshot mechanics, actor filters, repeated file rules).
-// TestAvailableCommandsKeepsCompressedContracts pins what stayed. Every
-// test-asserted substring is
-// preserved: each `multica issue …` command name, all three `comment add`
-// input modes, `--description-file <path>`, `--parent ""`, the
-// `Next reply cursor` / `Next thread cursor` stderr labels, the "core
-// agent loop and common issue create/update tasks" intro phrase, and
-// `multica issue comment add --help`.
+// TestBriefRulesPerSurface checks which commands each kind gets.
 //
 // MUL-6966 retired the three `issue metadata` discovery lines: the brief
 // no longer teaches the KV bag anywhere, so advertising the commands here

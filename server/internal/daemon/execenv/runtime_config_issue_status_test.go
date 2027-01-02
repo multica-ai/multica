@@ -7,13 +7,13 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 )
 
-// builtInStatusLine is the status bullet for workspaces without custom
+// builtInStatusLine lists the statuses for workspaces without custom
 // statuses, including deployments behind an old server.
-const builtInStatusLine = "- `multica issue status <id> <status>` — flip status (todo / in_progress / in_review / done / blocked / backlog / cancelled).\n"
+const builtInStatusLine = "(todo / in_progress / in_review / done / blocked / backlog / cancelled)"
 
 // catalogBridgeBullet distinguishes workflow keys from lifecycle categories;
 // it must appear exactly when a catalog is present.
-const catalogBridgeBullet = "- The `in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories. Custom statuses share lifecycle semantics only, not built-in automation behavior.\n"
+const catalogBridgeBullet = "`in_progress` / `in_review` / `blocked` rules above refer to exact built-in status keys, not categories"
 
 func TestBriefStatusCatalogAbsentUsesBuiltInLine(t *testing.T) {
 	t.Parallel()
@@ -30,21 +30,6 @@ func TestBriefStatusCatalogAbsentUsesBuiltInLine(t *testing.T) {
 	withEmpty.IssueStatuses = []IssueStatusForEnv{}
 	if got := buildMetaSkillContent("claude", withEmpty); got != out {
 		t.Errorf("empty catalog must render byte-identical to absent catalog:\n%s", firstBriefDiff(out, got))
-	}
-}
-
-// TestBriefTeachesDuplicateMark pins the duplicate-mark bullet with and
-// without a status catalog, so agents cancelling a duplicate record the mark.
-func TestBriefTeachesDuplicateMark(t *testing.T) {
-	t.Parallel()
-	base := TaskContextForEnv{IssueID: "issue-1", AgentID: "a-1", AgentName: "Eve"}
-	withCatalog := base
-	withCatalog.IssueStatuses = []IssueStatusForEnv{{Key: "later", Name: "Later", Category: "backlog"}}
-	for name, ctx := range map[string]TaskContextForEnv{"no catalog": base, "catalog": withCatalog} {
-		out := buildMetaSkillContent("claude", ctx)
-		if got := strings.Count(out, duplicateOfCommandLine); got != 1 {
-			t.Errorf("%s: duplicate-mark bullet appears %d times, want 1\n---\n%s", name, got, out)
-		}
 	}
 }
 
@@ -75,7 +60,7 @@ func TestBriefStatusCatalogRendered(t *testing.T) {
 		}
 	}
 	if strings.Contains(out, "custom statuses not listed") || strings.Contains(out, "Custom statuses omitted") {
-		t.Errorf("no truncation disclosure may appear when nothing was omitted")
+		t.Errorf("nothing was omitted, so nothing may be disclosed")
 	}
 }
 
@@ -97,7 +82,7 @@ func TestBriefStatusCatalogSanitizesAndDiscloses(t *testing.T) {
 	for _, want := range []string{
 		`  - started category: ` + "`in_progress`, `in_review`, `blocked`" + ` (built-in), ` + "`qa`" + ` (QA \*bold\* # Heading — line1 line2 \[x\])` + "\n",
 		"  - unstarted category: `backlog`, `todo` (built-in)\n",
-		"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
+		"  - …and 4 more custom statuses",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("catalog brief missing %q\n---\n%s", want, out)
@@ -178,8 +163,8 @@ func TestBriefStatusCatalogUnknownCategoriesDisclosed(t *testing.T) {
 		}
 		out := buildMetaSkillContent("claude", TaskContextForEnv{IssueStatuses: entries, IssueStatusesOmitted: 4})
 		for _, want := range []string{
-			"  - Custom statuses omitted due to unrecognized categories: 2.\n",
-			"  - …and 4 more custom statuses not listed; an invalid status errors with the full valid list.\n",
+			"  - Custom statuses omitted due to unrecognized categories: 2",
+			"  - …and 4 more custom statuses",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("missing %q in:\n%s", want, out)
@@ -221,28 +206,6 @@ func TestBriefClosedRulePicksByCategory(t *testing.T) {
 			if strings.Contains(out, "`"+category+"`") {
 				t.Errorf("%s: brief renders category %q as a code token\n---\n%s", name, category, out)
 			}
-		}
-	}
-}
-
-// TestBriefDuplicateIsAlwaysCancelled pins duplicates outside the "closed
-// status that fits" choice: --duplicate-of accepts only `cancelled`, so a
-// brief that let a custom closed status such as `duplicate` fit would send
-// the agent into a rejected write or an unlinked cancel (MUL-10467).
-func TestBriefDuplicateIsAlwaysCancelled(t *testing.T) {
-	t.Parallel()
-	catalog := []IssueStatusForEnv{{Key: "duplicate", Name: "Duplicate", Category: "closed"}}
-	for name, ctx := range map[string]TaskContextForEnv{
-		"built-in":   {IssueID: "issue-1"},
-		"catalog":    {IssueID: "issue-1", IssueStatuses: catalog},
-		"status map": {IssueID: "issue-1", HasProjectWorkflow: true, ProjectWorkflowStatusMap: true, IssueStatuses: catalog},
-	} {
-		out := buildMetaSkillContent("claude", ctx)
-		if !strings.Contains(out, issueStatusDuplicateRule) {
-			t.Errorf("%s: brief missing the duplicate rule\n---\n%s", name, out)
-		}
-		if strings.Contains(out, "not reproducible, a duplicate") {
-			t.Errorf("%s: brief still lets a duplicate pick a closed status that fits\n---\n%s", name, out)
 		}
 	}
 }

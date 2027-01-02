@@ -279,7 +279,7 @@ done
 	if strings.Contains(p3, "## On Behalf Of") || strings.Contains(p3, "## Managed Git Identity") {
 		t.Fatalf("turn 3 (only apps changed) must still omit unchanged identity blocks:\n%s", p3)
 	}
-	if !strings.Contains(p3, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`).") {
+	if !strings.Contains(p3, "Updated: Feishu / Lark (`feishu`, personal, write, CLI `multica app feishu`)") {
 		t.Fatalf("turn 3 missing concise Feishu connected delta:\n%s", p3)
 	}
 	if strings.Contains(p3, "Discord") {

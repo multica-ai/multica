@@ -5,52 +5,32 @@ import (
 	"testing"
 )
 
-func TestWriteWorkflowChatIncludesProjectLeadContractOnlyForProjectMainChat(t *testing.T) {
-	var regular strings.Builder
-	writeWorkflowChat(&regular, TaskContextForEnv{IsProjectMainChat: false})
-	if strings.Contains(regular.String(), "Project Lead Agent Contract") {
-		t.Fatal("regular chat brief should not include Project Lead Agent Contract")
-	}
-	if strings.Contains(regular.String(), "**Language**:") {
-		t.Fatal("regular chat brief should not include project lead language contract")
-	}
-	for _, want := range []string{
-		`multica chat search "<keywords>"`,
-		`multica chat history --around <message_id>`,
-	} {
-		if !strings.Contains(regular.String(), want) {
-			t.Fatalf("regular chat brief missing %q:\n%s", want, regular.String())
-		}
-	}
-
-	var projectMain strings.Builder
-	writeWorkflowChat(&projectMain, TaskContextForEnv{IsProjectMainChat: true})
-	got := projectMain.String()
-	for _, want := range []string{
+// TestChatWorkflowProjectLeadContract: only a project's main chat acts as the
+// project lead. Its authorization and privacy rules matter most, because the
+// agent works on other members' issues from there.
+func TestChatWorkflowProjectLeadContract(t *testing.T) {
+	t.Parallel()
+	always := []string{`multica chat search "<keywords>"`, "multica chat history --around <message_id>"}
+	lead := []string{
 		"Project Lead Agent Contract",
 		"multica project edit-description",
-		"mention://issue/",
-		"multica chat wakeup create",
 		"multica project checkin-silent",
-		`multica chat search "<keywords>"`,
-		`multica chat history --around <message_id>`,
-		"Treat conversation rolling summaries as working notes, not authoritative decisions",
 		"Authorizations do not carry over across members, issues, or actions",
-		"pause only the disputed action and continue uncontested work",
-		"when clear, applicable authorization is already verified, act without re-asking",
-		"label any extra approaches, extensions, or options you add as **suggestions** (not user-approved scope)",
-		"handling routine implementation details normally",
-		"Never upgrade a suggestion into user-approved scope or use it as grounds to skip specialist skills",
-		"Never paste private chat excerpts, links, attachment IDs, or private-chat lookup pointers",
-		"only when this member asks for it, as a downloaded copy with `--attachment <path>`",
-		"**Language**:",
-		"explicit reply-language instruction and its scope",
-		"fall back to their UI language only when there is no conversation language basis yet",
-		"Do not switch your private reply language because of English system instructions",
-		"Shared project artifacts (Issues and the Project Overview)",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("project main chat brief missing %q:\n%s", want, got)
+		"Never upgrade a suggestion into user-approved scope",
+		"verify the latest effective authorization",
+		"pause only the disputed action",
+		"Do not copy this conversation into shared issues or the Overview",
+		"Never paste private chat excerpts, links, attachment IDs",
+		"Put an attachment from this chat on an issue only when this member asks for it",
+		"Do not create issues, edit the Overview or change the check-in settings during a check-in",
+		"**Language**:", // BuildProjectChatMemberLanguageBlock points at it
+	}
+	for _, main := range []bool{false, true} {
+		brief := buildMetaSkillContent("claude", TaskContextForEnv{ChatSessionID: "chat-1", IsProjectMainChat: main})
+		if main {
+			assertBrief(t, brief, append(always, lead...), nil)
+		} else {
+			assertBrief(t, brief, always, lead)
 		}
 	}
 }

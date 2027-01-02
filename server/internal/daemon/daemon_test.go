@@ -1239,7 +1239,7 @@ func TestBuildPromptAutopilotRunOnly(t *testing.T) {
 	// Every run-scoped autopilot value must appear HERE, and only here. The
 	// runtime brief used to render the same set, which both broke its own
 	// no-per-run-values contract and left two hand-maintained copies to drift
-	// (MUL-6984); execenv.TestAutopilotBriefByteIdenticalAcrossRunScopedFields
+	// (MUL-6984); execenv.TestBriefByteIdenticalAcrossRuns
 	// pins the brief's side of that split. The payload is rendered whole:
 	// ingress already caps a webhook body at 256 KiB, and truncating at the
 	// only rendering would drop input no CLI can fetch back.
