@@ -128,6 +128,12 @@ import {
   WINDOW_THEME_SET_CHANNEL,
   type ThemeMode,
 } from "../shared/window-chrome";
+import {
+  LOGIN_ITEM_GET_CHANNEL,
+  LOGIN_ITEM_SET_CHANNEL,
+  type LoginItemState,
+  type LoginItemUpdate,
+} from "../shared/login-item";
 
 // Synchronously fetch app metadata from main at preload time so the renderer
 // can pass it into CoreProvider during the initial render — the alternative
@@ -333,6 +339,12 @@ const desktopAPI = {
   setThemeMode: (mode: ThemeMode) => {
     ipcRenderer.send(WINDOW_THEME_SET_CHANNEL, mode);
   },
+  /** Read the OS login-item and silent-launch settings for this app. */
+  getLoginItemSettings: (): Promise<LoginItemState> =>
+    ipcRenderer.invoke(LOGIN_ITEM_GET_CHANNEL),
+  /** Update the OS login-item and/or silent-launch settings for this app. */
+  setLoginItemSettings: (update: LoginItemUpdate): Promise<LoginItemState> =>
+    ipcRenderer.invoke(LOGIN_ITEM_SET_CHANNEL, update),
   /**
    * Update the OS dock / taskbar unread badge. Pass 0 to clear. Values
    * above 99 render as "99+" (capping is handled in the main process).

@@ -8,3 +8,11 @@
     !insertmacro quitSuccess
   ${endIf}
 !macroend
+
+# Remove the per-user login item entry on real uninstalls only; preserve it
+# across in-place updates so users keep their launch-at-login preference.
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${APP_ID}"
+  ${endIf}
+!macroend

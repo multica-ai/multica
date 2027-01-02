@@ -64,6 +64,18 @@ import {
   stopDaemonConfirmationOptions,
   type DaemonTrayController,
 } from "./daemon-tray";
+import {
+  createLoginItemController,
+  DEFAULT_LOGIN_ITEM_IDENTITY,
+  type LoginItemController,
+} from "./login-item";
+import { createStartupWindowStateTracker } from "./startup-window-state";
+import {
+  LOGIN_ITEM_GET_CHANNEL,
+  LOGIN_ITEM_SET_CHANNEL,
+  parseLoginItemUpdate,
+  type StartupWindowBehavior,
+} from "../shared/login-item";
 import { createRendererWebPreferences } from "./renderer-web-preferences";
 import { getAppVersion } from "./app-version";
 import { loadRuntimeConfig } from "./runtime-config-loader";
@@ -244,6 +256,29 @@ let authSessionGeneration = 0;
 let currentThemeMode: ThemeMode = "system";
 let appMenuController: ApplicationMenuController | null = null;
 let daemonTrayController: DaemonTrayController | null = null;
+let loginItemController: LoginItemController | null = null;
+let dockHiddenForSilentLaunch = false;
+let initialStartupWindowBehavior: StartupWindowBehavior = "normal";
+const startupWindowState = createStartupWindowStateTracker<BrowserWindow>();
+
+function revealDockIfHidden(): void {
+  if (process.platform === "darwin" && dockHiddenForSilentLaunch) {
+    dockHiddenForSilentLaunch = false;
+    void app.dock?.show();
+  }
+}
+
+function reportStartupWarning(
+  component: string,
+  message: string,
+  error: unknown,
+): void {
+  console.warn(`[${component}] ${message}:`, error);
+  devLog?.(
+    "warn",
+    `[${component}] ${message}: ${error instanceof Error ? error.message : String(error)}`,
+  );
+}
 
 function themePreferencesFile(): string {
   return themePreferencesPath(app.getPath("userData"));
@@ -294,9 +329,7 @@ let runtimeConfigResult: RuntimeConfigResult = {
 // --- Deep link helpers ---------------------------------------------------
 
 function focusWindow(window: BrowserWindow): void {
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+  startupWindowState.focusWindow(window, revealDockIfHidden);
 }
 
 function windowStateFile(): string {
@@ -387,8 +420,11 @@ function saveWindowSession(): void {
   for (const window of mainWindows.all()) {
     const snapshot = snapshotWindowState(window);
     if (!snapshot) continue;
+    const mergedSnapshot = startupWindowState.mergeIntoSnapshot(window, snapshot);
     const workspaceSlug = mainWindows.workspaceOf(window);
-    windows.push(workspaceSlug ? { ...snapshot, workspaceSlug } : snapshot);
+    windows.push(
+      workspaceSlug ? { ...mergedSnapshot, workspaceSlug } : mergedSnapshot,
+    );
   }
   if (windows.length > 0) saveWindowSessionToFile(windowStateFile(), windows);
 }
@@ -598,7 +634,10 @@ function installWindowShortcutHandler(window: BrowserWindow): void {
  * without one (first launch, or a pre-multi-window state file) the renderer
  * falls back to its persisted active workspace.
  */
-function createMainWindow(saved: WindowState = {}): BrowserWindow {
+function createMainWindow(
+  saved: WindowState = {},
+  startupBehavior: StartupWindowBehavior = "normal",
+): BrowserWindow {
   // Pass the OS-preferred language to the renderer via additionalArguments
   // instead of a sync IPC call. process.argv is available to the preload
   // script before the first network request, so the renderer's i18next
@@ -650,7 +689,16 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
   // Persist bounds on resize/move (debounced) so the next launch restores
   // size/position and max/fullscreen flags. getNormalBounds is used so
   // maximized/fullscreen still saves the restore size.
-  window.on("focus", () => mainWindows.focus(window));
+  window.on("focus", () => {
+    startupWindowState.handleWindowFocus(window, revealDockIfHidden);
+    mainWindows.focus(window);
+  });
+  window.on("restore", () => {
+    startupWindowState.handleWindowRestore(window, revealDockIfHidden);
+  });
+  window.on("show", () => {
+    startupWindowState.handleWindowShow(window, revealDockIfHidden);
+  });
   window.on("resize", scheduleWindowSessionSave);
   window.on("move", scheduleWindowSessionSave);
   window.on("close", () => {
@@ -661,6 +709,7 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
 
   const windowId = window.id;
   window.on("closed", () => {
+    startupWindowState.forget(window);
     daemonTrayController?.clearWindowTasks(windowId);
     mainWindows.remove(window);
     authSessionCoordinator.unregisterMainWindow(window);
@@ -679,7 +728,16 @@ function createMainWindow(saved: WindowState = {}): BrowserWindow {
     },
   );
 
+  startupWindowState.track(window, {
+    behavior: startupBehavior,
+    isFullScreen: windowOpts.isFullScreen,
+    isMaximized: windowOpts.isMaximized,
+  });
+
   window.on("ready-to-show", () => {
+    if (startupWindowState.handleReadyToShow(window)) {
+      return;
+    }
     // Restore max/fullscreen after normal bounds are applied.
     if (windowOpts.isFullScreen) {
       window.setFullScreen(true);
@@ -1348,9 +1406,50 @@ function startPrimaryInstance(): void {
       daemonTrayController?.setLocale(effective);
     });
 
+    loginItemController = createLoginItemController({
+      app,
+      identity: DEFAULT_LOGIN_ITEM_IDENTITY,
+      userDataPath: app.getPath("userData"),
+      reportError: (error, context) => {
+        reportStartupWarning(
+          context.component,
+          `${context.operation} failed (${context.errorCode})`,
+          error,
+        );
+      },
+    });
+
+    ipcMain.handle(LOGIN_ITEM_GET_CHANNEL, () => {
+      return loginItemController!.getState();
+    });
+
+    ipcMain.handle(LOGIN_ITEM_SET_CHANNEL, (event, rawUpdate: unknown) => {
+      if (!BrowserWindow.fromWebContents(event.sender)) {
+        throw new Error("Invalid login item request sender");
+      }
+      const update = parseLoginItemUpdate(rawUpdate);
+      if (!update) {
+        throw new Error("Invalid login item settings payload");
+      }
+      return loginItemController!.setSettings(update);
+    });
+
+    loginItemController.reconcileOnStartup();
+    initialStartupWindowBehavior = loginItemController.resolveStartupWindowBehavior(
+      process.argv,
+    );
+    if (
+      initialStartupWindowBehavior === "hidden-to-tray" &&
+      process.platform === "darwin" &&
+      app.dock
+    ) {
+      dockHiddenForSilentLaunch = true;
+      app.dock.hide();
+    }
+
     desktopInitialized = true;
     for (const saved of loadWindowSession(windowStateFile())) {
-      createMainWindow(saved);
+      createMainWindow(saved, initialStartupWindowBehavior);
     }
 
     const dispatchAppMenuCommand = (command: AppMenuCommand) => {
@@ -1528,31 +1627,47 @@ function startPrimaryInstance(): void {
       void daemonController.stop();
     };
 
-    daemonTrayController = setupDaemonTray({
-      appName: app.getName(),
-      initialLocale: getEffectiveLocale(),
-      initialIsDark: isSystemTrayDark(),
-      initialShowTaskCount: false,
-      onFocusApp: focusOrCreateMainWindow,
-      onNewIssue: () => focusAndDispatchAppMenuCommand("new-issue"),
-      onOpenInbox: () => focusAndDispatchAppMenuCommand("go-inbox"),
-      onOpenTask: openTaskFromTray,
-      onOpenDaemonLogs: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
-      onOpenDaemonSettings: () => focusAndDispatchAppMenuCommand("open-daemon-panel"),
-      onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
-      onStartDaemon: () => {
-        void daemonController.start();
-      },
-      onRestartDaemon: () => {
-        void daemonController.restart();
-      },
-      onStopDaemon: (activeCount) => {
-        void stopDaemonFromTray(activeCount);
-      },
-      onCheckForUpdates: handleCheckForUpdates,
-      onInstallUpdate: handleInstallUpdate,
-      onQuit: () => app.quit(),
-    });
+    try {
+      daemonTrayController = setupDaemonTray({
+        appName: app.getName(),
+        initialLocale: getEffectiveLocale(),
+        initialIsDark: isSystemTrayDark(),
+        initialShowTaskCount: false,
+        onFocusApp: focusOrCreateMainWindow,
+        onNewIssue: () => focusAndDispatchAppMenuCommand("new-issue"),
+        onOpenInbox: () => focusAndDispatchAppMenuCommand("go-inbox"),
+        onOpenTask: openTaskFromTray,
+        onOpenDaemonLogs: () => focusAndDispatchAppMenuCommand("open-daemon-logs"),
+        onOpenDaemonSettings: () => focusAndDispatchAppMenuCommand("open-daemon-panel"),
+        onNewWorkspaceWindow: () => openNewWorkspaceWindow(null),
+        onStartDaemon: () => {
+          void daemonController.start();
+        },
+        onRestartDaemon: () => {
+          void daemonController.restart();
+        },
+        onStopDaemon: (activeCount) => {
+          void stopDaemonFromTray(activeCount);
+        },
+        onCheckForUpdates: handleCheckForUpdates,
+        onInstallUpdate: handleInstallUpdate,
+        onQuit: () => app.quit(),
+      });
+    } catch (error) {
+      reportStartupWarning("tray", "failed to initialize system tray", error);
+      daemonTrayController = null;
+      loginItemController?.setTrayAvailable(false);
+      // If silent launch asked for hidden-to-tray and the tray failed to
+      // initialize (e.g. Linux without a tray host), degrade windows to minimized
+      // so users can always restore the app from the taskbar.
+      if (initialStartupWindowBehavior === "hidden-to-tray") {
+        initialStartupWindowBehavior = "minimized";
+        startupWindowState.degradeHiddenToMinimized(
+          (win) => win.webContents.isLoading(),
+          revealDockIfHidden,
+        );
+      }
+    }
     applyUnreadBadge();
     void daemonController.getPrefs().then((prefs) => {
       daemonTrayController?.setShowTaskCount(Boolean(prefs.showTrayTaskCount));
